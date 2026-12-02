@@ -7,3 +7,4 @@ hydra-python-rpc/
 hydra-native/
 /legendary/
 native/**/target/
+native/**/build/
