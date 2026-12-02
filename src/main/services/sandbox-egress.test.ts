@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isIP } from "node:net";
 import { describe, it } from "node:test";
 
 import {
@@ -254,6 +255,27 @@ describe("buildEgressPolicy", () => {
     for (const word of ipCommands.flat()) {
       assert.match(word, /^[A-Za-z0-9.:/-]+$/);
     }
+  });
+
+  it("emits each network once, whatever its notation", () => {
+    // `ip rule add` refuses a duplicate rule (EEXIST), which refuses the launch.
+    const { ipCommands } = buildEgressPolicy({
+      hostAddresses: [
+        { family: 6, address: "fd7a:115c:a1e0::122e:671f", prefixLength: 128 },
+        { family: 4, address: "100.98.103.30", prefixLength: 32 },
+      ],
+      routedSubnets: ["fd7a:115c:a1e0:0:0:0:122e:671f/128"],
+      allowLocalNetwork: false,
+    });
+    const networks = ipCommands.map((command) => {
+      const network = command[command.indexOf("to") + 1];
+      const [address, length] = network.split("/");
+      const family = isIP(address) as 4 | 6;
+      return (
+        subnetOf({ family, address, prefixLength: Number(length) }) ?? network
+      );
+    });
+    assert.equal(new Set(networks).size, networks.length);
   });
 
   it("ignores a DNS forward address that is not IPv4", () => {

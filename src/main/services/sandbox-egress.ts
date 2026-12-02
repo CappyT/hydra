@@ -173,7 +173,24 @@ export const parseRouteSubnets = (json: string): string[] | null => {
   });
 };
 
-const unique = (values: string[]): string[] => [...new Set(values)];
+const canonical = (network: string): string => {
+  const [address, length] = network.split("/");
+  const family = isIP(address) as 0 | 4 | 6;
+  if (family === 0) return network;
+  return subnetOf({ family, address, prefixLength: Number(length) }) ?? network;
+};
+
+// Compares canonical forms: a host address and a routed network can name the
+// same IPv6 network in two notations, and `ip rule add` rejects the duplicate.
+const unique = (values: string[]): string[] => {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const key = canonical(value);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
 
 export const buildEgressPolicy = ({
   hostAddresses,
