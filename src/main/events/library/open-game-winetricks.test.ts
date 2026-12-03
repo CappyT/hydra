@@ -9,6 +9,16 @@ function fixture(managed: boolean, open: (id: string) => Promise<boolean>) {
   let legacyLookups = 0;
   const spawns: { binary: string; options: { env: Record<string, string> } }[] =
     [];
+  const spawn = (
+    binary: string,
+    _args: string[],
+    options: { env: Record<string, string> }
+  ) => {
+    spawns.push({ binary, options });
+    const child = Object.assign(new EventEmitter(), { unref: () => {} });
+    queueMicrotask(() => child.emit("spawn"));
+    return child;
+  };
   const modules: Record<string, unknown> = {
     "../register-event": {
       registerEvent: (_name: string, callback: typeof handler) => {
@@ -38,24 +48,14 @@ function fixture(managed: boolean, open: (id: string) => Promise<boolean>) {
     "@main/services/epic": { openManagedEpicWinetricks: open },
     "@main/helpers/sandbox-launch": {
       wrapWithSandbox: (resolved: unknown) => resolved,
-      openSeccompFd: () => null,
-      withSeccompStdio: (stdio: unknown) => stdio,
-      closeSeccompFd: () => {},
+      spawnSandboxed: (
+        launch: { command: string; args: string[] },
+        _stdio: unknown,
+        options: { env: Record<string, string> }
+      ) => spawn(launch.command, launch.args, options),
     },
     "@main/helpers/sandbox-env": {
       buildSandboxEnv: (env: NodeJS.ProcessEnv) => env,
-    },
-    "node:child_process": {
-      spawn: (
-        binary: string,
-        _args: string[],
-        options: { env: Record<string, string> }
-      ) => {
-        spawns.push({ binary, options });
-        const child = Object.assign(new EventEmitter(), { unref: () => {} });
-        queueMicrotask(() => child.emit("spawn"));
-        return child;
-      },
     },
   };
   const { outputText } = ts.transpileModule(

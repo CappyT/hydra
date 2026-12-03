@@ -1,7 +1,7 @@
 import { shell } from "electron";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 
 import { registerEvent } from "../register-event";
 import { db, downloadsSublevel, gamesSublevel, levelKeys } from "@main/level";
@@ -26,10 +26,9 @@ import {
   stopInstalledExecutablePolling,
 } from "@main/helpers/installed-executable-poller";
 import {
+  spawnSandboxed,
   wrapWithSandbox,
-  openSeccompFd,
-  withSeccompStdio,
-  closeSeccompFd,
+  type SandboxedLaunchCommand,
 } from "@main/helpers/sandbox-launch";
 import {
   isGamescopeAvailable,
@@ -117,7 +116,8 @@ interface SpawnInstallerConfig {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   captureOutput?: boolean;
-  seccompFd?: number | null;
+  /** The seccomp filter and egress ruleset of a sandboxed launch. */
+  sandbox?: Pick<SandboxedLaunchCommand, "seccompFilterPath" | "egressLoad">;
 }
 
 const spawnInstaller = async ({
@@ -128,26 +128,25 @@ const spawnInstaller = async ({
   env,
   cwd,
   captureOutput = false,
-  seccompFd = null,
+  sandbox,
 }: SpawnInstallerConfig): Promise<SpawnInstallerResult> => {
   return await new Promise<SpawnInstallerResult>((resolve) => {
-    let child: ReturnType<typeof spawn>;
+    let child: ChildProcess;
     let output = "";
 
     try {
-      child = spawn(command, args, {
-        detached: !captureOutput,
-        stdio: withSeccompStdio(
-          captureOutput
-            ? ["ignore", "pipe", "pipe"]
-            : ["ignore", "ignore", "ignore"],
-          seccompFd
-        ),
-        shell: false,
-        windowsHide: captureOutput,
-        env: env ?? process.env,
-        cwd,
-      });
+      child = spawnSandboxed(
+        { command, args, ...sandbox },
+        captureOutput
+          ? ["ignore", "pipe", "pipe"]
+          : ["ignore", "ignore", "ignore"],
+        {
+          detached: !captureOutput,
+          windowsHide: captureOutput,
+          env: env ?? process.env,
+          cwd,
+        }
+      );
     } catch (error) {
       logger.error(failureMessage, error);
       resolve({
@@ -360,27 +359,22 @@ const launchInstallerWithWine = async (
     }
   );
 
-  const seccompFd = openSeccompFd(resolved);
-  try {
-    return await spawnInstaller({
-      command: resolved.command,
-      args: resolved.args,
-      cwd: path.dirname(filePath),
-      // Scrub the inherited env to an allowlist when sandboxed so the
-      // installer cannot read the user's secrets from /proc/self/environ,
-      // then re-apply the launch env. Full env is kept when the sandbox is
-      // off.
-      env: {
-        ...(sandboxEnabled ? buildSandboxEnv(process.env) : process.env),
-        ...resolved.env,
-      },
-      failureMessage: "Failed to execute game installer with wine",
-      onExit: options.onExit,
-      seccompFd,
-    });
-  } finally {
-    closeSeccompFd(seccompFd);
-  }
+  return await spawnInstaller({
+    command: resolved.command,
+    args: resolved.args,
+    cwd: path.dirname(filePath),
+    // Scrub the inherited env to an allowlist when sandboxed so the
+    // installer cannot read the user's secrets from /proc/self/environ,
+    // then re-apply the launch env. Full env is kept when the sandbox is
+    // off.
+    env: {
+      ...(sandboxEnabled ? buildSandboxEnv(process.env) : process.env),
+      ...resolved.env,
+    },
+    failureMessage: "Failed to execute game installer with wine",
+    onExit: options.onExit,
+    sandbox: resolved,
+  });
 };
 
 const executeLinuxInstaller = async (

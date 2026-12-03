@@ -8,12 +8,7 @@ import { logsPath } from "@main/constants";
 import { logger } from "./logger";
 import type { Game, ProtonVersion, UserPreferences } from "@types";
 import { resolveLaunchCommand } from "@main/helpers/resolve-launch-command";
-import {
-  wrapWithSandbox,
-  openSeccompFd,
-  withSeccompStdio,
-  closeSeccompFd,
-} from "@main/helpers/sandbox-launch";
+import { wrapWithSandbox, spawnSandboxed } from "@main/helpers/sandbox-launch";
 import { buildSandboxEnv } from "@main/helpers/sandbox-env";
 import { resolveSystemBinary } from "@main/helpers/resolve-system-binary";
 import { isWaylandSessionAvailable } from "@main/helpers/is-gamescope-available";
@@ -521,21 +516,15 @@ export class Umu {
     const logFileDescriptor = shouldPipeToTerminal
       ? null
       : fs.openSync(umuLogPath, "a");
-    const seccompFd = openSeccompFd(resolvedLaunchCommand);
 
     try {
-      const child = spawn(
-        resolvedLaunchCommand.command,
-        resolvedLaunchCommand.args,
+      const child = spawnSandboxed(
+        resolvedLaunchCommand,
+        shouldPipeToTerminal
+          ? ["inherit", "inherit", "inherit"]
+          : ["ignore", logFileDescriptor, logFileDescriptor],
         {
           detached: true,
-          stdio: shouldPipeToTerminal
-            ? withSeccompStdio(["inherit", "inherit", "inherit"], seccompFd)
-            : withSeccompStdio(
-                ["ignore", logFileDescriptor, logFileDescriptor],
-                seccompFd
-              ),
-          shell: false,
           cwd: workingDirectory,
           // Scrub the inherited env to an allowlist when sandboxed so the game
           // cannot read the user's secrets from /proc/self/environ, then re-apply
@@ -577,7 +566,6 @@ export class Umu {
       throw error;
     } finally {
       if (logFileDescriptor !== null) fs.closeSync(logFileDescriptor);
-      closeSeccompFd(seccompFd);
     }
   }
 }

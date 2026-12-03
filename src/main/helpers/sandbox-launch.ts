@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import {
+  spawn,
+  spawnSync,
+  type ChildProcess,
+  type SpawnOptions,
+} from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { Game, UserPreferences } from "@types";
@@ -47,25 +52,24 @@ import {
 import { assertSafeSandboxPath } from "./sandbox-paths";
 import { moveLaunchEnvIntoPayload } from "./sandbox-env";
 import { resolveSystemBinary } from "./resolve-system-binary";
+import { serveEgressControl, type EgressLoad } from "./sandbox-egress-loader";
+import {
+  SANDBOX_SECCOMP_FD,
+  buildSandboxStdio,
+  type SandboxStdioEntry,
+} from "./sandbox-stdio";
 import type { ResolvedLaunchCommand } from "./resolve-launch-command";
 
 /**
- * Conventional spawn `stdio` index at which a sandboxed spawn must place the
- * opened seccomp filter fd. It becomes fd 3 in the child, which is what the
- * bwrap args request via `--seccomp 3`. The two MUST agree; keep them in sync
- * through this constant.
+ * Extends a resolved launch command with what a sandboxed spawn must provide:
+ * the seccomp filter (fd {@link SANDBOX_SECCOMP_FD}) and the egress ruleset the
+ * launcher loads into the game's namespace (control socket). Each is absent when
+ * it does not apply. Spawn through {@link spawnSandboxed}, which handles both.
  */
-export const SANDBOX_SECCOMP_FD = 3;
-
-/** Extends a resolved launch command with the seccomp filter path a sandboxed
- *  spawn must open and place at {@link SANDBOX_SECCOMP_FD}. Absent when seccomp
- *  is disabled (globally or because the sandbox itself is off). */
 export interface SandboxedLaunchCommand extends ResolvedLaunchCommand {
   seccompFilterPath?: string;
+  egressLoad?: EgressLoad;
 }
-
-/** Anything a sandboxed spawn's stdio array may hold at index 0..3. */
-export type SeccompStdioEntry = "ignore" | "inherit" | "pipe" | number | null;
 
 type SandboxGame = Pick<
   Game,
@@ -406,14 +410,8 @@ const logSandboxHardeningState = (
   );
 };
 
-/**
- * Opens the compiled seccomp filter for a sandboxed spawn. Returns the fd to
- * place at {@link SANDBOX_SECCOMP_FD} (via {@link withSeccompStdio}), or null
- * when the launch carries no filter. The caller MUST release the fd with
- * {@link closeSeccompFd} after the spawn — the child inherits its own dup, so
- * closing the parent's copy is safe once `spawn` has returned.
- */
-export const openSeccompFd = (
+/** Opens the compiled seccomp filter of a launch. Null when it has none. */
+const openSeccompFd = (
   launch: Pick<SandboxedLaunchCommand, "seccompFilterPath">
 ): number | null => {
   if (!launch.seccompFilterPath) return null;
@@ -430,25 +428,42 @@ export const openSeccompFd = (
 };
 
 /**
- * Appends the opened seccomp fd at {@link SANDBOX_SECCOMP_FD} of a spawn stdio
- * array so it becomes fd 3 in the child (matching bwrap's `--seccomp 3`).
- * Returns `base` unchanged when there is no fd. `base` must be the leading
- * stdio triple (stdin/out/err); the seccomp fd is appended as the fourth entry.
+ * Spawns a launch returned by {@link wrapWithSandbox}. Every sandboxed spawn
+ * goes through here: it opens the seccomp filter at fd 3, adds the egress
+ * control socket at fd 4 and serves the wrapper's egress request when the launch
+ * carries a ruleset. A caller that spawns on its own would leave the wrapper
+ * without the channel, and the wrapper refuses to start the game.
  */
-export const withSeccompStdio = (
-  base: [SeccompStdioEntry, SeccompStdioEntry, SeccompStdioEntry],
-  seccompFd: number | null
-): SeccompStdioEntry[] => (seccompFd === null ? base : [...base, seccompFd]);
-
-/** Closes a seccomp fd opened by {@link openSeccompFd}. No-op for null. Call
- *  exactly once per fd (guard double-calls via try/finally at the call site) so
- *  a reused fd number is never closed twice. */
-export const closeSeccompFd = (fd: number | null): void => {
-  if (fd === null) return;
+export const spawnSandboxed = (
+  launch: Pick<
+    SandboxedLaunchCommand,
+    "command" | "args" | "seccompFilterPath" | "egressLoad"
+  >,
+  stdio: [SandboxStdioEntry, SandboxStdioEntry, SandboxStdioEntry],
+  options: Omit<SpawnOptions, "stdio" | "shell">
+): ChildProcess => {
+  const seccompFd = openSeccompFd(launch);
   try {
-    fs.closeSync(fd);
-  } catch {
-    // Already closed / invalid — ignore.
+    const child = spawn(launch.command, launch.args, {
+      ...options,
+      shell: false,
+      stdio: buildSandboxStdio(stdio, seccompFd, Boolean(launch.egressLoad)),
+    });
+    if (launch.egressLoad) {
+      void serveEgressControl(child, launch.egressLoad, {
+        log: (message) => logger.warn(message),
+      });
+    }
+    return child;
+  } finally {
+    // The child inherited its own dup at fd 3; closing this copy is safe.
+    if (seccompFd !== null) {
+      try {
+        fs.closeSync(seccompFd);
+      } catch {
+        // Already closed.
+      }
+    }
   }
 };
 
@@ -457,9 +472,9 @@ export const closeSeccompFd = (fd: number | null): void => {
  * the sandbox is enabled (globally by default, unless disabled). Throws
  * SandboxUnavailableError when the sandbox is enabled but bwrap is missing, so
  * that no launch silently escapes the sandbox. When the sandbox is enabled and
- * seccomp is not disabled, the result also carries `seccompFilterPath`: the
- * caller must open it and place the fd at {@link SANDBOX_SECCOMP_FD} in its
- * spawn (see {@link openSeccompFd} / {@link withSeccompStdio}).
+ * seccomp is not disabled, the result also carries `seccompFilterPath`; with
+ * an nft egress policy it carries `egressLoad`. The caller spawns the result
+ * with {@link spawnSandboxed}.
  */
 export const wrapWithSandbox = (
   resolved: ResolvedLaunchCommand,
@@ -574,5 +589,11 @@ export const wrapWithSandbox = (
     args,
     env: payload.env,
     seccompFilterPath,
+    egressLoad: networkIsolation?.egress?.nftPath
+      ? {
+          nftPath: networkIsolation.egress.nftPath,
+          nftRuleset: networkIsolation.egress.nftRuleset,
+        }
+      : undefined,
   };
 };

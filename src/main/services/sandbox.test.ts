@@ -819,6 +819,84 @@ describe("Sandbox network isolation (buildSandboxArgs)", () => {
     }
   });
 
+  const nftEgress = {
+    nftPath: "/usr/bin/nft",
+    nftRuleset: "table inet hydra_egress {}\n",
+    ipPath: "/usr/bin/ip",
+    ipCommands: [["rule", "add", "to", "10.0.0.0/8", "prohibit"]],
+  };
+
+  it("asks for the control socket and keeps the nft ruleset out of the sandbox", () => {
+    const { args } = buildSandboxArgs({
+      command: "/usr/bin/game",
+      args: [],
+      env: baseEnv,
+      gameDir,
+      networkIsolation: { ...isolation(), egress: nftEgress },
+    });
+
+    const setenv = collectSetenv(args);
+    assert.equal(setenv.HYDRA_EGRESS, "1");
+    assert.equal(setenv.HYDRA_EGRESS_CONTROL_FD, "4");
+    assert.ok(!("HYDRA_EGRESS_NFT_BIN" in setenv));
+    assert.ok(!("HYDRA_EGRESS_NFT_RULES" in setenv));
+    assert.ok(!args.some((arg) => arg.includes("hydra_egress")));
+    // nft never runs in the sandbox, so its binary is not bound in.
+    assert.ok(
+      !collectBindPairs(args).some((pair) => pair.dest === "/usr/bin/nft")
+    );
+  });
+
+  it("uses the ip rules without the control socket when nft is not installed", () => {
+    const { args } = buildSandboxArgs({
+      command: "/usr/bin/game",
+      args: [],
+      env: baseEnv,
+      gameDir,
+      networkIsolation: {
+        ...isolation(),
+        egress: { ...nftEgress, nftPath: undefined },
+      },
+    });
+
+    const setenv = collectSetenv(args);
+    assert.equal(setenv.HYDRA_EGRESS, "1");
+    assert.ok(!("HYDRA_EGRESS_CONTROL_FD" in setenv));
+    assert.equal(setenv.HYDRA_EGRESS_IP_BIN, "/usr/bin/ip");
+    assert.equal(
+      setenv.HYDRA_EGRESS_IP_RULES,
+      "rule add to 10.0.0.0/8 prohibit"
+    );
+  });
+
+  it("closes the control socket in every background helper and before the game", () => {
+    const lines = NETWORK_ISOLATION_WRAPPER.split("\n");
+    const line = (pattern: string) =>
+      lines.findIndex((entry) => entry.includes(pattern));
+
+    assert.match(lines[line("/usr/bin/sleep infinity")], /4>&- &$/);
+    assert.match(lines[line('--netns "$_netns"')], /4>&- &$/);
+    const closeBeforeGame = line("exec 4>&-");
+    assert.ok(closeBeforeGame > line("_apply_egress ||"));
+    assert.ok(closeBeforeGame < line("/usr/bin/setpriv"));
+    assert.match(
+      NETWORK_ISOLATION_WRAPPER,
+      /unset [^\n]*\\\n[^\n]*HYDRA_EGRESS_CONTROL_FD/
+    );
+  });
+
+  it("never falls back to ip rules after the nft request and never runs nft", () => {
+    const apply = /_apply_egress\(\) \{[\s\S]*?\n\}\n/.exec(
+      NETWORK_ISOLATION_WRAPPER
+    )![0];
+
+    // The control branch returns the result of the request: no fall-through.
+    assert.match(apply, /_request_nft_load\n\s+return\n/);
+    assert.ok(!NETWORK_ISOLATION_WRAPPER.includes("HYDRA_EGRESS_NFT"));
+    assert.ok(!/\bnft\b -f/.test(NETWORK_ISOLATION_WRAPPER));
+    assert.match(NETWORK_ISOLATION_WRAPPER, /nft-ok/);
+  });
+
   it("omits the DNS setenv/resolv bind when no host resolver is known", () => {
     const { args } = buildSandboxArgs({
       command: "/usr/bin/game",

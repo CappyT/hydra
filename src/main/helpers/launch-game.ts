@@ -55,12 +55,7 @@ import {
 import { buildGamescopeWrapper } from "./resolve-gamescope-wrapper";
 import { resolveLaunchCommand } from "./resolve-launch-command";
 import { shouldPrepareCompatibilityPrefix } from "./should-prepare-compatibility-prefix";
-import {
-  wrapWithSandbox,
-  openSeccompFd,
-  withSeccompStdio,
-  closeSeccompFd,
-} from "./sandbox-launch";
+import { wrapWithSandbox, spawnSandboxed } from "./sandbox-launch";
 import { buildSandboxEnv } from "./sandbox-env";
 import { resolveSandboxGameDir } from "./sandbox-game-dir";
 import {
@@ -224,14 +219,11 @@ const launchNatively = (
     return processRef.pid ?? null;
   }
 
-  const seccompFd = openSeccompFd(resolvedLaunchCommand);
-  const processRef = spawn(
-    resolvedLaunchCommand.command,
-    resolvedLaunchCommand.args,
+  const processRef = spawnSandboxed(
+    resolvedLaunchCommand,
+    ["ignore", "ignore", "ignore"],
     {
-      shell: false,
       detached: true,
-      stdio: withSeccompStdio(["ignore", "ignore", "ignore"], seccompFd),
       cwd: workingDirectory,
       // Scrub the inherited env to an allowlist when sandboxed so the game
       // cannot read the user's secrets from /proc/self/environ, then re-apply
@@ -248,8 +240,6 @@ const launchNatively = (
   });
 
   processRef.unref();
-  // The child inherited its own dup at fd 3; closing this copy is now safe.
-  closeSeccompFd(seccompFd);
 
   return processRef.pid ?? null;
 };
@@ -300,47 +290,39 @@ const launchWithWine = async (
     }
   );
 
-  const seccompFd = openSeccompFd(resolvedLaunchCommand);
-  try {
-    return await new Promise<boolean>((resolve) => {
-      const processRef = spawn(
-        resolvedLaunchCommand.command,
-        resolvedLaunchCommand.args,
-        {
-          shell: false,
-          detached: true,
-          stdio: withSeccompStdio(["ignore", "ignore", "ignore"], seccompFd),
-          cwd: workingDirectory,
-          // Scrub the inherited env to an allowlist when sandboxed so the game
-          // cannot read the user's secrets from /proc/self/environ, then
-          // re-apply the prefix and launch env. Full env kept when sandbox off.
-          env: {
-            ...(sandboxEnabled ? buildSandboxEnv(process.env) : process.env),
-            ...(winePrefix ? { WINEPREFIX: winePrefix } : {}),
-            ...resolvedLaunchCommand.env,
-          },
-        }
-      );
+  return await new Promise<boolean>((resolve) => {
+    const processRef = spawnSandboxed(
+      resolvedLaunchCommand,
+      ["ignore", "ignore", "ignore"],
+      {
+        detached: true,
+        cwd: workingDirectory,
+        // Scrub the inherited env to an allowlist when sandboxed so the game
+        // cannot read the user's secrets from /proc/self/environ, then
+        // re-apply the prefix and launch env. Full env kept when sandbox off.
+        env: {
+          ...(sandboxEnabled ? buildSandboxEnv(process.env) : process.env),
+          ...(winePrefix ? { WINEPREFIX: winePrefix } : {}),
+          ...resolvedLaunchCommand.env,
+        },
+      }
+    );
 
-      processRef.once("spawn", () => {
-        if (processRef.pid && sandbox?.gameKey && sandboxEnabled) {
-          launchedGamePids.set(sandbox.gameKey, processRef.pid);
-          sandboxedGamePids.add(sandbox.gameKey);
-        }
+    processRef.once("spawn", () => {
+      if (processRef.pid && sandbox?.gameKey && sandboxEnabled) {
+        launchedGamePids.set(sandbox.gameKey, processRef.pid);
+        sandboxedGamePids.add(sandbox.gameKey);
+      }
 
-        processRef.unref();
-        resolve(true);
-      });
-
-      processRef.once("error", (error) => {
-        logger.error("Failed to launch game with Wine", error);
-        resolve(false);
-      });
+      processRef.unref();
+      resolve(true);
     });
-  } finally {
-    // The child inherited its own dup at fd 3 once spawn returned; release ours.
-    closeSeccompFd(seccompFd);
-  }
+
+    processRef.once("error", (error) => {
+      logger.error("Failed to launch game with Wine", error);
+      resolve(false);
+    });
+  });
 };
 
 interface LinuxCompatibilityLaunchContext {

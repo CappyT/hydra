@@ -60,9 +60,10 @@ export interface SandboxNetworkIsolationOptions {
   resolvConfSource?: string;
   resolvConfDest?: string;
   /**
-   * Egress policy the wrapper applies inside the game's namespace before the
-   * game starts (see sandbox-egress.ts). At least one of the two tools is set.
-   * nft is tried first; `ip rule` is the rendering for hosts without nft.
+   * Egress policy of the game's namespace, in place before the game starts (see
+   * sandbox-egress.ts). With `nftPath` the launcher loads the nft ruleset from
+   * outside the sandbox and the launch fails when it cannot. Without it, the
+   * wrapper applies the `ip rule` rendering, which has a known gap.
    */
   egress?: SandboxEgressOptions;
 }

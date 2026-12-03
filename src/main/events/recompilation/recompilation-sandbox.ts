@@ -1,5 +1,5 @@
 import { dialog } from "electron";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -8,14 +8,9 @@ import { sandboxHomesPath } from "@main/constants";
 import { db, levelKeys } from "@main/level";
 import { Sandbox, SandboxUnavailableError } from "@main/services";
 import { resolveLaunchCommand } from "@main/helpers/resolve-launch-command";
-import {
-  closeSeccompFd,
-  openSeccompFd,
-  withSeccompStdio,
-  wrapWithSandbox,
-  type SeccompStdioEntry,
-} from "@main/helpers/sandbox-launch";
+import { spawnSandboxed, wrapWithSandbox } from "@main/helpers/sandbox-launch";
 import { buildSandboxEnv } from "@main/helpers/sandbox-env";
+import type { SandboxStdioEntry } from "@main/helpers/sandbox-stdio";
 import { assertSafeSandboxPath, within } from "@main/helpers/sandbox-paths";
 import recompilationMeta from "./recompilation-meta.json";
 import {
@@ -103,7 +98,7 @@ export interface SandboxedRecompilationSpawnOptions {
   baseEnv: NodeJS.ProcessEnv;
   /** Variables the port's launch needs; set only on the final exec in the sandbox. */
   launchEnv?: Record<string, string>;
-  stdio: [SeccompStdioEntry, SeccompStdioEntry, SeccompStdioEntry];
+  stdio: [SandboxStdioEntry, SandboxStdioEntry, SandboxStdioEntry];
   detached?: boolean;
 }
 
@@ -213,26 +208,16 @@ export const spawnSandboxedRecompilation = (
     }
   );
 
-  const seccompFd = openSeccompFd(resolved);
-  try {
-    const child = spawn(resolved.command, resolved.args, {
-      cwd: options.cwd,
-      env: {
-        ...(sandboxEnabled
-          ? buildSandboxEnv(options.baseEnv)
-          : options.baseEnv),
-        ...resolved.env,
-      },
-      stdio: withSeccompStdio(options.stdio, seccompFd),
-      detached: options.detached ?? false,
-      shell: false,
-    });
-    trackLiveSandbox(child, roots);
-    return child;
-  } finally {
-    // The child inherited its own dup at fd 3; closing this copy is safe.
-    closeSeccompFd(seccompFd);
-  }
+  const child = spawnSandboxed(resolved, options.stdio, {
+    cwd: options.cwd,
+    env: {
+      ...(sandboxEnabled ? buildSandboxEnv(options.baseEnv) : options.baseEnv),
+      ...resolved.env,
+    },
+    detached: options.detached ?? false,
+  });
+  trackLiveSandbox(child, roots);
+  return child;
 };
 
 const readProcText = (file: string) => {

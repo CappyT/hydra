@@ -10,6 +10,7 @@ import * as sandboxEgress from "../services/sandbox-egress.ts";
 import * as sandboxPermissions from "../services/sandbox-permissions.ts";
 import * as sandboxEnv from "./sandbox-env.ts";
 import * as sandboxPaths from "./sandbox-paths.ts";
+import * as sandboxStdio from "./sandbox-stdio.ts";
 
 interface WrapCall {
   command: string;
@@ -34,6 +35,17 @@ interface Resolved {
   env: Record<string, string>;
 }
 
+interface SpawnCall {
+  command: string;
+  args: string[];
+  options: { stdio: unknown[]; shell: boolean; detached?: boolean };
+}
+
+interface ServeCall {
+  child: unknown;
+  load: { nftPath: string; nftRuleset: string };
+}
+
 const loadWrapWithSandbox = (options: {
   enabled: boolean;
   dataDir: string;
@@ -47,6 +59,8 @@ const loadWrapWithSandbox = (options: {
   cameras?: string[];
 }) => {
   const calls: WrapCall[] = [];
+  const spawns: SpawnCall[] = [];
+  const serves: ServeCall[] = [];
   const resolveTool = (names: string[]): string | null => {
     const [name] = names;
     if (name === "gamescope") return options.gamescopePath;
@@ -57,6 +71,10 @@ const loadWrapWithSandbox = (options: {
   const modules: Record<string, unknown> = {
     "node:crypto": {},
     "node:child_process": {
+      spawn: (command: string, args: string[], spawnOptions: never) => {
+        spawns.push({ command, args, options: spawnOptions });
+        return { fake: "child" };
+      },
       spawnSync: () =>
         options.ipAddrJson === null
           ? { status: 1, stdout: "" }
@@ -109,6 +127,13 @@ const loadWrapWithSandbox = (options: {
       sandboxResolvConfPath: path.join(options.dataDir, "resolv.conf"),
       sandboxSeccompFilterPath: path.join(options.dataDir, "seccomp.bpf"),
     },
+    "./sandbox-stdio": sandboxStdio,
+    "./sandbox-egress-loader": {
+      serveEgressControl: (child: unknown, load: ServeCall["load"]) => {
+        serves.push({ child, load });
+        return Promise.resolve({ ok: true });
+      },
+    },
     "./sandbox-paths": sandboxPaths,
     "./sandbox-env": sandboxEnv,
     "./resolve-system-binary": { resolveSystemBinary: resolveTool },
@@ -131,7 +156,20 @@ const loadWrapWithSandbox = (options: {
         userPreferences?: Record<string, unknown>;
         game?: Record<string, unknown>;
       }
-    ) => Resolved;
+    ) => Resolved & {
+      seccompFilterPath?: string;
+      egressLoad?: ServeCall["load"];
+    };
+    spawnSandboxed?: (
+      launch: {
+        command: string;
+        args: string[];
+        seccompFilterPath?: string;
+        egressLoad?: ServeCall["load"];
+      },
+      stdio: ["ignore", "ignore", "ignore"],
+      spawnOptions: { detached?: boolean }
+    ) => unknown;
   } = {};
   new Function("exports", "require", "process", "Buffer", outputText)(
     exports,
@@ -139,7 +177,13 @@ const loadWrapWithSandbox = (options: {
     { platform: "linux", env: options.hostEnv },
     Buffer
   );
-  return { wrapWithSandbox: exports.wrapWithSandbox!, calls };
+  return {
+    wrapWithSandbox: exports.wrapWithSandbox!,
+    spawnSandboxed: exports.spawnSandboxed!,
+    calls,
+    spawns,
+    serves,
+  };
 };
 
 describe("wrapWithSandbox", () => {
@@ -411,5 +455,152 @@ describe("wrapWithSandbox", () => {
     assert.equal(egress?.nftPath, undefined);
     assert.equal(egress?.ipPath, "/usr/bin/ip");
     assert.ok(egress!.ipCommands.length > 0);
+  });
+
+  it("hands the nft ruleset to the caller and keeps it out of the argv", () => {
+    const { wrapWithSandbox, calls } = loadWrapWithSandbox({
+      enabled: true,
+      dataDir,
+      hostEnv,
+      gamescopePath: null,
+      networkIsolation: true,
+    });
+
+    const result = wrapWithSandbox(launch(), { gameDir });
+
+    assert.equal(result.egressLoad?.nftPath, "/usr/bin/nft");
+    assert.equal(
+      result.egressLoad?.nftRuleset,
+      calls[0].networkIsolation?.egress?.nftRuleset
+    );
+    assert.ok(!result.args.some((arg) => arg.includes("hydra_egress")));
+  });
+
+  it("carries no ruleset without nft, without isolation or without the sandbox", () => {
+    for (const variant of [
+      { networkIsolation: true, tools: { nft: null } },
+      { networkIsolation: false },
+    ]) {
+      const { wrapWithSandbox } = loadWrapWithSandbox({
+        enabled: true,
+        dataDir,
+        hostEnv,
+        gamescopePath: null,
+        ...variant,
+      });
+      assert.equal(
+        wrapWithSandbox(launch(), { gameDir }).egressLoad,
+        undefined
+      );
+    }
+    const off = loadWrapWithSandbox({
+      enabled: false,
+      dataDir,
+      hostEnv,
+      gamescopePath: null,
+      networkIsolation: true,
+    });
+    assert.equal(
+      off.wrapWithSandbox(launch(), { gameDir }).egressLoad,
+      undefined
+    );
+  });
+});
+
+describe("spawnSandboxed", () => {
+  let root: string;
+  let filter: string;
+
+  before(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "sandbox-spawn-"));
+    filter = path.join(root, "seccomp.bpf");
+    fs.writeFileSync(filter, "bpf");
+  });
+
+  after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const load = { nftPath: "/usr/bin/nft", nftRuleset: "table inet x {}\n" };
+  const create = () =>
+    loadWrapWithSandbox({
+      enabled: true,
+      dataDir: root,
+      hostEnv: { HOME: root, PATH: "/usr/bin" },
+      gamescopePath: null,
+    });
+
+  it("opens the filter at fd 3, adds the control socket at fd 4 and serves it", () => {
+    const { spawnSandboxed, spawns, serves } = create();
+
+    const child = spawnSandboxed(
+      {
+        command: "/usr/bin/bwrap",
+        args: ["--"],
+        seccompFilterPath: filter,
+        egressLoad: load,
+      },
+      ["ignore", "ignore", "ignore"],
+      { detached: true }
+    );
+
+    const [spawned] = spawns;
+    assert.equal(spawned.command, "/usr/bin/bwrap");
+    assert.equal(spawned.options.shell, false);
+    assert.equal(spawned.options.detached, true);
+    assert.deepEqual(spawned.options.stdio.slice(0, 3), [
+      "ignore",
+      "ignore",
+      "ignore",
+    ]);
+    assert.equal(typeof spawned.options.stdio[3], "number");
+    assert.equal(spawned.options.stdio[4], "pipe");
+    assert.deepEqual(serves, [{ child, load }]);
+  });
+
+  it("ignores fd 3 for a control socket without a filter", () => {
+    const { spawnSandboxed, spawns, serves } = create();
+
+    spawnSandboxed(
+      { command: "/usr/bin/bwrap", args: [], egressLoad: load },
+      ["ignore", "ignore", "ignore"],
+      {}
+    );
+
+    assert.deepEqual(spawns[0].options.stdio.slice(3), ["ignore", "pipe"]);
+    assert.equal(serves.length, 1);
+  });
+
+  it("adds neither fd for a launch that needs none", () => {
+    const { spawnSandboxed, spawns, serves } = create();
+
+    spawnSandboxed(
+      { command: "/usr/bin/game", args: [] },
+      ["ignore", "ignore", "ignore"],
+      {}
+    );
+
+    assert.deepEqual(spawns[0].options.stdio, ["ignore", "ignore", "ignore"]);
+    assert.equal(serves.length, 0);
+  });
+
+  it("refuses to spawn when the filter cannot be opened", () => {
+    const { spawnSandboxed, spawns } = create();
+
+    assert.throws(
+      () =>
+        spawnSandboxed(
+          {
+            command: "/usr/bin/bwrap",
+            args: [],
+            seccompFilterPath: path.join(root, "missing"),
+          },
+          ["ignore", "ignore", "ignore"],
+          {}
+        ),
+      (error: unknown) =>
+        error instanceof commandBuilder.SandboxUnavailableError
+    );
+    assert.equal(spawns.length, 0);
   });
 });

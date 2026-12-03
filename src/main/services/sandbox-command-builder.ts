@@ -21,14 +21,16 @@ export const WRAPPER_SHELL_PATH = "/usr/bin/bash";
  *      `unshare --net -- sleep infinity`),
  *   2. hands the netns to pasta in ATTACH mode (`--netns`) for userspace NAT —
  *      pasta services the namespace and does NOT exec the game,
- *   3. runs the real game inside the netns with every capability dropped
+ *   3. applies the egress policy: nft rules are loaded by the launcher over the
+ *      control socket (fd 4), `ip rule` commands run here (see below),
+ *   4. runs the real game inside the netns with every capability dropped
  *      (`nsenter` + `setpriv`), so the game ends up at CapEff=CapPrm=0.
  *
  * Keeping ONE user namespace (never letting pasta create its own, which the old
  * outermost `pasta -- <game>` design did) is what lets the game's own nested
  * unprivileged user namespaces — gamescope's glycin bwrap, Proton's
- * pressure-vessel — still work. pasta's path and DNS targets arrive via env
- * (`HYDRA_PASTA_*`, set with bwrap `--setenv`) so nothing is interpolated into
+ * pressure-vessel — still work. pasta's path, DNS targets and the egress mode arrive
+ * via env (`HYDRA_PASTA_*`, `HYDRA_EGRESS_*`, set with bwrap `--setenv`) so nothing is interpolated into
  * this script; the game command + args arrive as the script's positional
  * parameters (`"$@"`). Setup failures refuse to execute the game. Every wait
  * is bounded and namespace identity is verified before pasta or the game starts.
@@ -55,7 +57,7 @@ trap 'exit 125' HUP INT TERM
 
 # A /proc namespace entry exists before unshare finishes. Compare identities.
 _host_netns=$(/usr/bin/readlink /proc/self/ns/net) || _fail_closed "cannot inspect host netns"
-/usr/bin/unshare --net -- /usr/bin/sleep infinity &
+/usr/bin/unshare --net -- /usr/bin/sleep infinity 4>&- &
 _ph=$!
 _netns="/proc/\${_ph}/ns/net"
 
@@ -80,7 +82,7 @@ done
 "$_pasta" --config-net --quiet -f -t none -u none -T none -U none --no-map-gw \\
   \${HYDRA_PASTA_DNS_FORWARD:+--dns-forward "$HYDRA_PASTA_DNS_FORWARD"} \\
   \${HYDRA_PASTA_DNS_HOST:+--dns-host "$HYDRA_PASTA_DNS_HOST"} \\
-  --netns "$_netns" &
+  --netns "$_netns" 4>&- &
 _pasta_pid=$!
 
 # Require a configured non-loopback interface, not merely a live helper.
@@ -98,15 +100,25 @@ done
 [ "$_ready" = 1 ] || _fail_closed "pasta failed to configure the isolated network"
 kill -0 "$_pasta_pid" 2>/dev/null || _fail_closed "pasta exited during setup"
 
-# 3) Egress policy, applied inside the game's netns while this wrapper still
-# holds CAP_NET_ADMIN. The game cannot change it: it has no capability over this
-# namespace. nft loads the whole ruleset or nothing, so a failed load leaves the
-# namespace clean for the ip-rule rendering of the same policy.
+# 3) Egress policy for the game's netns. With a control socket (fd 4) the
+# launcher loads the nft ruleset from outside: seccomp denies NETLINK_NETFILTER in
+# here, and the ruleset never enters the sandbox. Once nft is planned there is no
+# fallback to ip rules: a socket bound to an interface bypasses them. Without the
+# socket, the ip rules run here while this wrapper still holds CAP_NET_ADMIN. The
+# game cannot change either: it has no capability over this namespace.
+_request_nft_load() {
+  local _identity _reply=""
+  _identity=$(/usr/bin/readlink "$_netns") || return 1
+  [ -n "$_identity" ] && [ "$_identity" != "$_host_netns" ] || return 1
+  printf 'netns %s\n' "$_identity" >&4 || return 1
+  read -r -t 20 -u 4 _reply || return 1
+  [ "$_reply" = nft-ok ]
+}
 _apply_egress() {
-  if [ -n "\${HYDRA_EGRESS_NFT_BIN:-}" ] && [ -n "\${HYDRA_EGRESS_NFT_RULES:-}" ]; then
-    printf '%s' "$HYDRA_EGRESS_NFT_RULES" \\
-      | /usr/bin/nsenter --net="$_netns" -- "$HYDRA_EGRESS_NFT_BIN" -f - 2>/dev/null \\
-      && return 0
+  if [ -n "\${HYDRA_EGRESS_CONTROL_FD:-}" ]; then
+    [ "$HYDRA_EGRESS_CONTROL_FD" = 4 ] || return 1
+    _request_nft_load
+    return
   fi
   [ -n "\${HYDRA_EGRESS_IP_BIN:-}" ] && [ -n "\${HYDRA_EGRESS_IP_RULES:-}" ] || return 1
   while IFS= read -r _rule; do
@@ -117,9 +129,11 @@ _apply_egress() {
 if [ "\${HYDRA_EGRESS:-}" = 1 ]; then
   _apply_egress || _fail_closed "cannot apply the egress policy"
 fi
+# Neither the game nor a helper inherits the control socket.
+exec 4>&-
 # The game does not need the setup variables; they list the host addresses.
 unset HYDRA_PASTA_BIN HYDRA_PASTA_DNS_FORWARD HYDRA_PASTA_DNS_HOST HYDRA_EGRESS \\
-  HYDRA_EGRESS_NFT_BIN HYDRA_EGRESS_NFT_RULES HYDRA_EGRESS_IP_BIN HYDRA_EGRESS_IP_RULES
+  HYDRA_EGRESS_CONTROL_FD HYDRA_EGRESS_IP_BIN HYDRA_EGRESS_IP_RULES
 
 # 4) Enter the netns (CAP_SYS_ADMIN), then drop ALL capabilities before the
 # game: clearing the ambient+inheritable sets leaves CapEff=CapPrm=0, which the
@@ -253,7 +267,9 @@ export interface SandboxWrapOptions {
    * the old outermost-`pasta` design, no second user namespace is ever created,
    * so the game's own nested unprivileged userns (gamescope/pressure-vessel)
    * keeps working. Omitted only on explicit opt-out; the launch resolver rejects
-   * unavailable pasta when isolation is requested.
+   * unavailable pasta when isolation is requested. With an nft egress policy
+   * the wrapper also needs the control socket at spawn stdio index 4
+   * (HYDRA_EGRESS_CONTROL_FD); spawnSandboxed places it.
    */
   networkIsolation?: SandboxNetworkIsolationOptions;
   /**
@@ -418,15 +434,10 @@ export const buildSandboxArgs = (
     const egress = networkIsolation.egress;
     if (egress) {
       bwrapArgs.push("--setenv", "HYDRA_EGRESS", "1");
+      // The launcher loads the nft ruleset through the control socket; the
+      // caller places it at this stdio index (see sandbox-stdio.ts).
       if (egress.nftPath) {
-        bwrapArgs.push(
-          "--setenv",
-          "HYDRA_EGRESS_NFT_BIN",
-          egress.nftPath,
-          "--setenv",
-          "HYDRA_EGRESS_NFT_RULES",
-          egress.nftRuleset
-        );
+        bwrapArgs.push("--setenv", "HYDRA_EGRESS_CONTROL_FD", "4");
       }
       if (egress.ipPath) {
         bwrapArgs.push(
@@ -595,7 +606,6 @@ export const buildSandboxArgs = (
     protonDir,
     ...extraRoBinds,
     networkIsolation?.pastaPath,
-    networkIsolation?.egress?.nftPath,
     networkIsolation?.egress?.ipPath,
     ...(hideX11
       ? []

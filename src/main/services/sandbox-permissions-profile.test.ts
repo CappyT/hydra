@@ -138,8 +138,11 @@ describe("sandbox permission binds", () => {
       networkIsolation: { pastaPath: "/usr/bin/pasta", egress },
     });
     assert.equal(setenv(args, "HYDRA_EGRESS"), "1");
-    assert.equal(setenv(args, "HYDRA_EGRESS_NFT_BIN"), egress.nftPath);
-    assert.equal(setenv(args, "HYDRA_EGRESS_NFT_RULES"), egress.nftRuleset);
+    // The launcher loads the nft ruleset: only the control fd reaches the wrapper.
+    assert.equal(setenv(args, "HYDRA_EGRESS_CONTROL_FD"), "4");
+    assert.equal(setenv(args, "HYDRA_EGRESS_NFT_BIN"), undefined);
+    assert.equal(setenv(args, "HYDRA_EGRESS_NFT_RULES"), undefined);
+    assert.ok(!args.includes(egress.nftRuleset));
     assert.equal(
       setenv(args, "HYDRA_EGRESS_IP_RULES"),
       "rule add priority 200 to 10.0.0.0/8 prohibit\n" +
@@ -176,7 +179,7 @@ describe("network wrapper egress step", () => {
     const unset = order("unset HYDRA_PASTA_BIN");
     assert.ok(unset > 0 && unset < order("/usr/bin/setpriv --inh-caps=-all"));
     for (const name of [
-      "HYDRA_EGRESS_NFT_RULES",
+      "HYDRA_EGRESS_CONTROL_FD",
       "HYDRA_EGRESS_IP_RULES",
       "HYDRA_PASTA_DNS_HOST",
     ]) {
