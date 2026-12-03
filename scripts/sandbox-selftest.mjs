@@ -25,6 +25,8 @@ import {
   stopFilteredPulse,
 } from "../src/main/services/sandbox-audio.ts";
 import { resolveSystemBinary } from "../src/main/helpers/resolve-system-binary.ts";
+import { buildSandboxStdio } from "../src/main/helpers/sandbox-stdio.ts";
+import { serveEgressControl } from "../src/main/helpers/sandbox-egress-loader.ts";
 
 const listen = (server, ...target) =>
   new Promise((resolve, reject) => {
@@ -59,23 +61,71 @@ const findLanTarget = async (ipPath) => {
   return null;
 };
 
-const runProbe = (command, args, env, fd) =>
+/** What the launcher loads into the namespace of a profile (spawnSandboxed does
+ *  the same for the real launches). */
+const egressLoadOf = (profile) => {
+  const egress = profile.networkIsolation?.egress;
+  return egress?.nftPath
+    ? { nftPath: egress.nftPath, nftRuleset: egress.nftRuleset }
+    : undefined;
+};
+
+const runProbe = (command, args, env, fd, egressLoad) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       env,
-      stdio: ["ignore", "pipe", "pipe", fd ?? "ignore"],
+      stdio: buildSandboxStdio(
+        ["ignore", "pipe", "pipe"],
+        fd ?? null,
+        Boolean(egressLoad)
+      ),
       timeout: 30000,
       killSignal: "SIGKILL",
     });
+    const loaded = egressLoad
+      ? serveEgressControl(child, egressLoad, {
+          log: (message) => console.error(message),
+        })
+      : Promise.resolve(null);
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (s) => (stdout += s));
     child.stderr.on("data", (s) => (stderr += s));
     child.once("error", reject);
-    child.once("close", (code, signal) =>
-      resolve({ code, signal, stdout, stderr })
+    child.once("close", async (code, signal) =>
+      resolve({ code, signal, stdout, stderr, egress: await loaded })
     );
   });
+
+/**
+ * Datagram destinations the egress policy must refuse on every kind of socket:
+ * multicast groups (v4 and v6), the limited broadcast and the subnet broadcast
+ * of each host address. The host addresses themselves come from the TCP list.
+ */
+const udpGroupTargets = (interfaces, port) => {
+  const up = interfaces.filter(
+    (iface) => iface.ifname !== "lo" && iface.flags?.includes("UP")
+  );
+  const v6Names = up
+    .filter((iface) => iface.addr_info?.some((a) => a.family === "inet6"))
+    .map((iface) => iface.ifname)
+    .slice(0, 3);
+  return [
+    "239.255.255.250:1900",
+    "224.0.0.251:5353",
+    `255.255.255.255:${port}`,
+    ...up.flatMap((iface) =>
+      (iface.addr_info ?? [])
+        .filter((a) => a.family === "inet" && a.broadcast)
+        .map((a) => `${a.broadcast}:${port}`)
+    ),
+    ...v6Names.flatMap((name) => [
+      `[ff02::1%${name}]:${port}`,
+      `[ff02::fb%${name}]:5353`,
+    ]),
+    ...(v6Names.length > 0 ? ["[ff05::c]:1900"] : []),
+  ];
+};
 
 const createSysvCanary = (fixturePath) => {
   const source = `
@@ -136,10 +186,15 @@ const main = async () => {
     );
   const nftPath = resolveSystemBinary(["nft"]);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hydra-sbx-selftest-"));
-  const server = net.createServer((socket) => socket.end("hydra-selftest\n"));
+  // A probe that leaks resets the connection it opened: not a selftest crash.
+  const serve = (socket) => {
+    socket.on("error", () => {});
+    socket.end("hydra-selftest\n");
+  };
+  const server = net.createServer(serve);
   // Listens on every address: reaches the game through any host address that
   // the egress policy forgets.
-  const wildcard = net.createServer((socket) => socket.end("hydra-selftest\n"));
+  const wildcard = net.createServer(serve);
   const abstractName = `hydra-selftest-${process.pid}`;
   const abstractServer = net.createServer((socket) => socket.end());
   let fd;
@@ -193,15 +248,38 @@ const main = async () => {
     );
     if (!hostAddresses || routedSubnets.includes(null))
       throw new Error("cannot read the host addresses and routes");
-    const hostTargets = JSON.parse(ipAddrJson).flatMap((iface) =>
-      (iface.addr_info ?? [])
-        .filter((entry) => entry.local && entry.scope !== "host")
-        .map((entry) =>
-          entry.family === "inet6"
-            ? `[${entry.local}${entry.scope === "link" ? `%${iface.ifname}` : ""}]:${wildcardPort}`
-            : `${entry.local}:${wildcardPort}`
-        )
+    const interfaces = JSON.parse(ipAddrJson);
+    const addressTargets = (list) =>
+      list.flatMap((iface) =>
+        (iface.addr_info ?? [])
+          .filter((entry) => entry.local && entry.scope !== "host")
+          .map((entry) =>
+            entry.family === "inet6"
+              ? `[${entry.local}${entry.scope === "link" ? `%${iface.ifname}` : ""}]:${wildcardPort}`
+              : `${entry.local}:${wildcardPort}`
+          )
+      );
+    const hostTargets = addressTargets(interfaces);
+    // pasta copies the addresses of the uplink interfaces into the namespace, so
+    // a datagram to one of them stays local. The other interfaces (bridges, VPN)
+    // are the host addresses the policy has to refuse.
+    const uplinks = new Set(
+      ["-4", "-6"].flatMap((family) =>
+        JSON.parse(
+          spawnSync(ipPath, ["-j", family, "route", "show", "default"], {
+            encoding: "utf8",
+          }).stdout || "[]"
+        ).map((route) => route.dev)
+      )
     );
+    const otherInterfaces = interfaces.filter(
+      (iface) => iface.ifname !== "lo" && !uplinks.has(iface.ifname)
+    );
+    const otherTargets = addressTargets(otherInterfaces);
+    const udpTargets = [
+      ...otherTargets,
+      ...udpGroupTargets(interfaces, wildcardPort),
+    ];
     const lanTarget = await findLanTarget(ipPath);
     const lanTargets = lanTarget ? [`${lanTarget.host}:${lanTarget.port}`] : [];
     const egress = (allowLocalNetwork, engine = nftPath ? "nft" : "ip") => ({
@@ -244,7 +322,18 @@ const main = async () => {
       PROBE_SECCOMP_LEVEL: "medium",
       PROBE_SYSV_IPC_KEY: sysv.key,
       PROBE_WRITE_CANARY_ID: writeCanaryId,
-      PROBE_BLOCKED_TCP_TARGETS: [...hostTargets, ...lanTargets].join(","),
+      // IPv4 only: a bound IPv6 connect that nft rejects gets no ICMPv6 error
+      // back on its bound device, and the probe counts it as pending. The IPv6
+      // targets have their own run below.
+      PROBE_BLOCKED_TCP_TARGETS: [
+        ...addressTargets(otherInterfaces).filter(
+          (target) => !target.startsWith("[")
+        ),
+        ...lanTargets,
+      ].join(","),
+      PROBE_BLOCKED_UDP_TARGETS: [...udpTargets, ...lanTargets].join(","),
+      // Only the nft rendering stops a socket bound to an interface.
+      ...(nftPath ? { PROBE_BOUND_SOCKET_EGRESS_BLOCKED: "1" } : {}),
       PROBE_HOST_ABSTRACT_SOCKET: abstractName,
       PROBE_ALLOWED_RUNTIME_SOCKETS: [
         process.env.WAYLAND_DISPLAY,
@@ -284,7 +373,17 @@ const main = async () => {
       },
     };
     const { command, args } = buildSandboxArgs(profile);
-    const result = await runProbe(command, args, env, fd);
+    const result = await runProbe(
+      command,
+      args,
+      env,
+      fd,
+      egressLoadOf(profile)
+    );
+    if (nftPath && result.egress?.ok !== true)
+      throw new Error(
+        `the default run did not load the nft policy: ${JSON.stringify(result.egress)}`
+      );
     if (result.stderr) console.error(result.stderr.trim());
     if (result.signal) throw new Error(`probe terminated: ${result.signal}`);
     const results = JSON.parse(result.stdout);
@@ -304,6 +403,8 @@ const main = async () => {
       "shared-runtime",
       "seccomp-enforcement",
       "egress-policy",
+      "datagram-egress",
+      ...(nftPath ? ["bound-socket-egress"] : []),
       "abstract-socket-isolation",
       "runtime-sockets",
       "sibling-processes",
@@ -406,7 +507,8 @@ const main = async () => {
         invocation.command,
         profileOverrides.mapArgs?.(invocation.args) ?? invocation.args,
         { ...env, PROBE_WRITE_CANARY_ID: randomUUID(), ...envOverrides },
-        probeFd
+        probeFd,
+        egressLoadOf({ ...profile, ...profileOverrides })
       );
       fs.closeSync(probeFd);
       if (outcome.signal)
@@ -435,12 +537,32 @@ const main = async () => {
           {}
         ),
         "ip-rule engine",
-        { "egress-policy": "PASS", "network-open": "PASS" }
+        {
+          "egress-policy": "PASS",
+          "network-open": "PASS",
+          // Negative control: ip rules do not stop a socket bound to an interface.
+          "bound-socket-egress": "FAIL",
+        }
       );
-      console.log("sandbox-selftest: ip-rule egress engine verified");
+      console.log(
+        "sandbox-selftest: ip-rule egress engine verified, bound-socket gap detected"
+      );
     } else {
       console.log("sandbox-selftest: nft not installed, ip-rule engine only");
     }
+
+    // Every address of the host, the IPv6 ones included, over plain sockets.
+    expectStatus(
+      await probeWith(
+        {},
+        {
+          PROBE_BLOCKED_TCP_TARGETS: [...hostTargets, ...lanTargets].join(","),
+          PROBE_BOUND_SOCKET_EGRESS_BLOCKED: "0",
+        }
+      ),
+      "all host addresses",
+      { "egress-policy": "PASS" }
+    );
 
     expectStatus(
       await probeWith(
@@ -450,7 +572,11 @@ const main = async () => {
             egress: egress(true),
           },
         },
-        { PROBE_BLOCKED_TCP_TARGETS: hostTargets.join(",") }
+        {
+          PROBE_BLOCKED_TCP_TARGETS: hostTargets.join(","),
+          PROBE_BLOCKED_UDP_TARGETS: otherTargets.join(","),
+          PROBE_BOUND_SOCKET_EGRESS_BLOCKED: "0",
+        }
       ),
       "local network allowed",
       { "egress-policy": "PASS", "network-open": "PASS" }
@@ -534,7 +660,8 @@ const main = async () => {
         invocation.command,
         invocation.args,
         env,
-        payloadFd
+        payloadFd,
+        egressLoadOf({ ...profile, ...overrides })
       );
       fs.closeSync(payloadFd);
       return outcome;
@@ -623,6 +750,23 @@ const main = async () => {
       fs.existsSync(pastaFailure.started)
     ) {
       throw new Error("invalid pasta executed the payload");
+    }
+
+    // A planned nft policy that cannot load must not fall back to ip rules.
+    if (nftPath) {
+      const nftFailure = await runPayload("nft-failure", {
+        networkIsolation: {
+          ...profile.networkIsolation,
+          egress: { ...egress(false), nftPath: "/usr/bin/false" },
+        },
+      });
+      if (
+        nftFailure.outcome.code !== 125 ||
+        !nftFailure.outcome.stderr.includes("[hydra-net]") ||
+        fs.existsSync(nftFailure.started)
+      ) {
+        throw new Error("a failed nft load executed the payload");
+      }
     }
 
     const truncatedFilter = path.join(root, "truncated.bpf");
