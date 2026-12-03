@@ -83,8 +83,10 @@ All of this is on `main` and shipped; docs/FORK.md has the operational detail.
   *inside* bwrap as outermost command) so nested user namespaces
   (Proton pressure-vessel, gamescope) keep working. Host loopback unreachable,
   DNS forwarded. Default ON when pasta present; per-game/global opt-out. An
-  egress policy inside the game's namespace (`sandbox-egress.ts`: nft, with an
-  `ip rule` fallback) always rejects the host's own addresses.
+  egress policy inside the game's namespace (`sandbox-egress.ts`) always
+  rejects the host's own addresses. The launcher loads the nft ruleset from
+  outside the sandbox (`sandbox-egress-loader.ts`, control socket on fd 4);
+  `ip rule` runs in the wrapper only on hosts without nft.
 - **Sandbox permissions** (`sandbox-permissions.ts`), denied by default, global
   default plus per-game tri-state: local network (the egress policy rejects
   private ranges and attached subnets), microphone (denied = a filtered,

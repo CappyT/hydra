@@ -13,9 +13,10 @@
  *     every network it routes apart from the default route.
  * The DNS forward address stays reachable on port 53.
  *
- * Two renderings of the same policy: an nftables ruleset (complete), and
- * `ip rule` commands for hosts without nft. The fallback does not stop a
- * multicast datagram sent on a socket bound to the interface.
+ * Two renderings of the same policy: an nftables ruleset (complete), which the
+ * launcher loads from outside the sandbox, and `ip rule` commands for hosts
+ * without nft. The fallback does not stop a datagram or a connection on a socket
+ * bound to an interface.
  *
  * Pure and electron-free so the generated text is unit-testable.
  */

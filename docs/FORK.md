@@ -273,11 +273,18 @@ writes land in the intended directories. The exposure checks require that:
 Negative controls cover missing seccomp and network isolation, shared SysV IPC,
 an exposed runtime, an injected fake secret, the session audio sockets, gateway
 loopback remapping and a bwrap reaper left in the host network namespace. More
-runs prove the `ip rule` egress engine, the local-network permission in both
+runs prove that the `ip rule` egress engine leaves a socket bound to an
+interface open (the documented gap), the local-network permission in both
 states, the socket filter at `high` and its known `socketcall` gap at `medium`,
 and that the filtered audio endpoint plays but neither records nor loads
-modules. Payload sentinels also prove that invalid pasta and a truncated
-seccomp filter refuse execution. The selftest needs `ip`, `pipewire-pulse` and
+modules. Payload sentinels also prove that invalid pasta, a truncated
+seccomp filter and an nft load that fails refuse execution. The default run
+must load the nft ruleset through the control socket, and its `datagram-egress`
+and `bound-socket-egress` checks send datagrams to multicast groups, the
+broadcast addresses and the host addresses of the non-uplink interfaces, also
+on sockets bound to an interface or an address. pasta copies the addresses of
+the uplink interface into the namespace, so those stay out of the datagram
+targets. The selftest needs `ip`, `pipewire-pulse` and
 a session runtime dir; the LAN and audio runs skip themselves, with a message,
 when the gateway offers no open port or `pactl`/`parecord` are missing.
 
@@ -413,8 +420,8 @@ pasta forwards each connection of the game from the host network namespace. A
 destination that is local to the host therefore reaches the host services that
 listen on a wildcard address: the address of a container bridge (also when the
 bridge is down), a VPN interface, the IPv6 link-local address. Every LAN device
-is one hop away. Before the game starts, the wrapper applies a policy inside
-the game's namespace, where the game holds no capability:
+is one hop away. Before the game starts, a policy is in place inside the
+game's namespace, where the game holds no capability:
 
 - always: reject every address of the host (`ip -j addr show`; node's
   `os.networkInterfaces()` omits interfaces that are down);
@@ -426,14 +433,32 @@ the game's namespace, where the game holds no capability:
 - the DNS forward address stays reachable on port 53, and IPv6 neighbour
   discovery is accepted.
 
-`src/main/services/sandbox-egress.ts` renders the policy twice. The wrapper
-loads the nftables ruleset when a trusted `nft` exists (output hook, rejects
-multicast and broadcast too). Without `nft`, or when the load fails, it runs
-the `ip rule ... prohibit` rendering (iproute2). That fallback rejects all
-unicast traffic the same way, but a multicast datagram sent on a socket bound
-to the interface still leaves, so LAN discovery (mDNS) is not stopped. If
-neither applies, or the host addresses and routes cannot be read, the game
-does not start. `ip` is required for isolated launches. The policy is a
+`src/main/services/sandbox-egress.ts` renders the policy twice. With a trusted
+`nft`, the launcher loads the nftables ruleset (output hook, rejects multicast
+and broadcast too) from outside the sandbox. seccomp denies `NETLINK_NETFILTER`
+and bwrap installs the filter before the wrapper runs, so nft cannot run in
+there, and the ruleset never enters the sandbox. The wrapper asks over a control
+socket, spawn stdio fd 4 (`HYDRA_EGRESS_CONTROL_FD=4`, set only when `nft`
+exists): it sends `netns <identity of the game namespace>`. The launcher
+(`src/main/helpers/sandbox-egress-loader.ts`) finds the host pid in that
+namespace under the pid of bwrap, joins its user and network namespaces with
+`nsenter --user --net --preserve-credentials --keep-caps`, loads the ruleset
+from stdin, checks that the pid still has the same namespace, and checks
+`nft list table inet hydra_egress`. It answers `nft-ok` or `fail`. The wrapper
+refuses to start the game on anything but `nft-ok`, on EOF and after 20
+seconds: a planned nft policy never falls back to ip rules. The wrapper closes
+fd 4 in the placeholder and in pasta, and before the game starts. Every
+sandboxed spawn goes through `spawnSandboxed`
+(`src/main/helpers/sandbox-launch.ts`), which places the seccomp filter at fd 3
+and the control socket at fd 4. `--keep-caps` needs util-linux 2.38 or newer.
+
+Without `nft`, the wrapper runs the `ip rule ... prohibit` rendering
+(iproute2). That fallback rejects unicast traffic the same way, but a socket
+bound to an interface (`SO_BINDTODEVICE`, `IP_MULTICAST_IF`, `IP_PKTINFO`) still
+reaches the LAN with multicast and the host addresses with UDP, so LAN
+discovery (mDNS) is not stopped. If neither tool is available, or the host
+addresses and routes cannot be read, the game does not start. `ip` is required
+for isolated launches. The policy is a
 snapshot: an address or route the host gets after the launch (a rotated IPv6
 temporary address, a VPN that comes up, a new container network) is covered
 only by the ranges until the next launch. Other IPv6 prefixes of the site
