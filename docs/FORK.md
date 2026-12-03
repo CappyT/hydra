@@ -438,21 +438,31 @@ game's namespace, where the game holds no capability:
 and broadcast too) from outside the sandbox. seccomp denies `NETLINK_NETFILTER`
 and bwrap installs the filter before the wrapper runs, so nft cannot run in
 there, and the ruleset never enters the sandbox. The wrapper asks over a control
-socket, spawn stdio fd 4 (`HYDRA_EGRESS_CONTROL_FD=4`, set only when `nft`
-exists): it sends `netns <identity of the game namespace>`. The launcher
-(`src/main/helpers/sandbox-egress-loader.ts`) finds the host pid in that
-namespace under the pid of bwrap, joins its user and network namespaces with
-`nsenter --user --net --preserve-credentials --keep-caps`, loads the ruleset
-from stdin, checks that the pid still has the same namespace, and checks
-`nft list table inet hydra_egress`. It answers `nft-ok` or `fail`. The wrapper
-refuses to start the game on anything but `nft-ok`, on EOF and after 20
-seconds: a planned nft policy never falls back to ip rules. The wrapper closes
+socket, spawn stdio fd 4 (`HYDRA_EGRESS_CONTROL_FD=4`, set only when the
+launcher plans nft): it sends `netns <identity of the game namespace>`. The
+launcher (`src/main/helpers/sandbox-egress-loader.ts`) finds the host pid in
+that namespace under the pid of bwrap and pins the namespace by file
+descriptor. It opens `/proc/<pid>/ns/net`, checks that the inode matches the
+request, opens `/proc/<pid>/ns/user`, and checks the net inode of the pid again,
+so a reused pid is refused. It passes both fds to
+`nsenter --user=/proc/self/fd/3 --net=/proc/self/fd/4 --preserve-credentials
+--keep-caps`, loads the ruleset from stdin, and checks
+`nft list table inet hydra_egress` through the same fds. It answers `nft-ok` or
+`fail`. The wrapper refuses to start the game on anything but `nft-ok`, on EOF
+and after 20 seconds: a planned nft policy never falls back to ip rules, and
+the ip rules do not reach the sandbox environment then. The wrapper closes
 fd 4 in the placeholder and in pasta, and before the game starts. Every
 sandboxed spawn goes through `spawnSandboxed`
 (`src/main/helpers/sandbox-launch.ts`), which places the seccomp filter at fd 3
-and the control socket at fd 4. `--keep-caps` needs util-linux 2.38 or newer.
+and the control socket at fd 4. `--keep-caps` needs util-linux 2.40 or newer.
+The launcher reads `nsenter --help` once per process: without the option nft is
+not planned, the ip rules apply and the log has one warning.
 
-Without `nft`, the wrapper runs the `ip rule ... prohibit` rendering
+For each blocked network, the nft ruleset rejects TCP with a reset before the
+plain reject. A socket bound to the uplink does not see the ICMP error of a
+plain reject (it arrives on `lo`), so its connect would stay pending.
+
+Without `nft` (or without `nsenter --keep-caps`), the wrapper runs the `ip rule ... prohibit` rendering
 (iproute2). That fallback rejects unicast traffic the same way, but a socket
 bound to an interface (`SO_BINDTODEVICE`, `IP_MULTICAST_IF`, `IP_PKTINFO`) still
 reaches the LAN with multicast and the host addresses with UDP, so LAN
