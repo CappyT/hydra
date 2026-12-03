@@ -26,7 +26,10 @@ import {
 } from "../src/main/services/sandbox-audio.ts";
 import { resolveSystemBinary } from "../src/main/helpers/resolve-system-binary.ts";
 import { buildSandboxStdio } from "../src/main/helpers/sandbox-stdio.ts";
-import { serveEgressControl } from "../src/main/helpers/sandbox-egress-loader.ts";
+import {
+  nsenterSupportsKeepCaps,
+  serveEgressControl,
+} from "../src/main/helpers/sandbox-egress-loader.ts";
 
 const listen = (server, ...target) =>
   new Promise((resolve, reject) => {
@@ -70,14 +73,14 @@ const egressLoadOf = (profile) => {
     : undefined;
 };
 
-const runProbe = (command, args, env, fd, egressLoad) =>
+const runProbe = (command, args, env, fd, egressLoad, controlSocket) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       env,
       stdio: buildSandboxStdio(
         ["ignore", "pipe", "pipe"],
         fd ?? null,
-        Boolean(egressLoad)
+        controlSocket ?? Boolean(egressLoad)
       ),
       timeout: 30000,
       killSignal: "SIGKILL",
@@ -184,7 +187,14 @@ const main = async () => {
     throw new Error(
       "ip (iproute2), pipewire-pulse and a session runtime dir are required for the default profile selftest"
     );
-  const nftPath = resolveSystemBinary(["nft"]);
+  // The launcher loads nft through nsenter --keep-caps (util-linux >= 2.40).
+  const nftBinary = resolveSystemBinary(["nft"]);
+  const nftPath =
+    nftBinary && nsenterSupportsKeepCaps() ? nftBinary : undefined;
+  if (nftBinary && !nftPath)
+    console.log(
+      "sandbox-selftest: nsenter has no --keep-caps, nft is not planned"
+    );
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hydra-sbx-selftest-"));
   // A probe that leaks resets the connection it opened: not a selftest crash.
   const serve = (socket) => {
@@ -249,10 +259,13 @@ const main = async () => {
     if (!hostAddresses || routedSubnets.includes(null))
       throw new Error("cannot read the host addresses and routes");
     const interfaces = JSON.parse(ipAddrJson);
-    const addressTargets = (list) =>
+    const addressTargets = (list, keep = () => true) =>
       list.flatMap((iface) =>
         (iface.addr_info ?? [])
-          .filter((entry) => entry.local && entry.scope !== "host")
+          .filter(
+            (entry) =>
+              entry.local && entry.scope !== "host" && keep(iface, entry)
+          )
           .map((entry) =>
             entry.family === "inet6"
               ? `[${entry.local}${entry.scope === "link" ? `%${iface.ifname}` : ""}]:${wildcardPort}`
@@ -260,22 +273,24 @@ const main = async () => {
           )
       );
     const hostTargets = addressTargets(interfaces);
-    // pasta copies the addresses of the uplink interfaces into the namespace, so
-    // a datagram to one of them stays local. The other interfaces (bridges, VPN)
-    // are the host addresses the policy has to refuse.
-    const uplinks = new Set(
-      ["-4", "-6"].flatMap((family) =>
-        JSON.parse(
-          spawnSync(ipPath, ["-j", family, "route", "show", "default"], {
-            encoding: "utf8",
-          }).stdout || "[]"
-        ).map((route) => route.dev)
-      )
+    // pasta copies every address of the template interface into the namespace,
+    // except the link-local ones (measured with pasta 2026_10_02: secondary and
+    // mngtmpaddr addresses are copied too). The template is the interface of
+    // the first default route of each family. A datagram to a copied address
+    // stays local, so those are no targets; every other host address is.
+    const templateDev = (family) =>
+      JSON.parse(
+        spawnSync(ipPath, ["-j", family, "route", "show", "default"], {
+          encoding: "utf8",
+        }).stdout || "[]"
+      )[0]?.dev;
+    const template = { inet: templateDev("-4"), inet6: templateDev("-6") };
+    const copiedByPasta = (iface, entry) =>
+      iface.ifname === template[entry.family] && entry.scope !== "link";
+    const otherTargets = addressTargets(
+      interfaces,
+      (iface, entry) => !copiedByPasta(iface, entry)
     );
-    const otherInterfaces = interfaces.filter(
-      (iface) => iface.ifname !== "lo" && !uplinks.has(iface.ifname)
-    );
-    const otherTargets = addressTargets(otherInterfaces);
     const udpTargets = [
       ...otherTargets,
       ...udpGroupTargets(interfaces, wildcardPort),
@@ -322,15 +337,7 @@ const main = async () => {
       PROBE_SECCOMP_LEVEL: "medium",
       PROBE_SYSV_IPC_KEY: sysv.key,
       PROBE_WRITE_CANARY_ID: writeCanaryId,
-      // IPv4 only: a bound IPv6 connect that nft rejects gets no ICMPv6 error
-      // back on its bound device, and the probe counts it as pending. The IPv6
-      // targets have their own run below.
-      PROBE_BLOCKED_TCP_TARGETS: [
-        ...addressTargets(otherInterfaces).filter(
-          (target) => !target.startsWith("[")
-        ),
-        ...lanTargets,
-      ].join(","),
+      PROBE_BLOCKED_TCP_TARGETS: [...otherTargets, ...lanTargets].join(","),
       PROBE_BLOCKED_UDP_TARGETS: [...udpTargets, ...lanTargets].join(","),
       // Only the nft rendering stops a socket bound to an interface.
       ...(nftPath ? { PROBE_BOUND_SOCKET_EGRESS_BLOCKED: "1" } : {}),
@@ -384,6 +391,13 @@ const main = async () => {
       throw new Error(
         `the default run did not load the nft policy: ${JSON.stringify(result.egress)}`
       );
+    console.log(
+      `sandbox-selftest: default run egress engine: ${
+        profile.networkIsolation.egress.nftPath
+          ? "nft (loaded by the launcher through nsenter)"
+          : "ip rules"
+      }`
+    );
     if (result.stderr) console.error(result.stderr.trim());
     if (result.signal) throw new Error(`probe terminated: ${result.signal}`);
     const results = JSON.parse(result.stdout);
@@ -647,7 +661,8 @@ const main = async () => {
       command,
       args,
       overrides = {},
-      filterPath = filter
+      filterPath = filter,
+      controlSocket = undefined
     ) => {
       const invocation = buildSandboxArgs({
         ...profile,
@@ -661,18 +676,25 @@ const main = async () => {
         invocation.args,
         env,
         payloadFd,
-        egressLoadOf({ ...profile, ...overrides })
+        egressLoadOf({ ...profile, ...overrides }),
+        controlSocket
       );
       fs.closeSync(payloadFd);
       return outcome;
     };
-    const runPayload = async (name, overrides = {}, filterPath = filter) => {
+    const runPayload = async (
+      name,
+      overrides = {},
+      filterPath = filter,
+      controlSocket = undefined
+    ) => {
       const started = path.join(gameDir, `${name}.started`);
       const outcome = await runCommand(
         "/usr/bin/touch",
         [started],
         overrides,
-        filterPath
+        filterPath,
+        controlSocket
       );
       return { started, outcome };
     };
@@ -766,6 +788,16 @@ const main = async () => {
         fs.existsSync(nftFailure.started)
       ) {
         throw new Error("a failed nft load executed the payload");
+      }
+
+      // The wrapper asks for fd 4, but the spawn has no control socket.
+      const noSocket = await runPayload("no-control-socket", {}, filter, false);
+      if (
+        noSocket.outcome.code !== 125 ||
+        !noSocket.outcome.stderr.includes("[hydra-net]") ||
+        fs.existsSync(noSocket.started)
+      ) {
+        throw new Error("a missing control socket executed the payload");
       }
     }
 
