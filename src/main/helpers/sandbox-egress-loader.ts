@@ -6,14 +6,20 @@
  * in-sandbox network wrapper runs, so nft cannot run in there. The wrapper
  * instead asks the launcher over a control socket (spawn stdio fd
  * `SANDBOX_CONTROL_FD`). The launcher finds the host pid of the
- * namespace, joins its user and network namespaces with nsenter and loads the
- * ruleset. The ruleset never enters the sandbox.
+ * namespace, pins its user and network namespaces as open file descriptors,
+ * joins them with nsenter and loads the ruleset. The ruleset never enters the
+ * sandbox.
  *
  * Electron-free and relative-import only, so the sandbox selftest can load it.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import {
+  spawn,
+  spawnSync,
+  type ChildProcess,
+  type ChildProcessByStdio,
+} from "node:child_process";
 import fs from "node:fs";
-import type { Duplex } from "node:stream";
+import type { Duplex, Readable, Writable } from "node:stream";
 import { resolveSystemBinary } from "./resolve-system-binary.js";
 import { SANDBOX_CONTROL_FD } from "./sandbox-stdio.js";
 
@@ -31,6 +37,9 @@ const MAX_REQUEST_BYTES = 128;
 const MAX_PARENT_DEPTH = 32;
 const REQUEST_PATTERN = /^netns (net:\[[0-9]{1,20}\])$/;
 const EGRESS_TABLE = ["list", "table", "inet", "hydra_egress"];
+/** Fd numbers of the pinned namespaces in the nsenter child (extra stdio). */
+const CHILD_USER_NS_FD = 3;
+const CHILD_NET_NS_FD = 4;
 
 export type EgressRequest =
   | { kind: "incomplete" }
@@ -122,6 +131,93 @@ export const selectNetnsPid = (
   return null;
 };
 
+/** Namespace file access, injected so the pinning checks are unit-testable. */
+export interface NamespaceSystem {
+  open(path: string): number;
+  close(fd: number): void;
+  inodeOfFd(fd: number): bigint;
+  inodeOfPath(path: string): bigint | null;
+}
+
+export const systemNamespaces: NamespaceSystem = {
+  open: (path) => fs.openSync(path, fs.constants.O_RDONLY),
+  close: (fd) => {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // Already closed: nothing left to release.
+    }
+  },
+  inodeOfFd: (fd) => fs.fstatSync(fd, { bigint: true }).ino,
+  inodeOfPath: (path) => {
+    try {
+      return fs.statSync(path, { bigint: true }).ino;
+    } catch {
+      return null;
+    }
+  },
+};
+
+export interface NamespaceFds {
+  userFd: number;
+  netFd: number;
+}
+
+/** Inode of a `net:[N]` identity. */
+export const identityInode = (identity: string): bigint =>
+  BigInt(/^net:\[([0-9]+)\]$/.exec(identity)?.[1] ?? "-1");
+
+/**
+ * Opens the user and network namespace files of `pid` and proves that both
+ * belong to the process that owned the network namespace `inode`. A pid can
+ * be reused between two opens, so: the network fd must show `inode`, and the
+ * pid must still show `inode` after the user namespace is open. The caller
+ * passes the fds to nsenter, so a later pid reuse changes nothing. Closes both
+ * fds on every failure.
+ */
+export const openNamespaceFds = (
+  pid: number,
+  inode: bigint,
+  sys: NamespaceSystem
+): NamespaceFds => {
+  const netPath = `/proc/${pid}/ns/net`;
+  let netFd = -1;
+  let userFd = -1;
+  try {
+    netFd = sys.open(netPath);
+    if (sys.inodeOfFd(netFd) !== inode)
+      throw new Error("the process is not in the requested namespace");
+    userFd = sys.open(`/proc/${pid}/ns/user`);
+    if (sys.inodeOfPath(netPath) !== inode)
+      throw new Error("the pid changed while its namespaces were opened");
+    return { userFd, netFd };
+  } catch (error) {
+    for (const fd of [netFd, userFd]) if (fd >= 0) sys.close(fd);
+    throw error;
+  }
+};
+
+/** True when `nsenter --help` lists `--keep-caps` (util-linux 2.40 or newer). */
+export const helpListsKeepCaps = (help: string): boolean =>
+  /^\s+--keep-caps\b/m.test(help);
+
+let keepCapsSupport: boolean | undefined;
+
+/** Whether the system nsenter has `--keep-caps`. Measured once per process. */
+export const nsenterSupportsKeepCaps = (): boolean => {
+  if (keepCapsSupport !== undefined) return keepCapsSupport;
+  const nsenterPath = resolveSystemBinary(["nsenter"]);
+  const result = nsenterPath
+    ? spawnSync(nsenterPath, ["--help"], {
+        encoding: "utf8",
+        timeout: TOOL_TIMEOUT_MS,
+        env: { PATH: "/usr/bin:/bin" },
+      })
+    : null;
+  keepCapsSupport = result !== null && helpListsKeepCaps(result.stdout ?? "");
+  return keepCapsSupport;
+};
+
 export interface ToolResult {
   code: number | null;
   stdout: string;
@@ -131,16 +227,18 @@ export interface ToolResult {
 export const runTool = (
   file: string,
   args: string[],
-  input: string | null
+  input: string | null,
+  extraFds: number[] = []
 ): Promise<ToolResult> =>
   new Promise((resolve, reject) => {
+    // The extra stdio entries widen the type; the first three stay pipes.
     const child = spawn(file, args, {
       env: { PATH: "/usr/bin:/bin" },
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe", ...extraFds],
       timeout: TOOL_TIMEOUT_MS,
       killSignal: "SIGKILL",
       shell: false,
-    });
+    }) as ChildProcessByStdio<Writable, Readable, Readable>;
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -153,6 +251,7 @@ export const runTool = (
 
 export interface EgressLoaderDeps {
   proc: ProcReader;
+  namespaces: NamespaceSystem;
   nsenterPath: string | null;
   run: typeof runTool;
   log: (message: string) => void;
@@ -161,6 +260,7 @@ export interface EgressLoaderDeps {
 
 const defaultDeps = (): EgressLoaderDeps => ({
   proc: systemProcReader,
+  namespaces: systemNamespaces,
   nsenterPath: resolveSystemBinary(["nsenter"]),
   run: runTool,
   log: () => {},
@@ -183,30 +283,41 @@ export const loadEgressRuleset = async (
 
   const target = selectNetnsPid(identity, rootPid, proc);
   if (target === null) return failure(`no process found in ${identity}`);
+
+  let fds: NamespaceFds;
+  try {
+    fds = openNamespaceFds(target, identityInode(identity), deps.namespaces);
+  } catch (error) {
+    return failure(`cannot pin the namespaces of pid ${target}: ${error}`);
+  }
   const enter = (command: string[]) => [
-    "--target",
-    String(target),
-    "--user",
-    "--net",
+    `--user=/proc/self/fd/${CHILD_USER_NS_FD}`,
+    `--net=/proc/self/fd/${CHILD_NET_NS_FD}`,
     "--preserve-credentials",
     "--keep-caps",
     "--",
     load.nftPath,
     ...command,
   ];
-  const stillThere = () => proc.netns(target) === identity;
+  const pinned = [fds.userFd, fds.netFd];
 
   try {
-    const loaded = await run(nsenterPath, enter(["-f", "-"]), load.nftRuleset);
+    const loaded = await run(
+      nsenterPath,
+      enter(["-f", "-"]),
+      load.nftRuleset,
+      pinned
+    );
     if (loaded.code !== 0) return failure(`nft load failed: ${detail(loaded)}`);
-    if (!stillThere()) return failure("the namespace changed during the load");
 
-    const listed = await run(nsenterPath, enter(EGRESS_TABLE), null);
+    const listed = await run(nsenterPath, enter(EGRESS_TABLE), null, pinned);
     if (listed.code !== 0 || !listed.stdout.includes("hydra_egress"))
       return failure(`nft verification failed: ${detail(listed)}`);
-    if (!stillThere()) return failure("the namespace changed during the check");
   } catch (error) {
     return failure(`nsenter could not run: ${String(error)}`);
+  } finally {
+    deps.namespaces.close(fds.userFd);
+    deps.namespaces.close(fds.netFd);
   }
   return { ok: true };
 };

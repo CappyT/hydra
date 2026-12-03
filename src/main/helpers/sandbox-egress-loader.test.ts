@@ -6,11 +6,16 @@ import { describe, it } from "node:test";
 
 import { NETWORK_ISOLATION_WRAPPER } from "../services/sandbox-command-builder.ts";
 import {
+  helpListsKeepCaps,
+  identityInode,
+  openNamespaceFds,
   parseEgressRequest,
   parseStatParent,
   selectNetnsPid,
   serveEgressControl,
+  systemNamespaces,
   type EgressLoaderDeps,
+  type NamespaceSystem,
   type ProcReader,
   type ToolResult,
 } from "./sandbox-egress-loader.ts";
@@ -118,6 +123,62 @@ describe("selectNetnsPid", () => {
   });
 });
 
+describe("identityInode", () => {
+  it("reads the inode of a namespace identity", () => {
+    assert.equal(identityInode("net:[4026532123]"), 4026532123n);
+    assert.equal(identityInode("nope"), -1n);
+  });
+});
+
+describe("openNamespaceFds", () => {
+  it("pins the namespaces of a live process", () => {
+    const inode = BigInt(
+      /\[(\d+)\]/.exec(fs.readlinkSync("/proc/self/ns/net"))![1]
+    );
+    const fds = openNamespaceFds(process.pid, inode, systemNamespaces);
+    try {
+      assert.equal(systemNamespaces.inodeOfFd(fds.netFd), inode);
+      assert.equal(
+        systemNamespaces.inodeOfFd(fds.userFd),
+        systemNamespaces.inodeOfPath(`/proc/${process.pid}/ns/user`)
+      );
+    } finally {
+      systemNamespaces.close(fds.userFd);
+      systemNamespaces.close(fds.netFd);
+    }
+  });
+
+  it("refuses another namespace and leaks no fd", () => {
+    const before = fs.readdirSync("/proc/self/fd").length;
+    assert.throws(() => openNamespaceFds(process.pid, 1n, systemNamespaces));
+    assert.equal(fs.readdirSync("/proc/self/fd").length, before);
+  });
+
+  it("refuses a pid that does not exist", () => {
+    assert.throws(() => openNamespaceFds(2 ** 22 + 5, 1n, systemNamespaces));
+  });
+});
+
+describe("helpListsKeepCaps", () => {
+  it("finds the option in the help of util-linux 2.40 and newer", () => {
+    assert.equal(
+      helpListsKeepCaps(
+        " --preserve-credentials    do not touch uids or gids\n     --keep-caps               retain capabilities granted in user namespaces\n"
+      ),
+      true
+    );
+  });
+
+  it("does not find it in the help of util-linux 2.38", () => {
+    assert.equal(
+      helpListsKeepCaps(
+        " --preserve-credentials    do not touch uids or gids\n -r, --root[=<dir>]  set the root directory\n"
+      ),
+      false
+    );
+  });
+});
+
 interface FakeSocket extends Duplex {
   written: string[];
 }
@@ -148,20 +209,55 @@ const okProc = procFrom({
   200: { netns: identity, parent: 100 },
 });
 
+interface FakeNamespaces extends NamespaceSystem {
+  opened: string[];
+  closed: number[];
+  /** Inode the fds report; changes per test to model a reused pid. */
+  fdInode: bigint;
+  /** Inode the path of the pid reports at the second check. */
+  pathInode: bigint;
+}
+
+const fakeNamespaces = (inode = 111n): FakeNamespaces => {
+  const opened: string[] = [];
+  const closed: number[] = [];
+  const sys: FakeNamespaces = {
+    opened,
+    closed,
+    fdInode: inode,
+    pathInode: inode,
+    open: (path) => {
+      opened.push(path);
+      return 10 + opened.length;
+    },
+    close: (fd) => closed.push(fd),
+    inodeOfFd: () => sys.fdInode,
+    inodeOfPath: () => sys.pathInode,
+  };
+  return sys;
+};
+
 const deps = (
   overrides: Partial<EgressLoaderDeps> = {},
   results: ToolResult[] = []
 ) => {
-  const calls: { file: string; args: string[]; input: string | null }[] = [];
+  const calls: {
+    file: string;
+    args: string[];
+    input: string | null;
+    fds: number[];
+  }[] = [];
   const logs: string[] = [];
   const queue = [...results];
+  const namespaces = fakeNamespaces();
   const value: Partial<EgressLoaderDeps> = {
     proc: okProc,
+    namespaces,
     nsenterPath: "/usr/bin/nsenter",
     requestTimeoutMs: 1000,
     log: (message) => logs.push(message),
-    run: async (file, args, input) => {
-      calls.push({ file, args, input });
+    run: async (file, args, input, fds = []) => {
+      calls.push({ file, args, input, fds });
       return (
         queue.shift() ?? {
           code: 0,
@@ -172,13 +268,13 @@ const deps = (
     },
     ...overrides,
   };
-  return { value, calls, logs };
+  return { value, calls, logs, namespaces };
 };
 
 describe("serveEgressControl", () => {
   it("loads, verifies and answers nft-ok", async () => {
     const socket = fakeSocket();
-    const { value, calls, logs } = deps();
+    const { value, calls, logs, namespaces } = deps();
     const served = serveEgressControl(fakeChild(socket), load, value);
     socket.push(`netns ${identity}\n`);
     const outcome = await served;
@@ -189,11 +285,13 @@ describe("serveEgressControl", () => {
     assert.deepEqual(logs, []);
     assert.equal(calls.length, 2);
     assert.equal(calls[0].file, "/usr/bin/nsenter");
+    assert.deepEqual(namespaces.opened, [
+      "/proc/200/ns/net",
+      "/proc/200/ns/user",
+    ]);
     assert.deepEqual(calls[0].args, [
-      "--target",
-      "200",
-      "--user",
-      "--net",
+      "--user=/proc/self/fd/3",
+      "--net=/proc/self/fd/4",
       "--preserve-credentials",
       "--keep-caps",
       "--",
@@ -208,11 +306,15 @@ describe("serveEgressControl", () => {
       "inet",
       "hydra_egress",
     ]);
+    // Both runs join the same pinned fds: user first, net second.
+    assert.deepEqual(calls[0].fds, [12, 11]);
+    assert.deepEqual(calls[1].fds, [12, 11]);
+    assert.deepEqual(namespaces.closed.sort(), [11, 12]);
   });
 
   it("answers fail and logs when the load fails", async () => {
     const socket = fakeSocket();
-    const { value, logs } = deps({}, [
+    const { value, logs, namespaces } = deps({}, [
       { code: 1, stdout: "", stderr: "denied" },
     ]);
     const served = serveEgressControl(fakeChild(socket), load, value);
@@ -223,6 +325,7 @@ describe("serveEgressControl", () => {
     assert.deepEqual(socket.written, ["fail\n"]);
     assert.equal(socket.destroyed, true);
     assert.match(logs[0], /nft load failed: denied/);
+    assert.deepEqual(namespaces.closed.sort(), [11, 12]);
   });
 
   it("fails when the verification does not show the table", async () => {
@@ -237,24 +340,56 @@ describe("serveEgressControl", () => {
     assert.deepEqual(socket.written, ["fail\n"]);
   });
 
-  it("fails when the namespace of the pid changes after the load", async () => {
-    const table: Record<number, { netns: string; parent: number }> = {
-      100: { netns: "net:[1]", parent: 1 },
-      200: { netns: identity, parent: 100 },
-    };
+  it("fails when the pid shows another namespace than the request", async () => {
     const socket = fakeSocket();
-    const { value } = deps({
-      proc: procFrom(table),
+    const { value, calls, namespaces } = deps();
+    namespaces.fdInode = 222n;
+    const served = serveEgressControl(fakeChild(socket), load, value);
+    socket.push(`netns ${identity}\n`);
+    assert.equal((await served).ok, false);
+    assert.deepEqual(socket.written, ["fail\n"]);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(namespaces.closed, [11]);
+  });
+
+  it("fails when the pid is reused between the two opens", async () => {
+    const socket = fakeSocket();
+    const { value, calls, namespaces } = deps();
+    namespaces.pathInode = 222n;
+    const served = serveEgressControl(fakeChild(socket), load, value);
+    socket.push(`netns ${identity}\n`);
+    assert.equal((await served).ok, false);
+    assert.deepEqual(socket.written, ["fail\n"]);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(namespaces.closed.sort(), [11, 12]);
+  });
+
+  it("fails and closes the fd when a namespace file cannot be opened", async () => {
+    const socket = fakeSocket();
+    const { value, calls, namespaces } = deps();
+    const open = namespaces.open;
+    namespaces.open = (path) => {
+      if (path.endsWith("/user")) throw new Error("ESRCH");
+      return open(path);
+    };
+    const served = serveEgressControl(fakeChild(socket), load, value);
+    socket.push(`netns ${identity}\n`);
+    assert.equal((await served).ok, false);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(namespaces.closed, [11]);
+  });
+
+  it("closes the fds when nsenter cannot run", async () => {
+    const socket = fakeSocket();
+    const { value, namespaces } = deps({
       run: async () => {
-        table[200] = { netns: "net:[2]", parent: 100 };
-        return { code: 0, stdout: "", stderr: "" };
+        throw new Error("spawn failed");
       },
     });
     const served = serveEgressControl(fakeChild(socket), load, value);
     socket.push(`netns ${identity}\n`);
-    const outcome = await served;
-    assert.equal(outcome.ok, false);
-    assert.deepEqual(socket.written, ["fail\n"]);
+    assert.equal((await served).ok, false);
+    assert.deepEqual(namespaces.closed.sort(), [11, 12]);
   });
 
   it("fails without a matching process, a trusted nsenter or a valid request", async () => {
@@ -309,16 +444,23 @@ describe("wrapper control protocol", () => {
 
   const runWrapper = async (
     results: ToolResult[],
-    procFor: (pid: number) => ProcReader
+    procFor: (pid: number) => ProcReader,
+    hostNetns = "net:[1]"
   ) => {
-    const script = `_netns=/proc/self/ns/net; _host_netns="net:[1]"\n${requestFunction}\n_request_nft_load`;
+    const script = `_netns=/proc/self/ns/net; _host_netns="${hostNetns}"\n${requestFunction}\n_request_nft_load`;
     const child = spawn("/usr/bin/bash", ["-c", script], {
       stdio: buildSandboxStdio(["ignore", "ignore", "ignore"], null, true),
     });
     const exited = new Promise<number | null>((resolve) =>
       child.once("close", (code) => resolve(code))
     );
-    const { value, calls } = deps({ proc: procFor(child.pid!) }, results);
+    const { value, calls } = deps(
+      {
+        proc: procFor(child.pid!),
+        namespaces: fakeNamespaces(identityInode(ownNetns)),
+      },
+      results
+    );
     const outcome = await serveEgressControl(child, load, value);
     return { code: await exited, outcome, calls };
   };
@@ -362,6 +504,19 @@ describe("wrapper control protocol", () => {
     async () => {
       const { code } = await runWrapper([], () => procFrom({}));
       assert.equal(code, 1);
+    }
+  );
+
+  it(
+    "exits 1 without a request when the namespace is the host namespace",
+    {
+      skip: process.platform !== "linux",
+    },
+    async () => {
+      const { code, outcome, calls } = await runWrapper([], procFor, ownNetns);
+      assert.equal(code, 1);
+      assert.equal(outcome.ok, false);
+      assert.deepEqual(calls, []);
     }
   );
 });

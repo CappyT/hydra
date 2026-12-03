@@ -52,7 +52,11 @@ import {
 import { assertSafeSandboxPath } from "./sandbox-paths";
 import { moveLaunchEnvIntoPayload } from "./sandbox-env";
 import { resolveSystemBinary } from "./resolve-system-binary";
-import { serveEgressControl, type EgressLoad } from "./sandbox-egress-loader";
+import {
+  nsenterSupportsKeepCaps,
+  serveEgressControl,
+  type EgressLoad,
+} from "./sandbox-egress-loader";
 import {
   SANDBOX_SECCOMP_FD,
   buildSandboxStdio,
@@ -257,11 +261,15 @@ const ensureSandboxResolvConf = (): string | undefined => {
   }
 };
 
+let keepCapsWarned = false;
+
 /**
  * Builds the egress policy of the isolated namespace: the host's own addresses
  * are always rejected, the local networks unless the game holds the permission.
  * `ip` lists the host addresses (node omits interfaces that are down, and their
  * addresses still reach the host) and is the fallback engine; nft is preferred.
+ * The launcher loads nft through `nsenter --keep-caps` (util-linux 2.40 or
+ * newer): without that option nft is not planned and the ip rules apply.
  */
 const resolveEgress = (
   allowLocalNetwork: boolean,
@@ -295,7 +303,14 @@ const resolveEgress = (
     allowLocalNetwork,
     dnsForwardAddress,
   });
-  const nftPath = resolveSystemBinary(["nft"]) ?? undefined;
+  const nft = resolveSystemBinary(["nft"]);
+  const nftPath = nft && nsenterSupportsKeepCaps() ? nft : undefined;
+  if (nft && !nftPath && !keepCapsWarned) {
+    keepCapsWarned = true;
+    logger.warn(
+      "nsenter has no --keep-caps (util-linux >= 2.40 needed): the sandbox egress policy uses ip rules, which do not stop a socket bound to an interface."
+    );
+  }
 
   return { ...policy, nftPath, ipPath };
 };

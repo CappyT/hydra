@@ -57,10 +57,13 @@ const loadWrapWithSandbox = (options: {
   ipAddrJson?: string | null;
   audioFails?: boolean;
   cameras?: string[];
+  /** Whether the system nsenter has --keep-caps. Default: yes. */
+  keepCaps?: boolean;
 }) => {
   const calls: WrapCall[] = [];
   const spawns: SpawnCall[] = [];
   const serves: ServeCall[] = [];
+  const warnings: string[] = [];
   const resolveTool = (names: string[]): string | null => {
     const [name] = names;
     if (name === "gamescope") return options.gamescopePath;
@@ -118,7 +121,11 @@ const loadWrapWithSandbox = (options: {
       resolveSandboxResolvConfDest: () => "/etc/resolv.conf",
     },
     "@main/services/logger": {
-      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      logger: {
+        info: () => {},
+        warn: (message: string) => warnings.push(message),
+        error: () => {},
+      },
     },
     "@main/constants": {
       sandboxAudioPath: path.join(options.dataDir, "sandbox-audio"),
@@ -129,6 +136,7 @@ const loadWrapWithSandbox = (options: {
     },
     "./sandbox-stdio": sandboxStdio,
     "./sandbox-egress-loader": {
+      nsenterSupportsKeepCaps: () => options.keepCaps !== false,
       serveEgressControl: (child: unknown, load: ServeCall["load"]) => {
         serves.push({ child, load });
         return Promise.resolve({ ok: true });
@@ -183,6 +191,7 @@ const loadWrapWithSandbox = (options: {
     calls,
     spawns,
     serves,
+    warnings,
   };
 };
 
@@ -455,6 +464,45 @@ describe("wrapWithSandbox", () => {
     assert.equal(egress?.nftPath, undefined);
     assert.equal(egress?.ipPath, "/usr/bin/ip");
     assert.ok(egress!.ipCommands.length > 0);
+  });
+
+  it("uses the ip rules and warns once when nsenter has no --keep-caps", () => {
+    const { wrapWithSandbox, calls, warnings } = loadWrapWithSandbox({
+      enabled: true,
+      dataDir,
+      hostEnv,
+      gamescopePath: null,
+      networkIsolation: true,
+      keepCaps: false,
+    });
+
+    const first = wrapWithSandbox(launch(), { gameDir });
+    wrapWithSandbox(launch(), { gameDir });
+
+    for (const call of calls) {
+      assert.equal(call.networkIsolation?.egress?.nftPath, undefined);
+      assert.equal(call.networkIsolation?.egress?.ipPath, "/usr/bin/ip");
+    }
+    assert.equal(first.egressLoad, undefined);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /util-linux >= 2\.40/);
+    assert.match(warnings[0], /bound to an interface/);
+  });
+
+  it("does not warn about nsenter when nft is not installed", () => {
+    const { wrapWithSandbox, warnings } = loadWrapWithSandbox({
+      enabled: true,
+      dataDir,
+      hostEnv,
+      gamescopePath: null,
+      networkIsolation: true,
+      tools: { nft: null },
+      keepCaps: false,
+    });
+
+    wrapWithSandbox(launch(), { gameDir });
+
+    assert.deepEqual(warnings, []);
   });
 
   it("hands the nft ruleset to the caller and keeps it out of the argv", () => {
