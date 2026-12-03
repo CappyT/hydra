@@ -256,6 +256,8 @@ export interface EgressLoaderDeps {
   run: typeof runTool;
   log: (message: string) => void;
   requestTimeoutMs: number;
+  /** Network namespace of the launcher itself. */
+  ownNetns: string | null;
 }
 
 const defaultDeps = (): EgressLoaderDeps => ({
@@ -265,6 +267,7 @@ const defaultDeps = (): EgressLoaderDeps => ({
   run: runTool,
   log: () => {},
   requestTimeoutMs: EGRESS_REQUEST_TIMEOUT_MS,
+  ownNetns: systemProcReader.netns(process.pid),
 });
 
 const failure = (reason: string): EgressOutcome => ({ ok: false, reason });
@@ -280,6 +283,8 @@ export const loadEgressRuleset = async (
 ): Promise<EgressOutcome> => {
   const { proc, nsenterPath, run } = deps;
   if (!nsenterPath) return failure("a trusted nsenter binary is missing");
+  if (identity === deps.ownNetns)
+    return failure(`${identity} is the launcher's own network namespace`);
 
   const target = selectNetnsPid(identity, rootPid, proc);
   if (target === null) return failure(`no process found in ${identity}`);

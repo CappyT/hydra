@@ -255,6 +255,7 @@ const deps = (
     namespaces,
     nsenterPath: "/usr/bin/nsenter",
     requestTimeoutMs: 1000,
+    ownNetns: "net:[1]",
     log: (message) => logs.push(message),
     run: async (file, args, input, fds = []) => {
       calls.push({ file, args, input, fds });
@@ -272,6 +273,18 @@ const deps = (
 };
 
 describe("serveEgressControl", () => {
+  it("refuses the launcher's own network namespace", async () => {
+    const socket = fakeSocket();
+    const { value, calls } = deps({ ownNetns: identity });
+    const served = serveEgressControl(fakeChild(socket), load, value);
+    socket.push(`netns ${identity}\n`);
+    const outcome = await served;
+
+    assert.equal(outcome.ok, false);
+    assert.deepEqual(socket.written, ["fail\n"]);
+    assert.equal(calls.length, 0);
+  });
+
   it("loads, verifies and answers nft-ok", async () => {
     const socket = fakeSocket();
     const { value, calls, logs, namespaces } = deps();
