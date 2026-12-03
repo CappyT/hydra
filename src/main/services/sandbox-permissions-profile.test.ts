@@ -143,8 +143,20 @@ describe("sandbox permission binds", () => {
     assert.equal(setenv(args, "HYDRA_EGRESS_NFT_BIN"), undefined);
     assert.equal(setenv(args, "HYDRA_EGRESS_NFT_RULES"), undefined);
     assert.ok(!args.includes(egress.nftRuleset));
+    // A planned nft policy never falls back to ip rules.
+    assert.equal(setenv(args, "HYDRA_EGRESS_IP_BIN"), undefined);
+    assert.equal(setenv(args, "HYDRA_EGRESS_IP_RULES"), undefined);
+
+    const ipOnly = build({
+      networkIsolation: {
+        pastaPath: "/usr/bin/pasta",
+        egress: { ...egress, nftPath: undefined },
+      },
+    });
+    assert.equal(setenv(ipOnly, "HYDRA_EGRESS_CONTROL_FD"), undefined);
+    assert.equal(setenv(ipOnly, "HYDRA_EGRESS_IP_BIN"), "/usr/sbin/ip");
     assert.equal(
-      setenv(args, "HYDRA_EGRESS_IP_RULES"),
+      setenv(ipOnly, "HYDRA_EGRESS_IP_RULES"),
       "rule add priority 200 to 10.0.0.0/8 prohibit\n" +
         "-6 rule add priority 200 to fc00::/7 prohibit"
     );

@@ -435,11 +435,11 @@ export const buildSandboxArgs = (
     if (egress) {
       bwrapArgs.push("--setenv", "HYDRA_EGRESS", "1");
       // The launcher loads the nft ruleset through the control socket; the
-      // caller places it at this stdio index (see sandbox-stdio.ts).
+      // caller places it at this stdio index (see sandbox-stdio.ts). A planned
+      // nft policy never falls back to ip rules, so they stay out of the sandbox.
       if (egress.nftPath) {
         bwrapArgs.push("--setenv", "HYDRA_EGRESS_CONTROL_FD", "4");
-      }
-      if (egress.ipPath) {
+      } else if (egress.ipPath) {
         bwrapArgs.push(
           "--setenv",
           "HYDRA_EGRESS_IP_BIN",

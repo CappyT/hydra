@@ -840,6 +840,8 @@ describe("Sandbox network isolation (buildSandboxArgs)", () => {
     assert.equal(setenv.HYDRA_EGRESS_CONTROL_FD, "4");
     assert.ok(!("HYDRA_EGRESS_NFT_BIN" in setenv));
     assert.ok(!("HYDRA_EGRESS_NFT_RULES" in setenv));
+    assert.ok(!("HYDRA_EGRESS_IP_BIN" in setenv));
+    assert.ok(!("HYDRA_EGRESS_IP_RULES" in setenv));
     assert.ok(!args.some((arg) => arg.includes("hydra_egress")));
     // nft never runs in the sandbox, so its binary is not bound in.
     assert.ok(
