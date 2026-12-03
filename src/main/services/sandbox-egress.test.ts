@@ -246,6 +246,29 @@ describe("buildEgressPolicy", () => {
     }
   });
 
+  it("resets TCP before the plain reject of every blocked network", () => {
+    const { nftRuleset, ipCommands } = buildEgressPolicy({
+      hostAddresses,
+      allowLocalNetwork: false,
+    });
+    const lines = nftRuleset.split("\n").map((line) => line.trim());
+    for (const [family, network] of [
+      ["ip", "10.0.0.0/8"],
+      ["ip6", "fc00::/7"],
+    ]) {
+      const reset = lines.indexOf(
+        `${family} daddr ${network} meta l4proto tcp reject with tcp reset`
+      );
+      assert.ok(reset >= 0, `${family} ${network}`);
+      assert.equal(lines[reset + 1], `${family} daddr ${network} reject`);
+    }
+    const rejects = lines.filter((line) => line.endsWith(" reject")).length;
+    const resets = lines.filter((line) => line.endsWith("tcp reset")).length;
+    assert.equal(resets, rejects);
+    // The ip rule rendering has no TCP reset.
+    assert.ok(!ipCommands.flat().includes("reset"));
+  });
+
   it("emits only words the wrapper can split safely", () => {
     const { ipCommands } = buildEgressPolicy({
       hostAddresses,

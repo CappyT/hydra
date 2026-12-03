@@ -237,8 +237,17 @@ export const buildEgressPolicy = ({
       : []),
     // Neighbour discovery must survive the link-local and multicast rejects.
     "    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept",
-    ...blockedV4.map((network) => `    ip daddr ${network} reject`),
-    ...blockedV6.map((network) => `    ip6 daddr ${network} reject`),
+    // A TCP reset first: for a socket bound to the uplink, the ICMP error of a
+    // plain reject comes back on `lo`, the socket ignores it and the connect
+    // stays pending.
+    ...blockedV4.flatMap((network) => [
+      `    ip daddr ${network} meta l4proto tcp reject with tcp reset`,
+      `    ip daddr ${network} reject`,
+    ]),
+    ...blockedV6.flatMap((network) => [
+      `    ip6 daddr ${network} meta l4proto tcp reject with tcp reset`,
+      `    ip6 daddr ${network} reject`,
+    ]),
     "  }",
     "}",
     "",
