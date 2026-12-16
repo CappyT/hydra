@@ -6,9 +6,10 @@ deep operational detail lives in [docs/FORK.md](docs/FORK.md).
 ## What this project is
 
 A **personal, Linux-only fork** of [hydralauncher/hydra](https://github.com/hydralauncher/hydra)
-(Electron game launcher). The fork tracks upstream closely and must stay
-mergeable with it. Upstream remains the source of truth for product features
-and dependency bumps; this fork layers on top, in priority order:
+(Electron game launcher). Upstream replaced the Electron app with Hydra 5, a
+native Rust/GPUI app, in v5.0. The fork stays on Electron and maintains that
+code base itself, from upstream's last Electron state (see "Upstream status
+and releases" below). This fork layers on top, in priority order:
 
 1. **Sandboxing of launched games** (bubblewrap) — the owner runs untrusted
    Windows games via Wine/Proton and treats every game binary as hostile.
@@ -57,7 +58,8 @@ Target hardware: Fedora desktop (AMD/Wayland/GNOME) and a Steam Deck
   else pinned-sha256 official upstream releases — never Hydra mirrors or
   committed blobs. System binaries are resolved from trusted paths
   (`resolveSystemBinary`, with `~/.local/bin` last for SteamOS).
-- **Stay mergeable.** New behavior in new files; surgical edits at choke
+- **Stay close to upstream's Electron code**, so that upstream Electron fixes
+  cherry-pick cleanly. New behavior in new files; surgical edits at choke
   points; no reformatting of upstream code; `win32`/`darwin` branches left
   untouched as dead code. See "Divergence principles" in docs/FORK.md.
 
@@ -153,25 +155,35 @@ All of this is on `main` and shipped; docs/FORK.md has the operational detail.
   extraResources — electron-builder packages dangling symlinks).
 - The committed `.env` is intentional (public endpoints, no secrets).
 
-## Updating from upstream
+## Upstream status and releases
 
-**Release policy: the fork follows upstream release tags.** For each upstream
-release `vX.Y.Z`, merge that *tag* (not `upstream/main` HEAD) and publish the
-fork's own `vX.Y.Z`. Upstream's version bump commit is inside the tag, so
-`package.json` gets the right version from the merge itself. Never invent
-fork-only version numbers (no `-1` suffixes — semver treats them as
-pre-releases, which the auto-updater ranks BELOW the base version and never
-offers); between upstream releases, fixes ride on `main` and get re-released
-under the same version only if the owner asks. On owner request an **early
-release** of unreleased upstream work is allowed: merge `upstream/main`,
-bump to the next patch version above the last upstream tag, release it,
-then replace that release when the real upstream tag lands.
+Upstream replaced the Electron app with Hydra 5, a native Rust/GPUI app, in
+commit `d8f48f2e6` (tags `v5.0.1` and later; the license also changed from MIT
+to Apache-2.0 with the Commons Clause). The fork stays on Electron. It merged
+`d8f48f2e6~1`, the last Electron state of upstream `main`. A port to Hydra 5
+is an open evaluation: docs/FORK.md, section "Hydra 5", records the facts.
 
-Procedure per upstream release tag:
+- **Never merge `upstream/main` or a `v5.x` tag**: the merge deletes `src/`.
+- **Do not merge the `release/v4.4.x` branches.** Upstream adds there the
+  neo-migration screen, which takes over the launcher at every start and
+  installs Hydra 5, and a Hydra Recap banner.
+- An upstream Electron fix that lands later on a `release/v4.4.x` branch
+  comes in with `git cherry-pick -x <sha>`, after the screening below. Find
+  candidates with `git fetch upstream` and
+  `git log --oneline --no-merges main..upstream/release/v4.4.3`; the list
+  keeps the skipped neo-migration and Recap commits.
 
-1. `git fetch upstream --tags` and inspect what's new:
-   `git log --oneline --no-merges <last-merged>..vX.Y.Z`.
-2. **Screen for account/cloud features first.** Grep the diff for
+**Release policy.** The fork releases its own patch versions above the last
+upstream Electron tag `v4.4.3`: `4.4.4`, `4.4.5`, and on. Release only when
+the owner asks. Use plain semver, never a suffix: semver ranks `4.4.4-1` as a
+pre-release below `4.4.4`, and the auto-updater never offers it. Upstream can
+still tag an Electron `v4.4.x` that carries the neo-migration screen: the fork
+does not follow it, and `git fetch upstream --tags` refuses to overwrite a
+fork tag of the same name.
+
+Screening for each upstream commit that comes in:
+
+1. **Screen for account/cloud features first.** Grep the diff for
    `hasActiveSubscription`, `isLoggedIn`, `needsSubscription`,
    `showHydraCloudModal`, new upsell strings. *New* logged-in functionality →
    stop and discuss with the owner before proceeding. Existing-feature fixes
@@ -182,7 +194,7 @@ Procedure per upstream release tag:
    `GET /features` response: a flag the API serves as on ships the feature
    after the merge. Account-only flags go into `ACCOUNT_ONLY_FEATURES`
    (`src/shared/accountless-features.ts`).
-3. **Screen fork-sensitive surfaces** in the incoming diff:
+2. **Screen fork-sensitive surfaces** in the incoming diff:
    - game-launch paths (anything calling `openGame`/`launchGame`/
      `shell.openPath`, tray, sidebar, shortcuts) — no sandbox bypass;
    - `create-steam-shortcut.ts` — shortcut must keep targeting the AppImage/
@@ -211,20 +223,17 @@ Procedure per upstream release tag:
    - anything under our fork files (`sandbox-*.ts`, `cloud-sync`/backup,
      `resolve-*-wrapper.ts`) — usually untouched by upstream but verify;
    - preload/IPC surface used by Big Picture parity.
-4. `git merge vX.Y.Z`. Resolve conflicts favoring upstream for product code,
-   the fork for CI/packaging/gating (hotspot list in docs/FORK.md).
-5. Run the gates (typecheck, lint, test). Fix, then verify `ACCOUNTLESS`
-   branches still compile/behave (grep the conflicted files).
-6. Push `main`, then cut the release:
+Release procedure:
+
+1. Bump the version in `package.json` (`chore: bump version to X.Y.Z`).
+2. Run the gates (typecheck, lint, test). Verify that `ACCOUNTLESS`
+   branches still compile and behave in every file that changed.
+3. Push `main`, then cut the release:
    `git push origin main:release/X.Y.Z` → CI builds a **draft** release
    tagged `vX.Y.Z` with AppImage + `latest-linux.yml` + blockmap.
-7. Publish: `gh release edit vX.Y.Z -R CappyT/hydra --draft=false --latest`.
+4. Publish: `gh release edit vX.Y.Z -R CappyT/hydra --draft=false --latest`.
    To replace a bad release: `gh release delete vX.Y.Z --yes` +
    `git push origin :refs/tags/vX.Y.Z`, fast-forward the `release/X.Y.Z`
    branch, let CI rebuild.
-8. Smoke-test the AppImage on real hardware when the release touches launch,
+5. Smoke-test the AppImage on real hardware when the release touches launch,
    sandbox, or save-sync paths (unit tests don't cover Wine/Proton flows).
-
-If multiple upstream releases accumulated, repeat per tag in order (merge
-the oldest unmerged tag → release, then the next, …) so fork releases
-mirror the upstream release history.
