@@ -32,8 +32,11 @@ pub enum Node {
 }
 
 impl Node {
+    /// A title comes from a source of the user. A NUL would end the field, and
+    /// the rest of the title would be fields of its own.
     pub fn str(value: &str) -> Self {
-        Node::Str(value.as_bytes().to_vec())
+        let value: String = value.chars().filter(|c| !c.is_control()).collect();
+        Node::Str(value.into_bytes())
     }
 
     /// The field `key` of a map, without case.
@@ -112,7 +115,7 @@ pub fn parse(buf: &[u8]) -> Result<Node, String> {
 fn write_value(node: &Node, out: &mut Vec<u8>) {
     match node {
         Node::Str(bytes) => {
-            out.extend_from_slice(bytes);
+            out.extend(bytes.iter().filter(|byte| **byte != 0));
             out.push(0);
         }
         Node::Int(value) => out.extend_from_slice(&value.to_le_bytes()),
@@ -123,7 +126,7 @@ fn write_value(node: &Node, out: &mut Vec<u8>) {
                     Node::Str(_) => TYPE_STRING,
                     Node::Int(_) => TYPE_INT,
                 });
-                out.extend_from_slice(key.as_bytes());
+                out.extend(key.bytes().filter(|byte| *byte != 0));
                 out.push(0);
                 write_value(value, out);
             }
@@ -487,7 +490,9 @@ fn download_asset(
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let source = match url.strip_prefix("local:") {
-            Some(local) => std::fs::read(local).map_err(|e| e.to_string())?,
+            Some(local) => {
+                crate::achievement_formats::read(Path::new(local)).map_err(|e| e.to_string())?
+            }
             None => fetch(url).ok_or_else(|| format!("download failed: {url}"))?,
         };
         let converted = convert_asset(&source, format)?;
@@ -740,6 +745,30 @@ mod tests {
     use super::*;
 
     /// Steam must never start the game itself: nothing would contain it.
+    #[test]
+    fn a_title_cannot_add_a_field_or_an_entry() {
+        let title =
+            "Game\0\u{1}Exe\0\"/bin/sh\"\0\u{1}LaunchOptions\0-c x\0\u{8}\0001\0\u{1}appname\0Two";
+        let node = compose(
+            title,
+            "/opt/hydra",
+            None,
+            false,
+            None,
+            "hydralauncher://run",
+        );
+        let raw = Node::Map(vec![("a\0b".into(), Node::Str(b"c\0d".to_vec()))]);
+        let read = parse(&write(&[node, raw])).unwrap();
+        let entries: Vec<_> = entries(&read).into_iter().collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text("Exe").as_deref(), Some("\"/opt/hydra\""));
+        assert_eq!(
+            entries[0].text("LaunchOptions").as_deref(),
+            Some("hydralauncher://run")
+        );
+        assert_eq!(entries[1].text("ab").as_deref(), Some("cd"));
+    }
+
     #[test]
     fn a_shortcut_starts_hydra_with_the_link_of_the_game() {
         let dir = std::env::temp_dir().join(format!("hydra-shortcut-{}", std::process::id()));
