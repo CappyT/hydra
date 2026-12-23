@@ -70,7 +70,8 @@ fn nemirtingas_candidates(root: &Path, namespace: &str) -> Vec<(PathBuf, SystemT
 fn is_alan_wake_2_container(dir: &Path) -> bool {
     let display_name = dir.join("--containerDisplayName.chunk");
     file_candidate(&display_name, ALAN_WAKE_2_CONTAINER_NAME.len() as u64).is_some()
-        && std::fs::read(&display_name).is_ok_and(|b| b == ALAN_WAKE_2_CONTAINER_NAME.as_bytes())
+        && crate::achievement_formats::read(&display_name)
+            .is_ok_and(|b| b == ALAN_WAKE_2_CONTAINER_NAME.as_bytes())
 }
 
 fn alan_wake_2_candidates(root: &Path) -> Vec<(PathBuf, SystemTime)> {
@@ -207,7 +208,9 @@ fn rune_app_name(executable: Option<&Path>) -> Option<String> {
             if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
                 return None;
             }
-            let text = crate::achievement_formats::decode_text(&std::fs::read(&path).ok()?);
+            let text = crate::achievement_formats::decode_text(
+                &crate::achievement_formats::read(&path).ok()?,
+            );
             text.lines()
                 .map(str::trim)
                 .filter(|line| !line.starts_with('#') && !line.starts_with(';'))

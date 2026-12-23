@@ -8,6 +8,8 @@
 //! It needs the user's session and unprivileged user namespaces, so it does not
 //! run in the build container. A skipped part is printed as `SKIPPED`.
 
+#![allow(clippy::disallowed_methods, reason = "a test, never in the launcher")]
+
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};

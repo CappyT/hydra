@@ -359,7 +359,7 @@ pub fn resolve_locations(executable: &Path) -> Locations {
 }
 
 fn json_keys(path: &Path) -> Option<HashSet<String>> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = crate::achievement_formats::read(path).ok()?;
     match serde_json::from_slice::<serde_json::Value>(&bytes).ok()? {
         serde_json::Value::Object(map) => Some(map.into_iter().map(|(k, _)| k).collect()),
         _ => None,
@@ -418,7 +418,7 @@ pub fn gog_game_ids(dirs: &[PathBuf]) -> Vec<String> {
             if entry.is_dir {
                 continue;
             }
-            let info = std::fs::read(dir.join(&entry.name))
+            let info = crate::achievement_formats::read(&dir.join(&entry.name))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
             for key in ["rootGameId", "gameId"] {

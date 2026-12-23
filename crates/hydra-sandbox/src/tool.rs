@@ -21,7 +21,10 @@ fn reader(stream: impl Read + Send + 'static) -> thread::JoinHandle<String> {
     })
 }
 
-#[allow(clippy::disallowed_methods, reason = "ip, nft and nsenter of the system")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ip, nft and nsenter of the system"
+)]
 pub fn run(mut command: Command, input: Option<String>, limit: Duration) -> io::Result<Output> {
     command
         .env_clear()

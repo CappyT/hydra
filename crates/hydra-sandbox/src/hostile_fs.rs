@@ -19,6 +19,53 @@ use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags, ResolveFlags};
 #[derive(Debug)]
 pub struct Root(OwnedFd);
 
+/// Opens a regular file by its full path: no wait on a pipe, no device. Links
+/// are followed, so use it only for data that the launcher parses. A write or a
+/// removal needs a [`Root`].
+pub fn open_path(path: &Path) -> io::Result<File> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = rfs::open(path, flags, Mode::empty())?;
+    match FileType::from_raw_mode(rfs::fstat(&file)?.st_mode) {
+        FileType::RegularFile => Ok(file.into()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a regular file",
+        )),
+    }
+}
+
+/// The content of a file as [`open_path`] opens it, of at most `limit` bytes.
+pub fn read_path(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    read_limited(open_path(path)?, limit)
+}
+
+fn read_limited(file: File, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "the file is too large",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Removes a file or a folder when its real folder is inside one of `roots`. A
+/// link on the way to another place refuses the removal; a link in the place of
+/// the file goes, and what it points to stays.
+pub fn remove_inside(path: &Path, roots: &[std::path::PathBuf]) -> io::Result<()> {
+    let refuse = |why| io::Error::new(io::ErrorKind::PermissionDenied, why);
+    let name = path.file_name().ok_or_else(|| refuse("no file name"))?;
+    let folder = path.parent().unwrap_or(Path::new("/")).canonicalize()?;
+    for root in roots.iter().filter_map(|root| root.canonicalize().ok()) {
+        if let Ok(inside) = folder.strip_prefix(&root) {
+            return Root::open(&root)?.remove(&inside.join(name));
+        }
+    }
+    Err(refuse("the file is outside the folders of the game"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub name: std::ffi::OsString,
@@ -76,15 +123,7 @@ impl Root {
 
     /// The content of a file of at most `limit` bytes.
     pub fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.file(path)?.take(limit + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "the file is too large",
-            ));
-        }
-        Ok(bytes)
+        read_limited(self.file(path)?, limit)
     }
 
     pub fn read_to_string(&self, path: &Path, limit: u64) -> io::Result<String> {
@@ -261,8 +300,10 @@ mod tests {
         std::fs::write(root.join("big"), [0; 101]).unwrap();
         for path in ["pipe", "socket", "zero", "sub", "big"] {
             assert!(fs.read(Path::new(path), 100).is_err(), "{path}");
+            assert!(read_path(&root.join(path), 100).is_err(), "{path}");
         }
         assert_eq!(fs.read(Path::new("big"), 101).unwrap().len(), 101);
+        assert_eq!(read_path(&root.join("big"), 101).unwrap().len(), 101);
     }
 
     #[test]
@@ -314,6 +355,12 @@ mod tests {
         std::fs::create_dir(root.join("sub/deep")).unwrap();
         std::fs::write(root.join("sub/deep/file"), "").unwrap();
         assert!(fs.remove(Path::new("top/key")).is_err());
+        let roots = [root.clone()];
+        assert!(remove_inside(&root.join("top/key"), &roots).is_err());
+        assert!(remove_inside(&secret.join("key"), &roots).is_err());
+        std::fs::write(root.join("sub/deep/gone"), "").unwrap();
+        remove_inside(&root.join("sub/deep/gone"), &roots).unwrap();
+        assert!(!root.join("sub/deep/gone").exists());
         fs.remove(Path::new("sub")).unwrap();
         fs.remove(Path::new("top")).unwrap();
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);

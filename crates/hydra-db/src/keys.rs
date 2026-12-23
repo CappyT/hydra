@@ -59,6 +59,10 @@ pub const STEAM_SYNC_RUN: &str = "steamSyncRun";
 pub const CHAT_NOTIFICATION_CURSOR: &str = "chatNotificationCursor";
 pub const LEADERBOARD_NOTIFICATIONS_SHOWN: &str = "leaderboardNotificationsShown";
 pub const RECOMPILATION_INSTALLS: &str = "recompilationInstalls";
+/// Definitions and unlocks by game, as the Electron fork stores them.
+pub const GAME_ACHIEVEMENTS: &str = "gameAchievements";
+/// The collections of the user, by id. Upstream keeps them on the server.
+pub const GAME_COLLECTIONS: &str = "gameCollections";
 /// The ROM choice of a port by its install folder. It is not in that folder,
 /// because the port could change which file the launcher gives it.
 pub const RECOMPILATION_ROM_CHOICES: &str = "recompilationRomChoices";

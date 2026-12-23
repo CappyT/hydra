@@ -248,6 +248,17 @@ impl HydraApi {
         api
     }
 
+    /// A page of artwork from SteamGridDB itself, with the user's key.
+    pub(crate) fn own_artwork(
+        &self,
+        shop: &str,
+        object_id: &str,
+        kind: &str,
+        query: &[(&str, String)],
+    ) -> Result<Value, ApiError> {
+        crate::steamgriddb::page(&self.db, &self.client, shop, object_id, kind, query)
+    }
+
     pub fn user_agent() -> String {
         format!("Hydra Launcher v{}", config::app_version())
     }
@@ -482,6 +493,9 @@ impl HydraApi {
         query: &[(&str, String)],
         options: Options,
     ) -> Result<Value, ApiError> {
+        if let Some(answer) = crate::local_account::answer(&self.db, "get", path, &Value::Null) {
+            return answer;
+        }
         self.validate(options)?;
         let path = if query.is_empty() {
             path.to_string()
@@ -498,6 +512,9 @@ impl HydraApi {
 
     /// `body` Null sends no body.
     pub fn post(&self, path: &str, body: &Value, options: Options) -> Result<Value, ApiError> {
+        if let Some(answer) = crate::local_account::answer(&self.db, "post", path, body) {
+            return answer;
+        }
         self.validate(options)?;
         if let Some(answer) = mocked("post", path, Some(body)) {
             return answer;
@@ -507,6 +524,9 @@ impl HydraApi {
     }
 
     pub fn put(&self, path: &str, body: &Value, options: Options) -> Result<Value, ApiError> {
+        if let Some(answer) = crate::local_account::answer(&self.db, "put", path, body) {
+            return answer;
+        }
         self.validate(options)?;
         if let Some(answer) = mocked("put", path, Some(body)) {
             return answer;
@@ -543,6 +563,9 @@ impl HydraApi {
     }
 
     pub fn delete(&self, path: &str, options: Options) -> Result<Value, ApiError> {
+        if let Some(answer) = crate::local_account::answer(&self.db, "delete", path, &Value::Null) {
+            return answer;
+        }
         self.validate(options)?;
         if let Some(answer) = mocked("delete", path, None) {
             return answer;
@@ -812,6 +835,7 @@ mod tests {
 
     #[test]
     fn an_imported_session_sends_no_token() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = std::env::temp_dir().join(format!("hydra-session-{}", std::process::id()));
         let db = Arc::new(Db::open(dir.join("db")).unwrap());
         let session = json!({

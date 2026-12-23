@@ -3905,6 +3905,7 @@ dependencies = [
  "flate2",
  "fs2",
  "futures",
+ "gethostname",
  "gpui-ce",
  "gpui_ce_elements",
  "gpui_ce_platform",
@@ -3926,6 +3927,7 @@ dependencies = [
  "hydra-gamepad",
  "hydra-i18n",
  "hydra-launch",
+ "hydra-local-save",
  "hydra-media",
  "hydra-sandbox",
  "hydra-store",
@@ -4004,6 +4006,14 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "hydra-lint-samples"
+version = "0.1.0"
+dependencies = [
+ "gpui-ce",
+ "tokio",
 ]
 
 [[package]]
@@ -4507,11 +4517,9 @@ dependencies = [
  "bytemuck",
  "byteorder-lite",
  "color_quant",
- "dav1d",
  "gif",
  "image-webp",
  "moxcms",
- "mp4parse",
  "num-traits",
  "png",
  "zune-core",

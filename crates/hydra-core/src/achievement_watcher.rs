@@ -793,6 +793,12 @@ impl Watcher {
         files
     }
 
+    /// The Wine prefix that a game uses.
+    pub fn game_prefix(&self, shop: &str, object_id: &str) -> Option<PathBuf> {
+        let prefs: Option<Value> = self.db.get(keys::USER_PREFERENCES);
+        self.prefix_of(&self.game(shop, object_id)?, prefs.as_ref())
+    }
+
     /// The next look at these files counts as a change.
     pub fn forget_files(&self, game_key: &str, paths: &[PathBuf]) {
         achievement_epic::forget(game_key);

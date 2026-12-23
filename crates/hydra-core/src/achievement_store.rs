@@ -3,7 +3,7 @@
 //! fetch from the API with their ETag, and how unlock lists merge.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hydra_db::{Db, keys};
 use serde_json::{Value, json};
@@ -70,6 +70,8 @@ pub struct Memory {
     entries: Mutex<HashMap<String, Entry>>,
     resets: Mutex<HashMap<String, u64>>,
     revisions: Mutex<Revisions>,
+    /// Keeps the entries after a restart. Upstream's copy is on the server.
+    disk: OnceLock<Arc<Db>>,
 }
 
 #[derive(Default)]
@@ -83,6 +85,48 @@ fn key(shop: &str, object_id: &str) -> String {
 }
 
 impl Memory {
+    /// Loads the stored entries and stores every later change. The format is the
+    /// one of the Electron fork, so imported unlocks appear without a
+    /// conversion.
+    pub fn persist(&self, db: Arc<Db>) {
+        let Ok(mut entries) = self.entries.lock() else {
+            return;
+        };
+        for (key, stored) in db
+            .entries::<Value>(keys::GAME_ACHIEVEMENTS)
+            .unwrap_or_default()
+        {
+            let list = |name: &str| stored.get(name).and_then(Value::as_array).cloned();
+            let unlocked = list("unlockedAchievements").unwrap_or_default();
+            entries.entry(key).or_insert_with(|| Entry {
+                definitions: list("achievements").unwrap_or_default(),
+                unlocked: unlocked
+                    .iter()
+                    .filter_map(StoredUnlock::from_json)
+                    .collect(),
+                language: stored
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                etag: None,
+            });
+        }
+        let _ = self.disk.set(db);
+    }
+
+    fn store(&self, key: &str, entry: &Entry) {
+        let Some(db) = self.disk.get() else { return };
+        let record = json!({
+            "achievements": entry.definitions,
+            "unlockedAchievements": entry.unlocked.iter().map(StoredUnlock::to_json).collect::<Vec<_>>(),
+            "updatedAt": crate::achievement_formats::now_ms(),
+            "language": entry.language,
+        });
+        if let Err(error) = db.put_in(keys::GAME_ACHIEVEMENTS, key, &record) {
+            log::error!(target: "achievements", "cannot store the achievements of {key}: {error}");
+        }
+    }
+
     fn touch(&self, key: &str) {
         if let Ok(mut revisions) = self.revisions.lock() {
             *revisions.games.entry(key.to_string()).or_default() += 1;
@@ -116,6 +160,7 @@ impl Memory {
 
     pub fn set(&self, shop: &str, object_id: &str, entry: Entry) {
         if let Ok(mut entries) = self.entries.lock() {
+            self.store(&key(shop, object_id), &entry);
             entries.insert(key(shop, object_id), entry);
             self.touch(&key(shop, object_id));
         }
@@ -124,7 +169,11 @@ impl Memory {
     /// New unlocks, the definitions kept.
     pub fn set_unlocked(&self, shop: &str, object_id: &str, unlocked: Vec<StoredUnlock>) {
         if let Ok(mut entries) = self.entries.lock() {
-            entries.entry(key(shop, object_id)).or_default().unlocked = unlocked;
+            let entry = entries.entry(key(shop, object_id)).or_default();
+            if entry.unlocked != unlocked {
+                entry.unlocked = unlocked;
+                self.store(&key(shop, object_id), entry);
+            }
             self.touch(&key(shop, object_id));
         }
     }
@@ -135,6 +184,7 @@ impl Memory {
             && let Some(entry) = entries.get_mut(&key(shop, object_id))
         {
             entry.unlocked = unlocked;
+            self.store(&key(shop, object_id), entry);
             self.touch(&key(shop, object_id));
         }
     }
@@ -156,6 +206,7 @@ impl Memory {
         }
         if let Some(entry) = entries.get_mut(&key(shop, object_id)) {
             entry.unlocked = Vec::new();
+            self.store(&key(shop, object_id), entry);
         }
         self.touch(&key(shop, object_id));
     }
@@ -181,7 +232,10 @@ impl Memory {
             return (unlocked, None);
         }
         if let Some(entry) = entry {
-            entry.unlocked.clone_from(&unlocked);
+            if entry.unlocked != unlocked {
+                entry.unlocked.clone_from(&unlocked);
+                self.store(&game_key, entry);
+            }
             self.touch(&game_key);
         }
         (unlocked, Some(self.revision(shop, object_id)))
@@ -193,7 +247,11 @@ impl Memory {
             .unwrap_or_default()
     }
 
+    /// The unlocks of an account. A store on the disk belongs to nobody.
     pub fn clear(&self) {
+        if self.disk.get().is_some() {
+            return;
+        }
         let Ok(mut entries) = self.entries.lock() else {
             return;
         };
@@ -219,6 +277,9 @@ impl Memory {
     pub fn delete(&self, shop: &str, object_id: &str) {
         if let Ok(mut entries) = self.entries.lock() {
             entries.remove(&key(shop, object_id));
+            if let Some(db) = self.disk.get() {
+                let _ = db.delete_in(keys::GAME_ACHIEVEMENTS, &key(shop, object_id));
+            }
             self.touch(&key(shop, object_id));
         }
     }
@@ -336,7 +397,11 @@ pub fn game_achievement_data(
         &format!("/games/{shop}/{object_id}/achievements"),
         &[("language", language.clone())],
         etag.as_deref(),
-        Options::default(),
+        // the API gives the definitions without an account too
+        Options {
+            needs_auth: !crate::fork::ACCOUNTLESS,
+            ..Options::default()
+        },
     ) {
         Ok(Conditional::NotModified) => Ok(stored()),
         Ok(Conditional::Fresh { body, etag }) => {
@@ -408,4 +473,44 @@ pub fn definition_key(definition: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_uppercase()
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn unlocks_survive_a_restart_and_a_reset_removes_them() {
+        let dir = std::env::temp_dir().join(format!("hydra-unlocks-{}", std::process::id()));
+        let open = || {
+            let store = Memory::default();
+            store.persist(Arc::new(Db::open(dir.join("db")).unwrap()));
+            store
+        };
+        {
+            let db = Db::open(dir.join("db")).unwrap();
+            // a record of the Electron fork
+            let imported = json!({
+                "achievements": [{"name": "A"}], "language": "it", "updatedAt": 1,
+                "unlockedAchievements": [{"name": "A", "unlockTime": 5}],
+            });
+            db.put_in(keys::GAME_ACHIEVEMENTS, "steam:1", &imported)
+                .unwrap();
+        }
+        {
+            let store = open();
+            assert_eq!(store.unlocked("steam", "1"), [StoredUnlock::new("A", 5)]);
+            store.set_unlocked("steam", "2", vec![StoredUnlock::new("B", 7)]);
+            store.clear();
+        }
+        {
+            let store = open();
+            assert_eq!(store.unlocked("steam", "2"), [StoredUnlock::new("B", 7)]);
+            store.reset_unlocked("steam", "1");
+        }
+        let entry = open().get("steam", "1").unwrap();
+        assert!(entry.unlocked.is_empty());
+        assert_eq!(entry.definitions, [json!({"name": "A"})]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

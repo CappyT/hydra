@@ -316,6 +316,10 @@ impl Engine {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a stand-in for ludusavi in a test"
+)]
 mod tests {
     use super::*;
     use crate::{LocalFolder, TestDir, test_dir};

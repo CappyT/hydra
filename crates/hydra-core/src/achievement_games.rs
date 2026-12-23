@@ -604,7 +604,7 @@ fn read_silksong_log(path: &Path) -> Option<Vec<Unlock>> {
     let length = std::fs::metadata(path).ok()?.len();
     let mut logs = SILKSONG_LOGS.lock().unwrap_or_else(|e| e.into_inner());
     let progress = logs.entry(path.to_path_buf()).or_default();
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = crate::achievement_formats::open(path).ok()?;
     if length < progress.offset || !same_log(&mut file, progress) {
         *progress = LogProgress::default();
     }
@@ -935,11 +935,14 @@ pub fn ff7_files(locations: &Locations) -> Vec<AchievementFile> {
         .bases
         .iter()
         .filter(|base| {
-            std::fs::read_to_string(base.join("steam_appid.txt"))
-                .is_ok_and(|id| id.trim_start_matches('\u{feff}').trim() == FF7_APP_ID)
-                && FF7_CONFIG_FILES
-                    .iter()
-                    .all(|name| is_file(&base.join(name)))
+            crate::achievement_formats::read(&base.join("steam_appid.txt")).is_ok_and(|id| {
+                String::from_utf8_lossy(&id)
+                    .trim_start_matches('\u{feff}')
+                    .trim()
+                    == FF7_APP_ID
+            }) && FF7_CONFIG_FILES
+                .iter()
+                .all(|name| is_file(&base.join(name)))
         })
         .map(|base| base.join("achievement.dat"))
         .filter(|path| is_file(path))

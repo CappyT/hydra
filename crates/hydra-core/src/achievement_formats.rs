@@ -57,12 +57,38 @@ pub fn decode_text(bytes: &[u8]) -> String {
     }
 }
 
+/// Achievement files are small. The game writes them, so it can put a pipe or an
+/// endless file in their place.
+const MAX_GAME_FILE_BYTES: u64 = 64 << 20;
+
+#[cfg(target_os = "linux")]
+pub fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    hydra_sandbox::hostile_fs::open_path(path)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    open(path)?
+        .take(MAX_GAME_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_GAME_FILE_BYTES {
+        return Err(std::io::Error::other("the achievement file is too large"));
+    }
+    Ok(bytes)
+}
+
 pub fn read_stable(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
     let before = std::fs::symlink_metadata(path).ok()?;
     if !before.is_file() || before.len() > max_bytes {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read(path).ok()?;
     let after = std::fs::metadata(path).ok()?;
     let unchanged = before.len() == after.len()
         && before.modified().ok() == after.modified().ok()
@@ -418,7 +444,7 @@ pub fn process_steam_stats(stats_path: &Path) -> Option<Vec<Unlock>> {
     let schema_path = stats_path
         .parent()?
         .join(format!("UserGameStatsSchema_{app_id}.bin"));
-    let schema = parse_kv(&std::fs::read(schema_path).ok()?)?;
+    let schema = parse_kv(&read(&schema_path).ok()?)?;
     let user = parse_kv(&read_stable(stats_path, MAX_FILE_BYTES)?)?;
     let stats = user_stats(&user);
     Some(

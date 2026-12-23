@@ -326,7 +326,7 @@ type Ini = BTreeMap<String, BTreeMap<String, String>>;
 
 /// A file's non-empty lines: UTF-8 without a BOM, split on line breaks.
 fn read_lines(path: &Path) -> std::io::Result<Vec<String>> {
-    let bytes = std::fs::read(path)?;
+    let bytes = achievement_formats::read(path)?;
     let text = achievement_formats::decode_text(&bytes);
     Ok(text
         .split(['\r', '\n'])
@@ -638,7 +638,7 @@ fn process_flt(path: &Path) -> std::io::Result<Vec<Unlock>> {
 }
 
 fn json_parse(path: &Path) -> std::io::Result<Value> {
-    let bytes = std::fs::read(path)?;
+    let bytes = achievement_formats::read(path)?;
     serde_json::from_slice(&bytes).map_err(std::io::Error::other)
 }
 

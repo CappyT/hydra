@@ -150,6 +150,7 @@ pub fn unlocked_achievements_with_revision(
     let remote_language = preferences_language(db);
     let user_id = db
         .get::<Value>(keys::USER)
+        .filter(|_| !crate::fork::ACCOUNTLESS)
         .map(|u| text(&u, "id"))
         .unwrap_or_default();
     // the user's remote unlocks: `unavailable` when the request failed

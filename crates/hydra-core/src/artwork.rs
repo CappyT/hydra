@@ -107,12 +107,18 @@ pub fn fetch_page(
     }
     query.push(("limit", PAGE_SIZE.to_string()));
     query.push(("page", page.to_string()));
-    let (body, cache) = match api.get_with_header(
-        &format!("/games/{shop}/{object_id}/artwork/{kind}"),
-        &query,
-        "x-hydra-cache",
-        Options::default(),
-    ) {
+    let answer = if crate::fork::ACCOUNTLESS {
+        api.own_artwork(shop, object_id, kind, &query)
+            .map(|body| (body, None))
+    } else {
+        api.get_with_header(
+            &format!("/games/{shop}/{object_id}/artwork/{kind}"),
+            &query,
+            "x-hydra-cache",
+            Options::default(),
+        )
+    };
+    let (body, cache) = match answer {
         Ok(answer) => answer,
         Err(ApiError::Status { status: 404, .. }) => {
             return Ok(ArtworkPage {

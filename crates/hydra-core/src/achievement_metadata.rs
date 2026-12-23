@@ -272,7 +272,9 @@ fn existing_images_dir_name(steam_settings: &Path) -> Option<&'static str> {
 /// The existing file's array, else `None` (missing, unreadable, not JSON,
 /// not an array).
 fn read_existing_entries(steam_settings: &Path) -> Option<Vec<Value>> {
-    let contents = std::fs::read_to_string(steam_settings.join(ACHIEVEMENTS_FILE_NAME)).ok()?;
+    let contents =
+        crate::achievement_formats::read(&steam_settings.join(ACHIEVEMENTS_FILE_NAME)).ok()?;
+    let contents = String::from_utf8(contents).ok()?;
     match serde_json::from_str(&contents).ok()? {
         Value::Array(entries) => Some(entries),
         _ => None,
