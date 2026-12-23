@@ -13,14 +13,21 @@ pub fn local_features(signed_in: bool) -> bool {
 
 /// The flags of `GET /features` that may turn something on. A flag that
 /// upstream adds later is off until a review puts it here.
-const ALLOWED_FEATURES: [&str; 6] = [
+const ALLOWED_FEATURES: [&str; 7] = [
     "ALLDEBRID",
     "CHECK_DOWNLOAD_WRITE_PERMISSION",
     "IN_PLACE_ARCHIVE_EXTRACTION",
     "MULTIPART_HOSTER_DOWNLOADS",
     "PREMIUMIZE",
     "RECOMPILATIONS",
+    "TORBOX",
 ];
+
+/// Flags whose local part needs no server. The upload, the comments and the
+/// community of the screenshots stay off.
+pub fn feature_is_local(name: &str) -> bool {
+    ACCOUNTLESS && name == "SCREENSHOTS"
+}
 
 pub fn feature_allowed(name: &str) -> bool {
     !ACCOUNTLESS || ALLOWED_FEATURES.contains(&name)
@@ -110,6 +117,7 @@ mod tests {
             "SCREENSHOTS",
             "SCREENSHOT_COMMENTS",
             "SOMETHING_NEW",
+            "TORBOX",
             5
         ]);
         let passed = filter_answer("/features", served.clone());
