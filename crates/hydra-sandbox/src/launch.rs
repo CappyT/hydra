@@ -389,7 +389,8 @@ fn version(text: &str) -> Option<(u32, u32)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-fn bubblewrap() -> Result<PathBuf> {
+/// The bwrap that every sandbox uses. An error says why there is none.
+pub fn bubblewrap() -> Result<PathBuf> {
     static FOUND: OnceLock<PathBuf> = OnceLock::new();
     if let Some(found) = FOUND.get() {
         return Ok(found.clone());

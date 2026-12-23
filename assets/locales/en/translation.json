@@ -80,6 +80,7 @@
     "cloud_sync_conflict_message": "Conflict detected: this PC's saves were kept as a backup and the newer backup from {{hostname}} was loaded; restore this PC's from the backup list if you prefer.",
     "cloud_sync_conflict_kept_local_message": "Conflict detected with the backup from {{hostname}}, but this PC's saves could not be backed up — they were kept as-is and the remote was NOT loaded. Free up space and relaunch to retry.",
     "host_tool_missing_bwrap": "bwrap (bubblewrap) not found — the sandbox can't run, so sandboxed games won't launch until you install bubblewrap or disable the sandbox.",
+    "host_tool_missing_bwrap-version": "bwrap (bubblewrap) is older than 0.12: a game could leave its sandbox, so sandboxed games will not launch. Update the system or put a newer bwrap in ~/.local/bin.",
     "host_tool_missing_ip": "ip (iproute2) not found: games with network isolation cannot launch. Install the iproute2 package.",
     "host_tool_missing_nft": "nft (nftables) not found: the network isolation uses weaker rules. Install the nftables package.",
     "host_tool_missing_nsenter": "nsenter (util-linux) not found: the network isolation uses weaker rules. Install the util-linux package.",

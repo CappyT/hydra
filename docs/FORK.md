@@ -51,6 +51,8 @@ To find the call that a filter blocks, turn on the audit mode of the game and re
 
 `hydra-webview` holds WebKitGTK for the page of one download host.
 
+Cost, measured on the desktop with 10 s of 1080p30 H.264: 4.6 s of CPU time in the helper with its pipe, 3.4 s when the frames are scaled to 720p, against 3.5 s for FFmpeg that decodes and converts in one process. The launcher asks for the size on the screen. The first AVIF of a session takes 30 ms, each other one about 2 ms.
+
 FFmpeg is built with the formats of trailers, clips and sounds only (`tools/package/build-ffmpeg-linux.sh`). A new format there is a new parser for hostile data.
 
 ## Files that a sandboxed program can write

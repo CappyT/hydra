@@ -65,27 +65,27 @@ Each task that changes a route adds its case to the matrix.
 ## 6. Achievements
 
 - [x] 6.1 Load definitions signed out, store unlocks under `gameAchievements`, and read game files through `hostile_fs`. Verify that an unlock shows after a restart, that a reset removes it and leaves a linked folder intact, and that a FIFO as achievement file does not stop the watcher
-- [ ] 6.2 Enable RetroAchievements with the user's key in desktop and Big Picture settings. Verify with recorded API answers
+- [x] 6.2 Enable RetroAchievements with the user's key in desktop and Big Picture settings. Verify with recorded API answers
 
 ## 7. Local saves
 
 - [x] 7.1 Port planner, artifact checks, retention and both backends to `hydra-local-save`. Verify all reference tests of these modules
 - [x] 7.2 Run ludusavi in the scan profile and port the restore on `hostile_fs`, with the folder rule for classics. Verify the reference restore tests, that the target of a link outside the save folder is not in the backup, and that each app restores a backup of the other
 - [x] 7.3 Connect restore-before-launch and backup-after-close to the registry. Verify each scenario of the local-saves spec with the canary as the game, also for a custom game
-- [ ] 7.4 Add backup screens and settings to desktop and Big Picture. Verify that each setting of the reference is visible and changes its stored value
+- [x] 7.4 Add backup screens and settings to desktop and Big Picture. Verify that each setting of the reference is visible and changes its stored value
 
 ## 8. Settings and migration
 
 - [x] 8.1 Add the controls of the sandbox, seccomp, network, permissions, gamescope, shared IPC and extra paths, with the texts of the reference, on desktop and Big Picture. Verify that each control changes the built sandbox profile
 - [x] 8.2 Show the import dialog before the database opens, and check the Electron lock at the import, after the copy and at every start. Verify that nothing is written before the confirmation or after a refusal, and that a held lock stops the start
 - [x] 8.3 Import database, device id, ludusavi configuration and backup location, store the existing sandbox home in each game record, and write the completion marker last. Verify on a generated Electron profile that every fork setting applies, that a native save is found, that the first launch creates no conflict, and that an interrupted import repeats
-- [ ] 8.4 Add `--no-tray`, the Steam shortcut target, the host-dependency check and the gaming-mode wrapper of the reference. Verify the flags, that the shortcut starts its game, and that the check names a missing tool
+- [x] 8.4 Add `--no-tray`, the Steam shortcut target, the host-dependency check and the gaming-mode wrapper of the reference. Verify the flags, that the shortcut starts its game, and that the check names a missing tool
 
 ## 9. Isolated helpers
 
 - [x] 9.1 Add the record channel. Verify that the launcher side survives one million random and mutated messages, and refuses an oversized frame
 - [x] 9.2 Move AVIF, theme sounds and app sounds to `hydra-helper`. Verify equal output, and record the start cost per page of images in `docs/FORK.md`
-- [ ] 9.3 Move video, clips, strips and storyboards to `hydra-helper`, with playlist parsing in the launcher. Verify play, seek and quality change, and that `ldd` of the launcher shows neither FFmpeg nor dav1d. Record the CPU use at 1080p beside the value of upstream's software decoder
+- [x] 9.3 Move video, clips, strips and storyboards to `hydra-helper`, with playlist parsing in the launcher. Verify play, seek and quality change, and that `ldd` of the launcher shows neither FFmpeg nor dav1d. Record the CPU use at 1080p beside the value of upstream's software decoder
 - [x] 9.4 Move in-place extraction to `hydra-helper` and allow it again. Verify the archives of 4.1
 - [x] 9.5 Move the FuckingFast page to `hydra-webview`. Verify the matrix case and that it resolves a link
 - [x] 9.6 Verify that no entry of `tools/lint/starts.txt` can start a program on Linux, except the reviewed places of `hydra_core::process`, `hydra-sandbox` and rclone
@@ -100,7 +100,7 @@ Each task that changes a route adds its case to the matrix.
 
 - [x] 11.1 Run the full matrix in CI. Verify that every route of design D3 has a case
 - [ ] 11.2 Run the selftest on the host and on the owner's Steam Deck. Verify exit code 0 and that each skipped check has a named reason. Needs the owner
-- [ ] 11.3 Compare listeners, contacted hosts, linked libraries and child processes of the final build with the reference. Verify that each addition has an entry in `docs/FORK.md`
+- [x] 11.3 Compare listeners, contacted hosts, linked libraries and child processes of the final build with the reference. Verify that each addition has an entry in `docs/FORK.md`
 - [ ] 11.4 Give the final diff to reviewers who wrote none of it, with the task to pass a limit of the policy table. Verify that no such way stays open
 
 ## Workflow follow-up
