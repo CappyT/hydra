@@ -400,7 +400,11 @@ impl Watcher {
                 continue;
             }
             let Some(executable) = str_field(&game, "executablePath") else {
-                self.find_game_path_by_process(&map, &key, &game);
+                // any program can have the name of a game, and the next start
+                // would run it
+                if !cfg!(target_os = "linux") {
+                    self.find_game_path_by_process(&map, &key, &game);
+                }
                 continue;
             };
             let tracking: Vec<String> = game
@@ -591,12 +595,16 @@ impl Watcher {
         // The launcher window, hiding to the tray (`hideToTrayOnGameStart`),
         // the achievement files and screenshots follow in the app
         // (services/games.rs on_running).
-        if str_field(game, "shop") == Some("custom") {
-            return;
-        }
-        // The automatic cloud save on open (only for games the API knows).
-        if game.get("remoteId").is_some_and(|v| !v.is_null()) {
+        let custom = str_field(game, "shop") == Some("custom");
+        // The automatic cloud save on open (only for games the API knows). The
+        // local one has every game: a session that ends without a backup must
+        // stay marked, or the next restore overwrites its saves.
+        let remote = game.get("remoteId").is_some_and(|v| !v.is_null());
+        if hydra_core::fork::ACCOUNTLESS || (!custom && remote) {
             run_lifecycle_hooks(Lifecycle::Opened, key, game);
+        }
+        if custom {
+            return;
         }
         let (db, api, key, game) = (
             self.db.clone(),

@@ -126,7 +126,11 @@ def launcher(data, *args):
 def children(pid):
     found = []
     for task in glob.glob(f"/proc/{pid}/task/*/children"):
-        for child in open(task).read().split():
+        try:
+            names = open(task).read().split()
+        except OSError:  # it ended in the meantime
+            continue
+        for child in names:
             found += [int(child)] + children(int(child))
     return found
 
@@ -183,6 +187,12 @@ try:
     seen = open(f"{folder}/seen").read().strip()
     check(seen == "first", f"the newer backup is restored before the start (saw {seen!r})")
     judge(folder)
+
+    # the end of this session makes no backup, so the saves must stay marked
+    def marked():
+        files = [f for f in glob.glob(f"{data}/**/*.log", recursive=True) if os.path.isfile(f)]
+        return any(b'"unsyncedSince":"20' in open(f, "rb").read() for f in files)
+    wait("the session is marked as not backed up", marked, 15)
 
     # a killed launcher takes the game with it
     tree = children(app.pid)
