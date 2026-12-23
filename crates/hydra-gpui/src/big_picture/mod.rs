@@ -341,6 +341,22 @@ pub fn launch_refused(title: gpui::SharedString, reason: &str, cx: &mut App) {
     );
 }
 
+/// The tools of the host that are missing, when Big Picture is open.
+pub fn tools_missing(title: gpui::SharedString, message: String, duration: u64, cx: &mut App) {
+    if !is_open() {
+        return;
+    }
+    components::toast::show_warning(
+        title,
+        hydra_bp_data::toast::ToastOptions {
+            message: Some(message),
+            duration: Some(duration),
+            ..Default::default()
+        },
+        cx,
+    );
+}
+
 /// Closes the Big Picture window.
 pub fn close(cx: &mut App) {
     let Some(window) = window() else {
@@ -356,6 +372,10 @@ fn closed(cx: &mut App) {
         return;
     };
     nav::gamepad::stop();
+    if crate::services::tray::is_off() {
+        crate::services::main_window::quit(cx);
+        return;
+    }
     if open.restore_main {
         crate::services::deeplink::show_main_window(cx);
     }
@@ -372,10 +392,6 @@ pub fn apply_screenshot_edit(id: &str, edit: &hydra_core::screenshots::feed::Edi
 /// screenshot too.
 pub fn remove_screenshot(id: &str, cx: &mut App) {
     pages::screenshots::remove(id, cx);
-    if crate::services::tray::is_off() {
-        crate::services::main_window::quit(cx);
-        return;
-    }
 }
 
 /// Opens `path` in Big Picture while it is open. Returns false when it is

@@ -41,6 +41,8 @@ pub mod fork;
 pub mod game_requests;
 pub mod game_visibility_migration;
 pub mod gamification;
+#[cfg(target_os = "linux")]
+pub mod host_dependencies;
 pub mod html_sanitizer;
 pub mod integrations;
 pub mod leaderboards;

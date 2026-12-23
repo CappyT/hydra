@@ -188,6 +188,8 @@ impl Trusted {
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    /// Only for the check of the user namespaces.
+    Bwrap,
     Flatpak,
     FontMatch,
     GameMode,
@@ -208,6 +210,7 @@ pub enum Tool {
 impl Tool {
     fn name(self) -> &'static str {
         match self {
+            Tool::Bwrap => "bwrap",
             Tool::Flatpak => "flatpak",
             Tool::FontMatch => "fc-match",
             Tool::GameMode => "gamemoderun",

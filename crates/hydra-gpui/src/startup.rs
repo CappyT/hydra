@@ -305,3 +305,36 @@ pub fn electron_profile(
         }
     }
 }
+
+/// Names the programs of the host that the launch protections miss: in the log
+/// and in one toast.
+#[cfg(target_os = "linux")]
+pub fn name_missing_tools() {
+    use crate::app::tr;
+    use crate::components::toast;
+    const TOAST_MS: u64 = 10_000;
+    crate::ui_thread::spawn(
+        "host-tools",
+        hydra_core::host_dependencies::missing,
+        |missing, cx| {
+            if missing.is_empty() {
+                return;
+            }
+            log::warn!("missing on this host: {}", missing.join(", "));
+            let texts: Vec<_> = missing
+                .iter()
+                .map(|id| tr(&format!("app.host_tool_missing_{id}")).to_string())
+                .collect();
+            let (title, message) = (tr("app.host_tools_missing_title"), texts.join(" "));
+            // its toast holds two lines, so it takes the names alone
+            crate::big_picture::tools_missing(title.clone(), missing.join(", "), TOAST_MS, cx);
+            toast::show(
+                toast::Kind::Warning,
+                title,
+                Some(message.into()),
+                TOAST_MS,
+                cx,
+            );
+        },
+    );
+}

@@ -624,6 +624,8 @@ fn main() {
                 // the screenshots (the hotkey, captures, uploads)
                 screenshots::init();
                 game_overlay::start(cx);
+                #[cfg(target_os = "linux")]
+                startup::name_missing_tools();
                 // the newest release's notes, once per release
                 whats_new::schedule(cx);
                 recap_takeover::schedule(cx);
