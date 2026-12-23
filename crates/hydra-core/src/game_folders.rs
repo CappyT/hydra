@@ -83,13 +83,19 @@ pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
     }
     let downloads: std::collections::HashMap<_, _> = downloads.into_iter().collect();
     let games = db.entries::<Value>(keys::GAMES).unwrap_or_default();
+    let program = |game: &Value| text(game, "executablePath").map(|path| real(path.as_ref()));
+    let this = games.iter().find(|(id, _)| id == key);
+    let this = this.and_then(|(_, game)| program(game));
     games.iter().any(|(id, game)| {
         let prefix = text(game, "winePrefixPath").map(PathBuf::from);
         let mut folders = install(game, downloads.get(id)).into_iter().chain(prefix);
         id != key
             && game.get("isDeleted") != Some(&Value::Bool(true))
             && free(game)
-            && folders.any(|folder| below(&folder))
+            // two entries can be one program
+            && folders.any(|folder| {
+                below(&folder) || (real(&folder) == own && program(game) != this)
+            })
     })
 }
 
@@ -165,7 +171,12 @@ mod tests {
         // it could change a program that runs without the sandbox
         game(true);
         assert!(shared("custom:launcher", &top));
-        assert!(!shared("steam:1", &top) && !shared("custom:launcher", &top.join("bin")));
+        assert!(!shared("steam:1", &top));
+        // the free program is in the same folder, or is the same program
+        assert!(shared("custom:launcher", &top.join("bin")));
+        let same = json!({ "executablePath": top.join("bin/Skyrim.exe") });
+        db.put_in(keys::GAMES, "custom:same", &same).unwrap();
+        assert!(!shared("custom:same", &top.join("bin")));
         std::fs::remove_dir_all(top.join("bin")).unwrap();
         assert!(!shared("custom:launcher", &top));
         let added = json!({ "downloadDirectories": [{ "path": "/mnt/more" }] });

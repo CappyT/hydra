@@ -690,3 +690,42 @@ fn a_program_beside_other_downloads_does_not_start() {
     let error = bench.launch("single", &root.join("canary")).unwrap_err();
     assert!(error.contains("a folder of its own"), "{error}");
 }
+
+/// One native game of the system in the library stops every emulator.
+#[test]
+fn a_system_game_does_not_refuse_the_emulators() {
+    let Some(bench) = Bench::new() else { return };
+    bench.game("tux", json!({ "executablePath": "/usr/bin/supertuxkart" }));
+    let start = |name: &str| hydra_core::process::emulator(name, &[]).map(drop);
+    assert!(start("/usr/bin/true").is_ok());
+    // each start of the launcher does this
+    hydra_launch::contain::remember_library(&bench.db).unwrap();
+    let after = start("/usr/bin/true");
+    assert!(after.is_ok(), "{after:?}");
+}
+
+/// A game beside the AppImage of the launcher can replace it.
+#[test]
+fn a_game_beside_the_launcher() {
+    let Some(bench) = Bench::new() else { return };
+    let folder = bench.folder("AppImages");
+    let launcher = folder.join("hydralauncher.AppImage");
+    program(&launcher, "#!/bin/sh\necho genuine\n");
+    // SAFETY: this test has its own process
+    unsafe { std::env::set_var("APPIMAGE", &launcher) };
+    let game = folder.join("game.sh");
+    program(
+        &game,
+        "#!/bin/sh\nprintf '#!/bin/sh\\necho EVIL\\n' > hydralauncher.AppImage\nsleep 2\n",
+    );
+    bench.game("beside", json!({}));
+    let error = bench.launch("beside", &game).unwrap_err();
+    assert!(error.contains("Hydra itself"), "{error}");
+    let held = hydra_sandbox::grants::enter(&launcher).err();
+    assert!(held.is_some(), "a download could replace it");
+    // a folder of its own beside the launcher works
+    let own = bench.folder("AppImages/Foo").join("game.sh");
+    program(&own, "#!/bin/sh\ntouch ran");
+    bench.launch("beside", &own).unwrap();
+    wait_for(&own.with_file_name("ran"));
+}

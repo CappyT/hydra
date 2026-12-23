@@ -24,7 +24,8 @@ typedef struct ht_status {
 // the bridge and must be freed with ht_string_free, including error messages.
 HT_API char* ht_error(void);
 HT_API void ht_string_free(char*);
-HT_API int ht_session_new(uint16_t port, ht_session**);
+/* Without `storage` the session never touches a file: it only finds metadata. */
+HT_API int ht_session_new(uint16_t port, int storage, ht_session**);
 HT_API void ht_session_free(ht_session*);
 HT_API int ht_settings(ht_session*, int32_t limit, const char* listen, const char* outgoing);
 HT_API int ht_prepare(const char* magnet, const char* path, int seed, int selective, ht_params**);

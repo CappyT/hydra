@@ -161,7 +161,7 @@ One module opens files below a folder with `openat2` and `RESOLVE_BENEATH | RESO
 
 The first task of this part is an inventory of every launcher access to game folders, prefixes, sandbox homes and folders of recompiled ports. Known users are the achievement readers, configuration and trophies of recompiled ports, ROM choice, registry files of a prefix, the executable bit of a game, and save restore.
 
-The download engines work by path and cannot use this module. An engine holds the folder from before it opens the first file until its last file is closed, and no sandbox that can write there runs in that time: a download refuses to start beside such a program, the program refuses to start during the download, and seeds stop until the sandbox ends. A torrent has no known folder before its metadata arrives, so the engine fetches the metadata in a private folder and in upload mode, then asks for the hold.
+The download engines work by path and cannot use this module. An engine holds the folder from before it opens the first file until its last file is closed, and no sandbox that can write there runs in that time: a download refuses to start beside such a program, the program refuses to start during the download, and seeds stop until the sandbox ends. A torrent has no known folder before its metadata arrives, so a second engine session without storage fetches the metadata, and the engine then asks for the hold.
 
 The sweep that removes escaping links after an extraction is kept in addition, because 7-Zip and ROM tools write by path.
 

@@ -4,7 +4,7 @@ mod validation;
 use ffi::{Handle, Params, Result, Session};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{mpsc, OnceLock};
 use std::thread;
@@ -20,16 +20,6 @@ const MAX_METADATA_CACHE_ENTRIES: usize = 128;
 const MAX_TORRENT_FILES: i32 = 100_000;
 const DEFAULT_FILE_PRIORITY: u8 = 4;
 const SEEDING_STATE: i32 = 5;
-
-#[cfg(unix)]
-fn private_folder(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(path)
-}
-#[cfg(not(unix))]
-fn private_folder(path: &Path) -> std::io::Result<()> {
-    std::fs::create_dir(path)
-}
 
 type Reply = oneshot::Sender<Result<Value>>;
 struct Request {
@@ -93,7 +83,7 @@ struct Download {
     handle: Rc<Handle>,
     selected_size: Option<i64>,
     save_path: String,
-    /// The torrent is in the lookup folder, because its name is not known yet.
+    /// The torrent is in the finder, because its name is not known yet.
     pending: Option<Pending>,
     /// Present while the engine can have files of the torrent open.
     hold: Option<FolderHold>,
@@ -144,24 +134,23 @@ struct Engine {
     active: Option<String>,
     /// The active download that the engine gave up, and why.
     failed: Option<String>,
-    /// Torrents without a known name go here, in upload mode: libtorrent then
-    /// writes no data.
-    lookup: PathBuf,
     fallback_trackers: Vec<String>,
     port: u16,
     limit: i32,
     // Drop last, after every handle. Its destructor can wait for disk/network IO.
     session: Session,
+    /// Has the torrents without a known name. It has no storage: libtorrent makes
+    /// links and empty files as soon as it has the metadata, before a check.
+    finder: Session,
 }
+/// The save path of a torrent in the finder. Nothing is written there.
+const FINDER: &str = "/hydra-finder";
 impl Engine {
     fn new(port: u16) -> Result<Self> {
-        let lookup = std::env::temp_dir().join(format!("hydra-torrent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&lookup);
-        private_folder(&lookup).map_err(|error| error.to_string())?;
         Ok(Self {
             failed: None,
-            lookup,
-            session: Session::new(port)?,
+            session: Session::new(port, true)?,
+            finder: Session::new(0, false)?,
             port,
             limit: 0,
             active: None,
@@ -196,7 +185,12 @@ impl Engine {
         }
         self.downloads.clear();
         self.pool.clear();
-        let _ = std::fs::remove_dir_all(&self.lookup);
+    }
+    fn session_of(&self, path: &str) -> &Session {
+        match path == FINDER {
+            true => &self.finder,
+            false => &self.session,
+        }
     }
     /// Pauses the torrent and gives its folder free. On an error the engine can
     /// still have a file open, so the folder stays held.
@@ -255,7 +249,8 @@ impl Engine {
             Some(game),
             Some(&download.handle),
         )?;
-        download.handle = handle;
+        let found = std::mem::replace(&mut download.handle, handle);
+        self.move_jobs(Some(found), &download.handle);
         download.hold = Some(hold);
         self.downloads.insert(game.to_string(), download);
         Ok(())
@@ -281,7 +276,7 @@ impl Engine {
         {
             params.append_tracker(&tracker, tier)?;
         }
-        let handle = self.session.add(&params)?;
+        let handle = self.session_of(path).add(&params)?;
         let (handle, replaced) = self.replace_unowned_handle(handle, &params, path, game)?;
         // libtorrent may return an existing handle for the same info hash.
         // Metadata lookup must not remove or change the active download.
@@ -331,7 +326,11 @@ impl Engine {
             save_path: path.to_string(),
         });
         self.move_jobs(replaced, &handle);
-        handle.resume()?;
+        // the selection job resumes after it set the priorities; a pause in
+        // between would cost the first connection
+        if !(selective && known.is_some()) {
+            handle.resume()?;
+        }
         Ok(handle)
     }
     /// A game download whose torrent a metadata lookup still holds in
@@ -351,10 +350,10 @@ impl Engine {
             return Ok((handle, None));
         };
         // Keep the pool entry when removing its torrent fails.
-        self.session
+        self.session_of(&self.pool[index].save_path)
             .remove(&self.pool[index].handle, self.pool[index].delete_partfile)?;
         let stale = self.pool.remove(index);
-        Ok((self.session.add(params)?, Some(stale.handle)))
+        Ok((self.session_of(path).add(params)?, Some(stale.handle)))
     }
     /// Hands the metadata jobs that held the replaced torrent the new one.
     fn move_jobs(&mut self, stale: Option<Rc<Handle>>, handle: &Rc<Handle>) {
@@ -380,9 +379,15 @@ impl Engine {
         Ok(None)
     }
     fn collect_handles(&mut self) {
+        let (session, finder) = (&self.session, &self.finder);
         self.pool.retain(|entry| {
             if Rc::strong_count(&entry.handle) == 1 {
-                if let Err(e) = self.session.remove(&entry.handle, entry.delete_partfile) {
+                let session = if entry.save_path == FINDER {
+                    finder
+                } else {
+                    session
+                };
+                if let Err(e) = session.remove(&entry.handle, entry.delete_partfile) {
                     log::warn!("Torrent cleanup: {e}");
                 }
                 false
@@ -494,8 +499,7 @@ impl Engine {
             return;
         }
         let timeout = validation::timeout(&request.params["timeout_ms"]);
-        let lookup = self.lookup.to_string_lossy().into_owned();
-        match self.add(&magnet, &lookup, true, false, &trackers, None, None) {
+        match self.add(&magnet, FINDER, true, false, &trackers, None, None) {
             Ok(handle) => self.jobs.push(Job {
                 handle,
                 kind: JobKind::Files { hash },
@@ -569,6 +573,11 @@ impl Engine {
                     if let Err(e) = self.session.bind(&listen, &outgoing) {
                         log::warn!("Torrent interface: {e}");
                     }
+                    // the finder too: no packet may leave through another adapter
+                    let (listen, outgoing) = validation::binding(&request.params["interface"], 0);
+                    if let Err(e) = self.finder.bind(&listen, &outgoing) {
+                        log::warn!("Torrent interface: {e}");
+                    }
                 }
                 _ => return Err("invalid_action".into()),
             }
@@ -626,8 +635,7 @@ impl Engine {
                 self.collect_handles();
             }
             self.session.limit(self.limit)?;
-            let lookup = self.lookup.to_string_lossy().into_owned();
-            let handle = self.add(magnet, &lookup, true, false, &trackers, Some(&game), None)?;
+            let handle = self.add(magnet, FINDER, true, false, &trackers, Some(&game), None)?;
             self.downloads.insert(
                 game.clone(),
                 Download {

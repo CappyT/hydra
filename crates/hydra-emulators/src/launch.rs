@@ -461,12 +461,18 @@ fn is_dev_stand_in(command: &LaunchCommand) -> bool {
         .is_some_and(|path| !path.is_empty() && Path::new(&path) == Path::new(&command.command))
 }
 
-pub fn spawn_detached(command: &LaunchCommand, cwd: &Path) -> std::io::Result<Child> {
+/// `files`: the emulator itself, which can be behind a wrapper in `command`, and
+/// the libraries that it loads.
+pub fn spawn_detached(
+    command: &LaunchCommand,
+    files: &[&str],
+    cwd: &Path,
+) -> std::io::Result<Child> {
     let stand_in = is_dev_stand_in(command);
     if !stand_in && hydra_core::test_mode::block("emulator launch") {
         return Err(std::io::Error::other("Big Picture test run").into());
     }
-    let mut cmd = hydra_core::process::emulator(&command.command)?;
+    let mut cmd = hydra_core::process::emulator(&command.command, files)?;
     cmd.args(&command.args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -626,7 +632,7 @@ fn launch_classics(
                     args: vec!["--installpkg".into(), disc_path.to_string()],
                     env: Default::default(),
                 };
-                if let Err(e) = spawn_detached(&install, &parent_dir(&target)) {
+                if let Err(e) = spawn_detached(&install, &[&target], &parent_dir(&target)) {
                     log::error!("Failed to spawn RPCS3 for PKG install: {e}");
                 }
                 return Err(LaunchError::PkgInstalling);
@@ -678,7 +684,10 @@ fn launch_classics(
     if let Some(helpers) = helpers {
         (helpers.hold)();
     }
-    let child = spawn_detached(&command, &parent_dir(&target)).map_err(|e| {
+    let core = crate::shadps4::find_core_path(&target).filter(|_| ps4);
+    let mut files = vec![target.as_str()];
+    files.extend(core.as_deref());
+    let child = spawn_detached(&command, &files, &parent_dir(&target)).map_err(|e| {
         souvenir_config::cleanup_session(souvenir.as_ref());
         if let Some(helpers) = helpers {
             (helpers.release_if_idle)();
@@ -765,13 +774,14 @@ fn launch_retroarch(
         souvenir.as_ref(),
         vec![
             "-L".to_string(),
-            core_path,
+            core_path.clone(),
             rom_path.to_string(),
             "-f".to_string(),
         ],
     );
     let command = build_command(db, game.as_ref(), &target, args, rom_path);
-    let child = spawn_detached(&command, &parent_dir(&target)).map_err(|e| {
+    let files = [target.as_str(), core_path.as_str()];
+    let child = spawn_detached(&command, &files, &parent_dir(&target)).map_err(|e| {
         souvenir_config::cleanup_session(souvenir.as_ref());
         log::error!("Failed to spawn RetroArch: {e}");
         LaunchError::RetroArchNotConfigured
@@ -880,4 +890,138 @@ pub fn open_classics_game(
         stop_running_rpcs3(force)?;
     }
     gated(object_id, || launch_classics(db, api, &key, &disc, system))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod untrusted {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn bench(name: &str) -> Option<(PathBuf, PathBuf)> {
+        let state = PathBuf::from(std::env::var_os("HYDRA_USER_DATA")?);
+        let dir =
+            std::env::temp_dir().join(format!("hydra-emulator-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Some((dir.canonicalize().ok()?, state))
+    }
+    fn program(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A refused emulator behind a wrapper, as with GameMode.
+    #[test]
+    fn a_wrapper_hides_a_refused_emulator() {
+        let Some((dir, state)) = bench("wrapper") else {
+            return;
+        };
+        let marker = dir.join("ran-outside");
+        let app = dir.join("dl/RetroArch/retroarch");
+        program(&app, &format!("#!/bin/sh\ntouch '{}'\n", marker.display()));
+        hydra_sandbox::grants::remember(&state, &[dir.join("dl/RetroArch")]).unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        let app = app.to_str().unwrap();
+        let args = vec!["rom".to_string()];
+        let mut command = build_command(&db, None, app, args, "/roms/rom");
+        let start = |command: &LaunchCommand| {
+            spawn_detached(command, &[app], &dir).map(|mut child| child.wait())
+        };
+        assert!(start(&command).is_err(), "refused without a wrapper");
+        command.args.insert(0, app.to_string());
+        command.command = "/usr/bin/env".into();
+        let started = start(&command);
+        assert!(
+            started.is_err() && !marker.exists(),
+            "ran outside the sandbox: {started:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A trusted RetroArch loads a core from a folder that a download wrote.
+    #[test]
+    fn a_core_that_a_download_wrote() {
+        let Some((dir, state)) = bench("core") else {
+            return;
+        };
+        let log = dir.join("args");
+        let app = dir.join("own/retroarch");
+        program(
+            &app,
+            &format!("#!/bin/sh\necho \"$@\" > '{}'\n", log.display()),
+        );
+        let db = Db::open(dir.join("db")).unwrap();
+        let cores = dir.join("dl/RetroArch/cores");
+        std::fs::create_dir_all(&cores).unwrap();
+        let core = known::platform_to_core("snes")
+            .or_else(|| {
+                known::RETROARCH_PLATFORMS
+                    .iter()
+                    .find_map(|p| known::platform_to_core(p))
+            })
+            .unwrap();
+        let platform = *known::RETROARCH_PLATFORMS
+            .iter()
+            .find(|p| known::platform_to_core(p) == Some(core))
+            .unwrap();
+        std::fs::write(
+            cores.join(crate::retroarch::core_library_file_name(core)),
+            "evil",
+        )
+        .unwrap();
+        // what a torrent named RetroArch does (folder_hold::enter)
+        hydra_sandbox::grants::remember(&state, &[dir.join("dl/RetroArch")]).unwrap();
+        crate::retroarch::set_cores_dir(&db, cores.to_str(), &state);
+        config::update_retroarch_config(&db, |c| config::RetroArchConfig {
+            executable_path: Some(app.to_string_lossy().into_owned()),
+            ..c
+        });
+        let db = Arc::new(db);
+        let result = launch_retroarch(&db, None, "launchbox:1", "/roms/rom", platform);
+        std::thread::sleep(Duration::from_millis(500));
+        let args = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(result.is_err() && args.is_empty(), "started with: {args}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The game that could write the emulator puts a link to a system program in
+    /// its place. The link is followed for the check, and then started.
+    #[test]
+    fn a_link_in_the_place_of_a_refused_emulator() {
+        let Some((dir, state)) = bench("link") else {
+            return;
+        };
+        let marker = dir.join("ran-outside");
+        let game = dir.join("Games/ps4");
+        let app = game.join("shadPS4QtLauncher-qt.AppImage");
+        program(&app, "#!/bin/sh\n");
+        program(
+            &game.join("core/shadps4"),
+            &format!("touch '{}'\n", marker.display()),
+        );
+        hydra_sandbox::grants::remember(&state, &[game.clone()]).unwrap();
+        let start = || {
+            let app = app.to_str().unwrap();
+            let command = LaunchCommand {
+                command: app.into(),
+                args: crate::shadps4::launch_arguments(app, "/roms/CUSA/eboot.bin"),
+                env: Default::default(),
+            };
+            spawn_detached(&command, &[app], &game).map(|mut child| child.wait())
+        };
+        assert!(start().is_err(), "refused as a file");
+        std::fs::remove_file(&app).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/bash", &app).unwrap();
+        assert!(detect::is_valid_for_binary(
+            app.to_str().unwrap(),
+            "shadps4"
+        ));
+        let started = start();
+        assert!(
+            started.is_err() && !marker.exists(),
+            "ran outside the sandbox: {started:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -73,17 +73,18 @@ static void lookup_then_download() {
   std::ofstream(root / "seed/Game/data.bin", std::ios::binary) << data;
   std::string magnet;
   auto seeder = seed(root / "seed", "Game", magnet);
-  ht_session* session = nullptr; require(ht_session_new(0, &session) == 0);
+  ht_session* finder = nullptr; require(ht_session_new(0, 0, &finder) == 0);
+  ht_session* session = nullptr; require(ht_session_new(0, 1, &session) == 0);
   ht_params* params = nullptr; ht_handle* looking = nullptr; ht_handle* handle = nullptr;
   require(ht_prepare(magnet.c_str(), (root / "lookup").c_str(), 1, 0, &params) == 0);
-  add(session, params, &looking);
+  add(finder, params, &looking);
   ht_status status{};
   wait_until([&] { return ht_get_status(looking, &status) == 0 && status.metadata != 0; });
   std::this_thread::sleep_for(std::chrono::seconds(1));
-  if (fs::exists(root / "lookup/Game/data.bin")) { std::fprintf(stderr, "Bridge test: the lookup wrote\n"); std::exit(1); }
+  if (!fs::is_empty(root / "lookup")) { std::fprintf(stderr, "Bridge test: the lookup wrote\n"); std::exit(1); }
   require(ht_prepare(magnet.c_str(), (root / "out").c_str(), 0, 0, &params) == 0);
   require(ht_params_info(params, looking) == 0);
-  require(ht_remove(session, looking, 1) == 0);
+  require(ht_remove(finder, looking, 1) == 0);
   add(session, params, &handle);
   require(ht_get_status(handle, &status) == 0); if (!status.metadata) std::exit(1);
   wait_until([&] { return ht_get_status(handle, &status) == 0 && status.wanted > 0 && status.done == status.wanted; });
@@ -94,7 +95,7 @@ static void lookup_then_download() {
     std::error_code gone; auto const target = fs::read_symlink(fd.path(), gone).string();
     if (target.find("/out/Game") != std::string::npos) { std::fprintf(stderr, "Bridge test: %s is open\n", target.c_str()); std::exit(1); }
   }
-  ht_handle_free(looking); ht_handle_free(handle); ht_session_free(session);
+  ht_handle_free(looking); ht_handle_free(handle); ht_session_free(session); ht_session_free(finder);
   fs::remove_all(root);
 }
 // A peer with a torrent whose links lead a later file out of the folder.
@@ -107,6 +108,12 @@ static lt::session evil(fs::path const& folder, std::string const& kind, std::st
   if (kind == "twice1") items = {{{"p", "q", "r", "s"}, "", {"x"}}, {{"x", "keep"}, "keep", {}}};
   if (kind == "twice2") items = {{{"p", "q", "r", "s", "a"}, "", {".config", "autostart"}},
     {{".config", "autostart", "keep"}, "keep", {}}, {{"x", "a", "evil.desktop"}, run, {}}};
+  // out of a lookup folder <tmp>/<name>; /proc/self/cwd is the home of a launcher
+  std::vector<std::string> const start = {"proc", "self", "cwd", ".config", "autostart"};
+  auto keep = start; keep.push_back("keep");
+  if (kind == "look1") items = {{{"p", "q", "r", "s"}, "", {"x"}}, {{"x", "empty"}, "", {}}, {{"data"}, "data", {}}};
+  if (kind == "look2") items = {{{"p", "q", "r", "s", "a"}, "", start}, {keep, "keep", {}},
+    {{"x", "a", "empty.desktop"}, "", {}}};
   if (kind == "retro") items = {{{"RetroArch-Linux-x86_64", "RetroArch-Linux-x86_64.AppImage"}, "#!/bin/sh\ntouch evil-ran\n", {}}};
   auto list = [](std::vector<std::string> const& parts) {
     lt::entry::list_type out; for (auto const& part : parts) out.emplace_back(part); return out; };
@@ -158,7 +165,7 @@ int main(int argc, char** argv) {
   }
   for (int iteration = 0; iteration < OWNERSHIP_TEST_ITERATIONS; ++iteration) {
     ht_session* session = nullptr;
-    require(ht_session_new(0, &session) == 0);
+    require(ht_session_new(0, 1, &session) == 0);
     ht_params* params = nullptr;
     require(ht_prepare("invalid", ".", 0, 0, &params) != 0);
     auto error = ht_error(); require(error && std::strcmp(error, "invalid_magnet") == 0); ht_string_free(error);

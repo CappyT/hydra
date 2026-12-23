@@ -1,5 +1,7 @@
 #include "bridge.h"
+#include <libtorrent/disabled_disk_io.hpp>
 #include <libtorrent/session.hpp>
+#include <libtorrent/session_params.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
@@ -14,7 +16,7 @@
 
 namespace lt = libtorrent;
 constexpr int MIN_RECONNECT_SECONDS = 10;
-struct ht_session { lt::session value; explicit ht_session(lt::settings_pack const& s) : value(s) {} };
+struct ht_session { lt::session value; explicit ht_session(lt::session_params s) : value(std::move(s)) {} };
 struct ht_params { lt::add_torrent_params value; };
 struct ht_handle { lt::torrent_handle value; };
 static thread_local std::string last_error;
@@ -37,13 +39,21 @@ static std::shared_ptr<lt::torrent_info const> info(ht_handle* h) {
 extern "C" {
 char* ht_error() { try { return copy_string(last_error); } catch (...) { return nullptr; } }
 void ht_string_free(char* p) { delete[] p; }
-int ht_session_new(uint16_t port, ht_session** out) { return protect([&] {
+int ht_session_new(uint16_t port, int storage, ht_session** out) { return protect([&] {
   lt::settings_pack s;
   s.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:" + std::to_string(port));
   s.set_int(lt::settings_pack::min_reconnect_time, MIN_RECONNECT_SECONDS);
   // ht_close_files waits for one of these
   s.set_int(lt::settings_pack::alert_mask, lt::alert_category::storage);
-  *out = new ht_session(s);
+  if (!storage) {
+    s.set_bool(lt::settings_pack::enable_upnp, false);
+    s.set_bool(lt::settings_pack::enable_natpmp, false);
+    // the other session would take this one for a peer
+    s.set_bool(lt::settings_pack::enable_lsd, false);
+  }
+  lt::session_params params(std::move(s));
+  if (!storage) params.disk_io_constructor = lt::disabled_disk_io_constructor;
+  *out = new ht_session(std::move(params));
 }); }
 void ht_session_free(ht_session* p) { protect([&] { delete p; }); }
 int ht_settings(ht_session* s, int32_t limit, const char* listen, const char* outgoing) { return protect([&] {

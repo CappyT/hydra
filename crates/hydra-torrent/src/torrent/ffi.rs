@@ -22,7 +22,7 @@ pub struct Status {
 extern "C" {
     fn ht_error() -> *mut c_char;
     fn ht_string_free(p: *mut c_char);
-    fn ht_session_new(port: u16, out: *mut Raw) -> i32;
+    fn ht_session_new(port: u16, storage: i32, out: *mut Raw) -> i32;
     fn ht_session_free(p: Raw);
     fn ht_settings(p: Raw, limit: i32, listen: *const c_char, outgoing: *const c_char) -> i32;
     fn ht_prepare(
@@ -98,10 +98,11 @@ impl Drop for Handle {
     }
 }
 impl Session {
-    pub fn new(port: u16) -> Result<Self> {
+    /// Without `storage` the session only finds metadata and writes nothing.
+    pub fn new(port: u16, storage: bool) -> Result<Self> {
         let mut p = ptr::null_mut();
         unsafe {
-            check(ht_session_new(port, &mut p))?;
+            check(ht_session_new(port, storage as i32, &mut p))?;
         }
         Ok(Self(p))
     }

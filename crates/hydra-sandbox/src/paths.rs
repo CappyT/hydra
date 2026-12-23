@@ -285,7 +285,9 @@ pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
 
 /// The folders that pass [`check`].
 pub fn allowed(folders: Vec<PathBuf>, dirs: &HostDirs) -> Result<Vec<PathBuf>> {
-    let (guard, hostile) = (Guard::new(dirs)?, hostile(dirs, &[])?);
+    let (mut guard, hostile) = (Guard::new(dirs)?, hostile(dirs, &[])?);
+    // the Electron app gave such a folder to a game
+    guard.launcher.clear();
     let allowed = |folder: &PathBuf| guard.check(folder, &hostile).is_ok();
     Ok(folders.into_iter().filter(allowed).collect())
 }
@@ -307,6 +309,7 @@ struct Guard {
     secrets: Vec<PathBuf>,
     game_dirs: Vec<PathBuf>,
     hidden_game_dirs: Vec<PathBuf>,
+    launcher: Vec<PathBuf>,
 }
 
 impl Guard {
@@ -345,6 +348,7 @@ impl Guard {
             game_dirs: own
                 .flat_map(|state| LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)))
                 .collect(),
+            launcher: grants::launcher_files(),
             home,
             states,
             run,
@@ -385,6 +389,13 @@ impl Guard {
 
         if self.broad.iter().any(|root| root.starts_with(candidate)) {
             return refuse("Sandbox refuses broad host directory");
+        }
+
+        if self.launcher.iter().any(|file| file.starts_with(candidate)) {
+            return refuse(
+                "Hydra itself is in this folder, and a game could replace it. \
+                 Move the game to a folder of its own",
+            );
         }
 
         for secret in &self.secrets {

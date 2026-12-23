@@ -39,14 +39,31 @@ pub fn own_state() -> Option<PathBuf> {
     Some(config?.join("hydralauncher-native"))
 }
 
-/// The real folders in the list of this launcher.
+/// The files that start the launcher the next time.
+pub fn launcher_files() -> Vec<PathBuf> {
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let files = image.into_iter().chain(std::env::current_exe().ok());
+    files.filter_map(|file| file.canonicalize().ok()).collect()
+}
+
+/// Whether `folder` belongs to the system and the user cannot change it. The
+/// bind of a game is no more writable than that.
+fn of_the_system(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let own = rustix::process::getuid().as_raw();
+    folder.starts_with("/usr")
+        && folder.metadata().is_ok_and(|found| found.uid() != own)
+        && rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_err()
+}
+
+/// The real folders in the list of this launcher that a game could write.
 pub fn granted() -> io::Result<Vec<PathBuf>> {
     let state = own_state().ok_or_else(|| io::Error::other("the data folder is not known"))?;
     let folders = all(&state)?;
     let real = folders
         .iter()
         .filter_map(|folder| folder.canonicalize().ok());
-    Ok(real.collect())
+    Ok(real.filter(|folder| !of_the_system(folder)).collect())
 }
 
 /// Refuses `path` when a link that a game left on the way, or in its last part,
@@ -75,6 +92,12 @@ pub fn reach(path: &Path) -> Result<registry::Held, String> {
 /// Holds the real path. A game that ran can have changed it before the hold.
 fn hold(path: &Path, real: impl Fn() -> Result<PathBuf, String>) -> Result<registry::Held, String> {
     let before = real()?;
+    if launcher_files()
+        .iter()
+        .any(|file| file.starts_with(&before))
+    {
+        return Err(format!("{} holds Hydra itself", path.display()));
+    }
     let held = registry::quiet_real(vec![before.clone()])
         .ok_or_else(|| format!("A game that can change {} runs.", path.display()))?;
     match real()? == before {

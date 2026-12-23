@@ -280,7 +280,7 @@ fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<S
     if !stand_in && hydra_core::test_mode::block("emulator version probe") {
         return None;
     }
-    let mut command = hydra_core::process::emulator(program).ok()?;
+    let mut command = hydra_core::process::emulator(program, &[]).ok()?;
     command
         .args(args)
         .stdin(Stdio::null())

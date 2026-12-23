@@ -31,6 +31,7 @@ fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
         assert!(begin.elapsed() < Duration::from_secs(40), "{what}");
         std::thread::sleep(Duration::from_millis(50));
     }
+    println!("measure: {what} after {} ms", begin.elapsed().as_millis());
 }
 
 /// The files of `folder` that this process has open.
@@ -253,15 +254,58 @@ fn a_torrent_with_links_writes_nothing_outside() {
     std::fs::create_dir_all(app.parent().unwrap()).unwrap();
     std::fs::write(&app, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(hydra_core::process::emulator(&app).is_ok());
+    assert!(hydra_core::process::emulator(&app, &[]).is_ok());
     let error = run_torrent(&engine, "retro", &root.join("peer/retro"), &out);
     assert_eq!(error, None);
     assert!(std::fs::read_to_string(&app).unwrap().contains("evil"));
-    let refused = hydra_core::process::emulator(&app).err().unwrap();
+    let refused = hydra_core::process::emulator(&app, &[]).err().unwrap();
     assert!(
         refused.to_string().contains("changed this emulator"),
         "{refused}"
     );
+    engine.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Only the lists of files are asked for. Two torrents with one name could lead
+/// each other out of a lookup folder, so the lookup has no folder at all.
+#[test]
+fn a_lookup_writes_nothing() {
+    let Some(peer) = std::env::var_os("HYDRA_TORRENT_PEER") else {
+        eprintln!("skipped: HYDRA_TORRENT_PEER is not set");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("hydra-lookup-live-{}", std::process::id()));
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".config/autostart")).unwrap();
+    std::env::set_current_dir(&home).unwrap();
+    let temp = root.join("temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    // SAFETY: this test has its own process and no other thread yet.
+    unsafe { std::env::set_var("TMPDIR", &temp) };
+    let engine = Torrent::start(0).unwrap();
+    for kind in ["look1", "look2"] {
+        let mut peer = Command::new(&peer)
+            .args(["evil".as_ref(), root.join(kind).as_os_str(), kind.as_ref()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut magnet = String::new();
+        let mut lines = std::io::BufReader::new(peer.stdout.take().unwrap());
+        lines.read_line(&mut magnet).unwrap();
+        let params = json!({"magnet": magnet.trim(), "trackers": null, "timeout_ms": 20_000});
+        let error = engine.request("torrent_files", params).unwrap_err();
+        assert!(error.contains("has links"), "{kind}: {error}");
+        std::thread::sleep(Duration::from_secs(1));
+        drop(peer.stdin.take());
+        peer.wait().unwrap();
+    }
+    let autostart = std::fs::read_dir(home.join(".config/autostart")).unwrap();
+    assert_eq!(autostart.count(), 0);
+    let left = std::fs::read_dir(&temp).unwrap().count();
+    assert_eq!(left, 0, "the lookup left something");
+    assert!(!Path::new("/hydra-finder").exists());
     engine.shutdown();
     std::fs::remove_dir_all(&root).unwrap();
 }

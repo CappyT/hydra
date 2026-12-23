@@ -242,28 +242,24 @@ pub fn host_tool(tool: Tool) -> std::io::Result<Trusted> {
     Ok(command)
 }
 
-/// An emulator, or a wrapper such as `gamemoderun` in front of it. Emulators are
-/// the exemption of the sandbox, because their origin is known: Hydra installed
-/// it, a system folder has it, or the user chose the file. A file that a
-/// game or a download could write is refused.
+/// Emulators are the exemption of the sandbox, because their origin is known:
+/// Hydra installed it, a system folder has it, or the user chose the file.
+/// Refuses one that a game or a download could write, or a library of it.
 #[cfg(target_os = "linux")]
-pub fn emulator(program: impl AsRef<OsStr>) -> std::io::Result<Trusted> {
-    let program = Path::new(program.as_ref());
+pub fn check_emulator(file: &Path) -> std::io::Result<()> {
     let refuse = |reason: &str| {
-        let text = format!("{}: {reason}", program.display());
+        let text = format!("{}: {reason}", file.display());
         Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             text,
         ))
     };
-    if !program.is_absolute() {
-        let name = program.to_string_lossy();
-        return match hydra_sandbox::trusted_bin::resolve(&name) {
-            Some(program) => Ok(Trusted::new(program.as_os_str())),
-            None => refuse("no such system program"),
-        };
-    }
-    let real = program.canonicalize()?;
+    file.canonicalize()?;
+    // a link in such a folder can lead to any program
+    let real = match hydra_sandbox::grants::check(file) {
+        Ok(real) => real,
+        Err(error) => return refuse(&error),
+    };
     let states = [
         hydra_db::paths::native_user_data(),
         hydra_db::paths::electron_profile(),
@@ -281,6 +277,30 @@ pub fn emulator(program: impl AsRef<OsStr>) -> std::io::Result<Trusted> {
     if granted.iter().any(|folder| real.starts_with(folder)) {
         return refuse("a game or a download can have changed this emulator");
     }
+    Ok(())
+}
+
+/// An emulator, or a wrapper such as `gamemoderun` in front of it. `files` are the
+/// emulator and the libraries that it gets as arguments, see [`check_emulator`].
+#[cfg(target_os = "linux")]
+pub fn emulator(program: impl AsRef<OsStr>, files: &[&str]) -> std::io::Result<Trusted> {
+    let program = Path::new(program.as_ref());
+    for file in files
+        .iter()
+        .map(Path::new)
+        .filter(|file| file.is_absolute())
+    {
+        check_emulator(file)?;
+    }
+    if !program.is_absolute() {
+        let found = hydra_sandbox::trusted_bin::resolve(&program.to_string_lossy());
+        let found = found.ok_or_else(|| {
+            let text = format!("{}: no such system program", program.display());
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, text)
+        })?;
+        return Ok(Trusted::new(found.as_os_str()));
+    }
+    check_emulator(program)?;
     Ok(Trusted::new(program.as_os_str()))
 }
 
@@ -385,8 +405,8 @@ mod tests {
     fn an_unreviewed_command_cannot_start() {
         assert!(command("/usr/bin/true").status().is_err());
         assert!(shipped("/usr/bin/true").status().is_err());
-        assert!(emulator("true").unwrap().status().unwrap().success());
-        assert!(emulator("no-such-emulator").is_err());
+        assert!(emulator("true", &[]).unwrap().status().unwrap().success());
+        assert!(emulator("no-such-emulator", &[]).is_err());
         assert!(!signal(1, true, 0) && !signal(0, false, 0));
     }
 }
