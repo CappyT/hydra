@@ -38,6 +38,17 @@ The launcher SHALL decide that a sandboxed game runs from the sandbox it started
 - **WHEN** an installer or a prefix tool of a game runs
 - **THEN** no playtime is added and no backup starts when it ends
 
+### Requirement: Names from a server are not paths
+An id, a file name or a folder name that a server or a torrent gives SHALL NOT select a path outside the folder that the launcher chose for it, and SHALL NOT add a line to a file that the desktop or a tool runs.
+
+#### Scenario: Download named after the folder above
+- **WHEN** a host names a download `...zip` and the user removes it later
+- **THEN** nothing is written to or deleted from the folder above the downloads
+
+#### Scenario: Hostile game id
+- **WHEN** the API gives a game whose id holds `../` or a line break
+- **THEN** the game is not added to the library
+
 ### Requirement: Links and deep links
 The launcher SHALL open only `http` and `https` links outside itself, and SHALL open only folders in the file manager. A deep link SHALL start a game only through the sandboxed route and SHALL NOT carry a path or launch options.
 

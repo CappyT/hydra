@@ -68,6 +68,14 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **WHEN** a game folder is a symlink to `~/.config/autostart`
 - **THEN** the launch is refused with a message
 
+#### Scenario: Link planted in the own home
+- **WHEN** a game leaves links in its own home, so that its folder would be mounted over a system folder at the next start
+- **THEN** the next start is refused, or the program runs with every protection
+
+#### Scenario: Folder swapped during the start
+- **WHEN** a running program replaces a folder with a link while another program starts with it
+- **THEN** the start uses the checked folder or is refused
+
 ### Requirement: No inherited channels
 A sandboxed process SHALL inherit no file descriptor except its standard streams. It SHALL reach no session bus, container socket or launcher socket.
 

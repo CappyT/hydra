@@ -17,11 +17,15 @@ Each profile has no capabilities, private pid, IPC and mount namespaces, an envi
 How a start works:
 
 1. `hydra_launch::contain::Contained` reads the settings of the game (`hydra_sandbox::settings`) and its folders.
-2. `paths::check` refuses a folder that would expose the home, secrets, runtime sockets or launcher state, also through a link.
+2. `paths::open_writable` opens each writable folder, refuses one that would expose the home, secrets, runtime sockets or launcher state, and refuses a link that a sandboxed program put on the way. bwrap binds the open descriptors, so a later change of a name has no effect.
 3. `network::plan` reads the addresses and routes of the host and builds the egress policy.
 4. A permanent thread starts bwrap. bwrap ends with the thread that started it, and launch threads are short.
 5. Inside, `net_wrapper.sh` opens the network namespace, starts pasta and asks the launcher for the nft policy. `egress_loader` loads it from outside.
 6. The last script writes `ready` on the status channel and becomes the program. Without `ready` the launch returns an error with the reason, and nothing else is tried.
+
+The order of the mounts is a protection. A game can put links in its own home, and bwrap follows them for the place of a mount. So everything that a program names or can write is mounted first, and `/usr`, `/etc`, `/proc`, `/dev`, `/sys` and the sockets come later and cover it.
+
+bwrap 0.12 or later is required, because older versions follow such a link out of the sandbox. SteamOS has it since 3.8. On an older system a newer `bwrap` in `~/.local/bin` is used.
 
 `registry` holds what runs. The watcher asks it for playtime and close events. A process in another pid namespace is never evidence, because a hostile game chooses its own name.
 
@@ -57,9 +61,9 @@ Each place where the launcher touches such a folder. A new one needs a row here.
 
 | Access | Function | Protection | Test |
 | --- | --- | --- | --- |
-| Start: game folder, prefix, added paths | `launch::spawn_with` | `paths::check`, `paths::check_nested`, `game_dir::resolve` | `tests/parity.rs`, `paths`, `game_dir` |
+| Start: game folder, prefix, added paths | `launch::spawn_with` | `paths::open_writable`, `game_dir::resolve` | `tests/parity.rs`, `paths`, `game_dir`, live suite `launch` |
 | Execute bit of a game | `Contained::make_executable` | `Root::add_execute` | `hostile_fs` |
-| Extraction | `hydra_archive::contained` | sandbox, `links::remove_escaping` | live suite `archive` |
+| Extraction | `hydra_archive::contained` | sandbox, `registry::quiet`, `links::remove_escaping` | live suite `archive` |
 | Download into an existing folder, seeding | `manager/files.rs` | refused while a sandbox can write there, `links::sanitize`; a start is refused during a download and stops the seeds | `manager::files` |
 | Move of a game | `game_transfer::run`, `transfer::Mover` | certain folder only, `registry::quiet`, links are copied as links | `transfer::fork_tests` |
 | Removal of a game | `removal.rs` | links are removed, not followed | none |
@@ -71,7 +75,17 @@ Each place where the launcher touches such a folder. A new one needs a row here.
 | Save scan and restore | `hydra-local-save` | ludusavi in the closed profile, `Root` | unit tests, live suite `local-save` |
 | Pictures and icons | `images::open_path`, `file_icon::load` | `read_path` with a limit | `hostile_fs` |
 
-Known limit: the output of a program goes to a log of the launcher without a size limit. The program can fill the disk through its own folder too.
+Known limits: the egress policy is made at the start of a program, so a network that the host joins later is not in it. The output of a program goes to a log of the launcher without a size limit. The program can fill the disk through its own folder too.
+
+## Names from a server
+
+The Hydra API, a download host or a torrent gives ids and file names. None of them may be used as a path as it is.
+
+- `hydra_db` refuses a library record whose id is not one part of a path (`keys::is_safe_id`). Prefixes, icons and shortcuts are named after the id.
+- `filename::sanitize_filename` never returns a name that starts with a dot, so `...zip` cannot become `..`.
+- `removal::inside` joins a name to the download folder. Every use of `folderName` goes through it.
+- `write_shortcut` refuses a control character: the desktop runs that file later, outside every sandbox.
+- An SVG gets `images::svg_options()`, because usvg reads the files that an SVG names.
 
 ## Without an account
 
@@ -124,5 +138,9 @@ What this line has and the Electron fork at 4.4.4 does not. Each entry needs a r
 | QuickJS for GoFile | the host needs its script to run; it runs in `hydra-helper` without network and files |
 | In-place extraction | saves disk space on the Steam Deck; the extractor is contained |
 | Update signature keys | the Electron line trusted the GitHub account alone |
+
+The same as in the Electron fork, and the largest remaining risk: the torrent library is C++ and runs in the launcher process, where peers reach it. The Electron fork loads its torrent add-on in the main process too.
+
+Contacted hosts in normal use: the Hydra API and its CDN (catalogue, artwork, list of save locations), Steam (artwork, store pages, news), steam250, GitHub (updates of the fork, releases of emulators and ports), Flathub, archive.org, RetroAchievements and SteamGridDB with the user's key, and the download hosts that the user picks. GoFile is contacted at the start, as in the Electron fork.
 
 Turned off, and in the code only for later merges: in-game overlay, achievement hook, Wine helper, UniverseLAN, Uplay and EA emulator setup, Epic, `steam://` starts, the Decky plugin, runtime umu updates, elevation with pkexec, analytics, update health reports, Recap.

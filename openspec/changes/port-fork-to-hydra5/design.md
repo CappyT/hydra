@@ -76,6 +76,13 @@ It holds the sandbox profiles, seccomp assembler, egress policy, audio endpoint,
 
 Alternative: run the TypeScript code of the reference. Rejected: every launch then needs a Node runtime.
 
+The crate differs from the reference in how it mounts folders, because the review of this change left the sandbox through the way of the reference:
+
+- Folders that the program names or can write are mounted before the system folders. A link that a game leaves in its own home can move a mount, and the later system mounts cover it.
+- The launcher opens each writable folder once, checks the open folder and gives bwrap the descriptor. A check by name leaves time for a swap.
+- bwrap 0.12 or later is required. Older versions follow a link in the place of a mount out of the sandbox.
+- Of the resolver folders only the file goes in, because the folder of systemd-resolved holds a socket of that daemon.
+
 ### D3. Three independent checks of containment
 
 1. **Parity.** A generator runs the reference TypeScript once and writes fixtures, which are committed. They cover:

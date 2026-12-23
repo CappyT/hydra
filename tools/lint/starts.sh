@@ -15,6 +15,17 @@ if [ -n "$groups" ]; then
   exit 1
 fi
 
+# clippy reads settings only from the root here, and it does not see libc
+if [ -n "$(find crates -name clippy.toml -o -name .clippy.toml)" ] ||
+  grep -nE '^\[lints' crates/*/Cargo.toml; then
+  echo "a crate must not have lint settings of its own" >&2
+  exit 1
+fi
+if grep -rnE 'libc::(exec|posix_spawn|system\(|popen|fork\(|vfork)|SYS_(execve|clone|fork)' crates --include='*.rs'; then
+  echo "a start through libc is not visible to the lint" >&2
+  exit 1
+fi
+
 # "<file>  <function or type>" for each exception
 found=$(grep -rl 'disallowed_methods' crates --include='*.rs' | grep -v '^crates/hydra-lint-samples/' | sort |
   while read -r file; do
