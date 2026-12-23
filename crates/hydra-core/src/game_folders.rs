@@ -53,7 +53,7 @@ fn install(game: &Value, download: Option<&Value>) -> Option<PathBuf> {
 }
 
 /// Whether a downloads folder of the launcher or the download of another game than
-/// `key` is in `folder`, or a program below it that runs without the sandbox. A
+/// `key` is in `folder`, or a program in or around it that runs without the sandbox. A
 /// contained game below it does not count: a launcher in the top folder of a game
 /// is often an entry of its own.
 pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
@@ -94,7 +94,8 @@ pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
             && free(game)
             // two entries can be one program
             && folders.any(|folder| {
-                below(&folder) || (real(&folder) == own && program(game) != this)
+                // it also loads what is below its folder
+                below(&folder) || (own.starts_with(real(&folder)) && program(game) != this)
             })
     })
 }
@@ -177,6 +178,14 @@ mod tests {
         let same = json!({ "executablePath": top.join("bin/Skyrim.exe") });
         db.put_in(keys::GAMES, "custom:same", &same).unwrap();
         assert!(!shared("custom:same", &top.join("bin")));
+        // the free program is above
+        let launcher = json!({ "executablePath": top.join("L.exe"), "sandboxDisabled": true });
+        db.put_in(keys::GAMES, "custom:launcher", &launcher)
+            .unwrap();
+        game(false);
+        assert!(shared("steam:1", &top.join("bin")));
+        db.delete_in(keys::GAMES, "custom:launcher").unwrap();
+        game(true);
         std::fs::remove_dir_all(top.join("bin")).unwrap();
         assert!(!shared("custom:launcher", &top));
         let added = json!({ "downloadDirectories": [{ "path": "/mnt/more" }] });

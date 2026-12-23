@@ -237,6 +237,8 @@ fn a_torrent_with_links_writes_nothing_outside() {
             for name in ["p", "q", "r"] {
                 std::os::unix::fs::symlink(".", out.join("Game").join(name)).unwrap();
             }
+            let state = hydra_sandbox::grants::own_state().unwrap();
+            hydra_sandbox::grants::remember(&state, &[out.join("Game")]).unwrap();
         }
         for kind in kinds {
             let error = run_torrent(&engine, kind, &root.join("peer").join(kind), &out);
@@ -255,9 +257,11 @@ fn a_torrent_with_links_writes_nothing_outside() {
     std::fs::write(&app, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(hydra_core::process::emulator(&app, &[]).is_ok());
-    let error = run_torrent(&engine, "retro", &root.join("peer/retro"), &out);
-    assert_eq!(error, None);
-    assert!(std::fs::read_to_string(&app).unwrap().contains("evil"));
+    let retro = || run_torrent(&engine, "retro", &root.join("peer/retro"), &out);
+    assert!(retro().is_some_and(|error| error.contains("not from Hydra")));
+    assert_eq!(std::fs::read_to_string(&app).unwrap(), "#!/bin/sh\n");
+    std::fs::remove_dir_all(out.join("RetroArch")).unwrap();
+    assert_eq!(retro(), None);
     let refused = hydra_core::process::emulator(&app, &[]).err().unwrap();
     assert!(
         refused.to_string().contains("changed this emulator"),
@@ -307,5 +311,64 @@ fn a_lookup_writes_nothing() {
     assert_eq!(left, 0, "the lookup left something");
     assert!(!Path::new("/hydra-finder").exists());
     engine.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_pause_during_the_lookup_holds() {
+    let Some(peer) = std::env::var_os("HYDRA_TORRENT_PEER") else {
+        eprintln!("skipped: HYDRA_TORRENT_PEER is not set");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("hydra-pause-live-{}", std::process::id()));
+    let out = root.join("out");
+    std::fs::create_dir_all(root.join("seed/Game")).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(root.join("seed/Game/data.bin"), vec![7u8; 8_000_000]).unwrap();
+    set_folder_guard(|_, _| {
+        HELD.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Hold))
+    });
+    let mut peer = Command::new(peer)
+        .arg("seed")
+        .arg(root.join("seed"))
+        .arg("Game")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut magnet = String::new();
+    let mut lines = std::io::BufReader::new(peer.stdout.take().unwrap());
+    lines.read_line(&mut magnet).unwrap();
+    let engine = Torrent::start(0).unwrap();
+    let action = |name: &str| {
+        let params = json!({
+            "action": name, "game_id": "g", "url": magnet.trim(), "save_path": out,
+            "file_indices": Value::Null, "metadata_timeout_ms": 30_000, "trackers": null,
+        });
+        engine.request("action", params).unwrap()
+    };
+    let begin = Instant::now();
+    let mut early = 0;
+    for round in 0u64.. {
+        if begin.elapsed() > Duration::from_secs(15) {
+            break;
+        }
+        action("start");
+        std::thread::sleep(Duration::from_millis(round * 7 % 140));
+        action("pause");
+        if !out.join("Game").exists() {
+            early += 1;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert_eq!(HELD.load(Ordering::SeqCst), 0, "round {round}");
+        action("cancel");
+        let _ = std::fs::remove_dir_all(out.join("Game"));
+    }
+    println!("measure: {early} pauses during the lookup");
+    assert!(early > 5);
+    engine.shutdown();
+    drop(peer.stdin.take());
+    peer.wait().unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }

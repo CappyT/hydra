@@ -196,8 +196,9 @@ impl Contained {
         }
         if self.shared && self.sandboxed() {
             return Err(SandboxError::Refused(format!(
-                "{} holds other downloads or a game without the sandbox, and a game gets its whole folder. \
-                 Move this program to a folder of its own.",
+                "{} is shared with other downloads or with a game that runs without the sandbox, \
+                 and a game can change its whole folder. Move this program to a folder of its own, \
+                 or turn the sandbox on for the other game.",
                 self.game_dir.display()
             )));
         }

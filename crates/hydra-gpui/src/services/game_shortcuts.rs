@@ -336,10 +336,11 @@ pub fn on_executable_bound(key: &str, game: &Map<String, Value>) {
             return;
         }
     }
-    let (Some(desktop), Some(assets_root), Ok(executable)) = (
+    // not the running binary: that of an AppImage is in a mount that goes away
+    let executable = PathBuf::from(hydra_core::steam_shortcuts::hydra_executable_path());
+    let (Some(desktop), Some(assets_root)) = (
         output_dir(Location::Desktop),
         hydra_db::paths::native_user_data().map(|d| d.join("Assets")),
-        std::env::current_exe(),
     ) else {
         return;
     };

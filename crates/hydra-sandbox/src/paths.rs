@@ -283,6 +283,24 @@ pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
     Guard::new(dirs)?.check(target, &hostile(dirs, &[])?)
 }
 
+/// The desktop folder: its usual name and the one that the user set.
+fn desktop_folders(home: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![home.join("Desktop")];
+    let settings = std::fs::read_to_string(home.join(".config/user-dirs.dirs"));
+    let settings = settings.unwrap_or_default();
+    let own = settings
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("XDG_DESKTOP_DIR="));
+    for name in own.map(|value| value.trim_matches('"')) {
+        match name.strip_prefix("$HOME") {
+            Some(rest) => folders.push(home.join(rest.trim_start_matches('/'))),
+            None => folders.push(name.into()),
+        }
+    }
+    folders.retain(|folder| folder.is_absolute());
+    folders
+}
+
 /// The folders that pass [`check`].
 pub fn allowed(folders: Vec<PathBuf>, dirs: &HostDirs) -> Result<Vec<PathBuf>> {
     let (mut guard, hostile) = (Guard::new(dirs)?, hostile(dirs, &[])?);
@@ -332,6 +350,10 @@ impl Guard {
         }
         let mut broad = vec![home.clone(), real(Path::new("/tmp"))?, run.clone()];
         broad.extend(system.iter().cloned());
+        // shortcuts are here, and a click starts them without a sandbox
+        for desktop in desktop_folders(&home) {
+            broad.push(real(&desktop)?);
+        }
         for state in &states {
             broad.push(state.clone());
             broad
@@ -527,5 +549,25 @@ mod tests {
             opened > 0 && refused > 0,
             "{opened} opened, {refused} refused"
         );
+    }
+
+    #[test]
+    fn a_loose_program_on_the_desktop_does_not_get_it() {
+        let dir = crate::test_dir("desktop");
+        let home = dir.join("home");
+        for name in ["Desktop", "Scrivania/Game", ".config"] {
+            std::fs::create_dir_all(home.join(name)).unwrap();
+        }
+        let setting = "# made by xdg\nXDG_DESKTOP_DIR=\"$HOME/Scrivania\"\n";
+        std::fs::write(home.join(".config/user-dirs.dirs"), setting).unwrap();
+        let dirs = HostDirs {
+            home: home.clone(),
+            user_data: vec![home.join(".config/data")],
+            runtime: None,
+            games: Vec::new(),
+        };
+        assert!(check(&home.join("Desktop"), &dirs).is_err());
+        assert!(check(&home.join("Scrivania"), &dirs).is_err());
+        assert!(check(&home.join("Scrivania/Game"), &dirs).is_ok());
     }
 }

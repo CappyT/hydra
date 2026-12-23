@@ -105,8 +105,12 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **THEN** the launcher does not start this emulator
 
 #### Scenario: Game beside the launcher
-- **WHEN** a game is directly in the folder that holds the AppImage of Hydra
+- **WHEN** a game is directly in the folder that holds the AppImage of Hydra, or directly on the desktop
 - **THEN** the start is refused with a message that names the reason
+
+#### Scenario: Download with the name of a folder of the user
+- **WHEN** a download has the name of a folder or file that is there already and that Hydra did not make
+- **THEN** the download is refused and nothing in it changes
 
 #### Scenario: Torrent with links
 - **WHEN** the metadata of a torrent has a symbolic link

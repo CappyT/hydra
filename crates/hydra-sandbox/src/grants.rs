@@ -46,6 +46,21 @@ pub fn launcher_files() -> Vec<PathBuf> {
     files.filter_map(|file| file.canonicalize().ok()).collect()
 }
 
+/// Whether `path` holds the launcher `file`, or has a name beside it that an
+/// update, a rollback or an old shortcut starts.
+fn starts_launcher(file: &Path, path: &Path) -> bool {
+    let name = |path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name.trim_start_matches('.').to_lowercase()
+    };
+    let beside = || {
+        let other = name(path);
+        let versioned = other.starts_with("hydralauncher") && other.contains(".appimage");
+        file.parent() == path.parent() && (versioned || other.starts_with(&name(file)))
+    };
+    file.starts_with(path) || beside()
+}
+
 /// Whether `folder` belongs to the system and the user cannot change it. The
 /// bind of a game is no more writable than that.
 fn of_the_system(folder: &Path) -> bool {
@@ -94,7 +109,7 @@ fn hold(path: &Path, real: impl Fn() -> Result<PathBuf, String>) -> Result<regis
     let before = real()?;
     if launcher_files()
         .iter()
-        .any(|file| file.starts_with(&before))
+        .any(|file| starts_launcher(file, &before))
     {
         return Err(format!("{} holds Hydra itself", path.display()));
     }
@@ -132,6 +147,17 @@ pub fn remember(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_download_gets_a_name_of_the_launcher() {
+        let file = Path::new("/apps/hydralauncher-5.0.4.AppImage");
+        let taken = |path: &str| starts_launcher(file, Path::new(path));
+        assert!(taken("/apps") && taken("/apps/hydralauncher-5.0.4.AppImage"));
+        assert!(taken("/apps/hydralauncher-5.0.3.AppImage"));
+        assert!(taken("/apps/.hydralauncher-5.0.4.AppImage.hydra-old"));
+        assert!(!taken("/apps/hydralauncher-notes") && !taken("/apps/Game"));
+        assert!(!taken("/dl/hydralauncher-5.0.3.AppImage"));
+    }
 
     #[test]
     fn the_list_grows_and_survives_a_cut_write() {

@@ -461,6 +461,13 @@ fn is_dev_stand_in(command: &LaunchCommand) -> bool {
         .is_some_and(|path| !path.is_empty() && Path::new(&path) == Path::new(&command.command))
 }
 
+/// The reason of [`hydra_core::process::check_emulator`], for the user.
+fn refusal(error: &std::io::Error) -> Option<LaunchError> {
+    let own = error.get_ref()?;
+    (error.kind() == std::io::ErrorKind::PermissionDenied)
+        .then(|| LaunchError::Failed(own.to_string()))
+}
+
 /// `files`: the emulator itself, which can be behind a wrapper in `command`, and
 /// the libraries that it loads.
 pub fn spawn_detached(
@@ -693,7 +700,7 @@ fn launch_classics(
             (helpers.release_if_idle)();
         }
         log::error!("Failed to spawn classics emulator: {e}");
-        not_configured()
+        refusal(&e).unwrap_or_else(not_configured)
     })?;
     let sku = selected
         .as_ref()
@@ -784,7 +791,7 @@ fn launch_retroarch(
     let child = spawn_detached(&command, &files, &parent_dir(&target)).map_err(|e| {
         souvenir_config::cleanup_session(souvenir.as_ref());
         log::error!("Failed to spawn RetroArch: {e}");
-        LaunchError::RetroArchNotConfigured
+        refusal(&e).unwrap_or(LaunchError::RetroArchNotConfigured)
     })?;
     if game.is_some() {
         session::start(

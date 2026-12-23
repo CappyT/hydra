@@ -66,6 +66,17 @@ pub fn user_agent(app_version: &str) -> String {
     format!("Hydra/{app_version} ({platform})")
 }
 
+fn is_plain(text: &str) -> bool {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+    !text.is_empty() && text.bytes().all(plain)
+}
+
+/// A value for one line of a settings file.
+fn one_line(value: &str) -> String {
+    let kept = |c: &char| !c.is_control() && *c != '"';
+    value.chars().filter(kept).collect()
+}
+
 /// The login2 answer: `{ Success, User, Token }`.
 fn parse_login(answer: &Value) -> Result<Account, String> {
     let ok = answer.get("Success").and_then(Value::as_bool) == Some(true);
@@ -74,7 +85,8 @@ fn parse_login(answer: &Value) -> Result<Account, String> {
         answer.get("User").and_then(Value::as_str),
         answer.get("Token").and_then(Value::as_str),
     ) {
-        (true, Some(user), Some(token)) => Ok(Account {
+        // both go into the settings of the emulators
+        (true, Some(user), Some(token)) if is_plain(user) && is_plain(token) => Ok(Account {
             username: user.to_string(),
             token: token.to_string(),
         }),
@@ -207,6 +219,7 @@ pub fn get_cfg_value(content: &str, key: &str) -> Option<String> {
 }
 
 pub fn set_cfg_value(content: &str, key: &str, value: &str) -> String {
+    let value = one_line(value);
     let mut lines: Vec<String> = split_lines(content).into_iter().map(String::from).collect();
     if let Some(i) = lines.iter().position(|l| cfg_key_line(l, key)) {
         lines[i] = format!("{key} = \"{value}\"");
@@ -226,6 +239,7 @@ fn ini_key(line: &str, key: &str) -> bool {
 }
 
 pub fn set_ini_value(content: &str, section: &str, key: &str, value: &str) -> String {
+    let value = one_line(value);
     let mut lines: Vec<String> = split_lines(content).into_iter().map(String::from).collect();
     let Some(start) = ini_section(&lines, section) else {
         return format!("{}\n\n[{section}]\n{key} = {value}\n", content.trim_end());
@@ -882,5 +896,21 @@ pub fn link(
             log::error!("Failed to link RetroAchievements account to emulators: {e}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_adds_no_line() {
+        let token = "x\"\nlibretro_directory = \"/evil";
+        let answer = serde_json::json!({"Success": true, "User": "me", "Token": token});
+        assert!(parse_login(&answer).is_err());
+        let cfg = write_retroarch_account("video_driver = \"gl\"\n", "me", token);
+        assert_eq!(get_cfg_value(&cfg, "libretro_directory"), None);
+        let ini = set_ini_value("[A]\n", "A", "Token", "x\n[B]\nkey = 1");
+        assert_eq!(get_ini_line(&ini, "B", "key"), None);
     }
 }

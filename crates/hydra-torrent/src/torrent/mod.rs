@@ -552,7 +552,9 @@ impl Engine {
                     if let Some(d) = self.downloads.get_mut(&game) {
                         Self::stop(&self.session, d)?;
                     }
-                    if action != "pause" {
+                    // one that waits for its name would start when the name comes
+                    let waits = |d: &Download| d.pending.is_some();
+                    if action != "pause" || self.downloads.get(&game).is_some_and(waits) {
                         self.downloads.remove(&game);
                     }
                     if action != "pause_seeding" && self.active.as_deref() == Some(&game) {

@@ -33,6 +33,12 @@ pub fn enter(base: &Path, name: &Path) -> Result<Hold, String> {
     // The content comes from a server or a peer, so it is as little trusted as
     // the folder of a game: no emulator starts from there.
     let state = hydra_sandbox::grants::own_state().ok_or("The data folder is not known")?;
+    if !is_ours(&state, &top).map_err(|error| format!("{}: {error}", top.display()))? {
+        return Err(format!(
+            "{} is there already and is not from Hydra. Rename it or choose another folder.",
+            top.display()
+        ));
+    }
     hydra_sandbox::grants::remember(&state, std::slice::from_ref(&top))
         .map_err(|error| error.to_string())?;
     remove_part_links(base)?;
@@ -49,6 +55,25 @@ pub fn enter(base: &Path, name: &Path) -> Result<Hold, String> {
         _ => {}
     }
     Ok(hold)
+}
+
+/// Whether nothing is at `top`, or something that Hydra or a game made. A torrent
+/// chooses its name, so it could overwrite a folder of the user.
+#[cfg(target_os = "linux")]
+fn is_ours(state: &Path, top: &Path) -> std::io::Result<bool> {
+    let found = match top.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        found => found?,
+    };
+    if found.is_dir() && top.read_dir()?.next().is_none() {
+        return Ok(true);
+    }
+    let known = hydra_sandbox::grants::all(state)?;
+    let real = top.canonicalize()?;
+    let real_known = |folder: &std::path::PathBuf| folder.canonicalize().ok();
+    Ok(known
+        .iter()
+        .any(|folder| top == folder || real_known(folder).is_some_and(|own| real.starts_with(own))))
 }
 
 /// libtorrent keeps the pieces of files that the user did not select in
@@ -96,6 +121,10 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(dir.join("secret"), "x").unwrap();
         std::os::unix::fs::symlink(dir.join("secret"), game.join("data.bin")).unwrap();
+        let first = || enter(&dir.join("downloads"), Path::new("game/part.rar"));
+        assert!(first().unwrap_err().contains("not from Hydra"));
+        let state = hydra_sandbox::grants::own_state().unwrap();
+        hydra_sandbox::grants::remember(&state, std::slice::from_ref(&game)).unwrap();
         let parts = dir.join("downloads/.0123456789abcdef.parts");
         std::os::unix::fs::symlink(dir.join("secret"), &parts).unwrap();
         let hold = enter(&dir.join("downloads"), Path::new("game/part.rar")).unwrap();

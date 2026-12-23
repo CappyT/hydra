@@ -116,37 +116,6 @@ pub fn swap_folder(staged_root: &Path, install_dir: &Path) -> Result<Swapped, St
     }
 }
 
-/// Where the new AppImage goes: the old name when it has no version in it
-/// (the user renamed it) or matches the new one, else the new file's name
-/// in the same folder.
-pub fn appimage_destination(current: &Path, staged: &Path) -> PathBuf {
-    let current_name = current
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let staged_name = staged
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let has_version = {
-        let digits: Vec<&str> = current_name
-            .split(|c: char| !c.is_ascii_digit() && c != '.')
-            .collect();
-        digits.iter().any(|part| {
-            let pieces: Vec<&str> = part.split('.').collect();
-            pieces.windows(3).any(|w| {
-                w.iter()
-                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
-            })
-        })
-    };
-    if staged_name == current_name || !has_version || staged_name.is_empty() {
-        current.to_path_buf()
-    } else {
-        current.with_file_name(staged_name)
-    }
-}
-
 /// The running AppImage's kept copy: hidden, next to it.
 fn appimage_old_name(current: &Path) -> PathBuf {
     let name = current
@@ -158,9 +127,10 @@ fn appimage_old_name(current: &Path) -> PathBuf {
 
 /// Puts the staged AppImage in place of `current`, keeping the running one
 /// hidden next to it. Returns where the new one went and the old one's
-/// name.
+/// name. The name stays the same, also when it has a version in it: shortcuts
+/// hold it, and a free old name could be taken by a download.
 pub fn replace_appimage(staged: &Path, current: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let destination = appimage_destination(current, staged);
+    let destination = current.to_path_buf();
     let dir = destination
         .parent()
         .ok_or_else(|| format!("{}: no folder", destination.display()))?;
