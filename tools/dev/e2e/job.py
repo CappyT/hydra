@@ -183,13 +183,17 @@ def size(path):
     return struct.unpack_from(">HH", data, at + 5)[::-1]
 
 
-def screenshot(folder):
+def screenshot(folder, log):
     """F10 over the window of the sandboxed game stores a local picture of it."""
     spec = importlib.util.spec_from_file_location("x11", f"{here}/x11.py")
     x11 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(x11)
     if not wait("the window of the game", lambda: os.path.exists(f"{folder}/window-id") and open(f"{folder}/window-id").read(), 10):
         return print(open(f"{folder}/window-error").read())
+    # a key before the launcher listens is lost
+    listens = lambda: "Screenshot input started" in open(log, errors="replace").read()
+    print("measure: the launcher listens when the window opens:", listens())
+    wait("the launcher listens for the screenshot key", listens, 15)
     os.environ["DISPLAY"] = env["DISPLAY"]
     x11.press_f10_in(int(open(f"{folder}/window-id").read()))
     found = wait("a screenshot of the sandboxed game", lambda: glob.glob(f"{home}/Pictures/Hydra/**/*.jpeg", recursive=True), 15)
@@ -238,7 +242,7 @@ try:
     seen = open(f"{folder}/seen").read().strip()
     check(seen == "first", f"the newer backup is restored before the start (saw {seen!r})")
     judge(folder)
-    screenshot(folder)
+    screenshot(folder, f"{data}.log")
 
     # the end of this session makes no backup, so the saves must stay marked
     def marked():
