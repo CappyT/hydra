@@ -2,14 +2,11 @@
 
 use std::path::PathBuf;
 
-/// The Electron app's `userData` folder (`hydralauncher` in the platform's
-/// config folder). `HYDRA_ELECTRON_USER_DATA` overrides it (the data folder
-/// of an Electron development build, for example).
+/// The Electron app's `userData` folder. Only `HYDRA_ELECTRON_USER_DATA` gives
+/// it: upstream takes `~/.config/hydralauncher` at every first start without a
+/// question, and the fork's import is one-way and needs a confirmation.
 pub fn electron_user_data() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("HYDRA_ELECTRON_USER_DATA") {
-        return Some(PathBuf::from(path));
-    }
-    platform_config_dir().map(|dir| dir.join("hydralauncher"))
+    std::env::var_os("HYDRA_ELECTRON_USER_DATA").map(PathBuf::from)
 }
 
 /// Hydra's data folder, next to the Electron app's so uninstalling one never

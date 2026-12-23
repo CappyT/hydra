@@ -6,10 +6,10 @@ Do each group after the groups before it. Until group 4 is done, a build of this
 
 ## 1. Build base
 
-- [ ] 1.1 Add `tools/dev/Containerfile` and `tools/dev/run.sh`, and remove the use of `hydra-save-stats`. Verify that `cargo check --workspace --all-targets --locked` passes in the container
+- [x] 1.1 Add `tools/dev/Containerfile` and `tools/dev/run.sh`, and remove the use of `hydra-save-stats`. Verify that `cargo check --workspace --all-targets --locked` passes in the container
 - [ ] 1.2 Turn off upstream's automatic import (`crates/hydra-gpui/src/main.rs:283`). Verify that a start with a generated Electron user data folder reads nothing from it
-- [ ] 1.3 Make `hydra-overlay-hook` and `hydra-achievement-hook` non-default members, and set the public endpoints of the reference `.env`. Verify that a debug build opens Home on the host with `HYDRA_USER_DATA` and `HYDRA_ELECTRON_USER_DATA` set to empty folders
-- [ ] 1.4 Port the pinned downloads of the reference `scripts/postinstall.cjs` to `tools/fetch-binaries.sh` for umu, 7-Zip and ludusavi. Verify that a wrong hash fails and that development builds use these files
+- [ ] 1.3 Set the public endpoints of the reference in `.env`. Verify that a debug build opens Home on the host with `HYDRA_USER_DATA` and `HYDRA_ELECTRON_USER_DATA` set to empty folders
+- [x] 1.4 Port the pinned downloads of the reference `scripts/postinstall.cjs` to `tools/fetch-binaries.sh` for umu, 7-Zip and ludusavi. Verify that a wrong hash fails and that development builds use these files
 - [ ] 1.5 Replace `.github/workflows` with one job for format, lint and tests on `hydra5` and pull requests. Verify with `actionlint`, a green run, and a red run with a broken test
 - [ ] 1.6 Write `AGENTS.md` and `docs/FORK.md` for this line: policies, build, checks, merge review. Verify that every path they name exists
 
