@@ -18,7 +18,7 @@ use crate::error::{Result, SandboxError};
 use crate::network::NftLoad;
 use crate::paths::HostDirs;
 use crate::profile::{
-    self, Audio, CONTROL_FD, Closed, Interactive, RealHost, SECCOMP_FD, STDERR_FD, Session,
+    self, Audio, Bind, CONTROL_FD, Closed, Interactive, RealHost, SECCOMP_FD, STDERR_FD, Session,
 };
 use crate::registry::{self, Kind, Running};
 use crate::seccomp::{self, Level, Mode};
@@ -78,6 +78,9 @@ pub struct Launch {
     pub prefix: Option<PathBuf>,
     /// Runtime files of the launcher, such as umu and Proton.
     pub read_only: Vec<PathBuf>,
+    /// Files of the user that the program reads, such as a ROM. They get the
+    /// checks of a writable folder.
+    pub files: Vec<PathBuf>,
     /// The home stored in the game record, or `None` for the own one.
     pub home: Option<PathBuf>,
     /// The program runs in gamescope, which has its own X server.
@@ -166,6 +169,22 @@ pub fn spawn_altered(
     spawn_with(launch, dirs, profile, start)
 }
 
+/// The folders that the program can write, and which of them is new when it does
+/// not exist: only its prefix.
+fn folders(launch: &Launch, settings: &Settings) -> Vec<(PathBuf, bool)> {
+    let mut folders: Vec<(PathBuf, bool)> = Vec::new();
+    let named = launch.read_write.iter().cloned();
+    let added = settings.extra_paths.iter().map(PathBuf::from);
+    for (path, create) in (launch.prefix.iter().map(|prefix| (prefix.clone(), true)))
+        .chain(named.chain(added).map(|path| (path, false)))
+    {
+        if !folders.iter().any(|(other, _)| *other == path) {
+            folders.push((path, create));
+        }
+    }
+    folders
+}
+
 fn spawn_with(
     launch: Launch,
     dirs: &HostDirs,
@@ -194,20 +213,48 @@ fn spawn_with(
         .clone()
         .unwrap_or_else(|| own.join("sandbox-homes").join(&name));
 
-    let mut read_write = launch.read_write.clone();
-    read_write.extend(launch.prefix.clone());
-    read_write.extend(settings.extra_paths.iter().map(PathBuf::from));
-    let mut all = read_write.clone();
-    all.push(home.clone());
-    all.sort();
-    all.dedup();
-    if all.len() > MAX_FOLDERS {
+    // the program would lose its home below the new /tmp or /run
+    if ["/tmp", "/run"]
+        .iter()
+        .any(|tree| dirs.home.starts_with(tree))
+    {
+        return Err(SandboxError::refused(
+            "The sandbox does not support a home folder below /tmp or /run",
+        ));
+    }
+
+    let folders = folders(&launch, settings);
+    if folders.len() + launch.files.len() >= MAX_FOLDERS {
         return Err(SandboxError::refused("The game has too many added paths"));
     }
-    // a prefix or home that is new is created here
-    let opened = paths::open_writable(&all, &registry::writable(), dirs)?;
-    let numbers = FIRST_FOLDER_FD..;
-    let open = all.iter().cloned().zip(numbers.clone()).collect();
+    let running = registry::writable();
+    let mut opened = paths::open_writable(&folders, &running, dirs)?;
+    let writable: Vec<PathBuf> = opened.iter().map(|folder| folder.real.clone()).collect();
+    // a folder inside another one is there already
+    opened.retain(|folder| {
+        let mut others = folders.iter().filter(|(other, _)| *other != folder.path);
+        !others.any(|(other, _)| folder.path.starts_with(other))
+    });
+    let read_write: Vec<PathBuf> = opened.iter().map(|folder| folder.path.clone()).collect();
+    let mut own_home = paths::open_writable(&[(home.clone(), true)], &running, dirs)?;
+    let writable = own_home
+        .iter()
+        .map(|home| home.real.clone())
+        .chain(writable)
+        .collect();
+    let mut read_only = Vec::new();
+    for file in &launch.files {
+        if !read_write.iter().any(|folder| file.starts_with(folder)) && !read_only.contains(file) {
+            opened.push(paths::open_readable(file, &running, dirs)?);
+            read_only.push(file.clone());
+        }
+    }
+    let open = opened.iter().map(|opened| opened.path.clone());
+    let open = open.zip(FIRST_FOLDER_FD + 1..).collect();
+    own_home.append(&mut opened);
+    let folders = (FIRST_FOLDER_FD..)
+        .zip(own_home.into_iter().map(|opened| opened.fd))
+        .collect();
     let machine_id_file = state.join("machine-ids").join(&name);
     prepare(
         "the game sandbox identity",
@@ -231,7 +278,7 @@ fn spawn_with(
 
     let payload = env::into_payload(&launch.variables, launch.command.as_os_str(), &launch.args)?;
     // the /home tmpfs hides a gamescope of ~/.local/bin (SteamOS)
-    let mut read_only = launch.read_only.clone();
+    read_only.extend(launch.read_only.iter().cloned());
     read_only.extend(
         trusted_bin::resolve("gamescope")
             .filter(|gamescope| payload.iter().any(|word| word == gamescope.as_os_str())),
@@ -254,11 +301,12 @@ fn spawn_with(
     let mut profile = Interactive {
         payload,
         session: session(dirs),
-        read_write: read_write.clone(),
+        read_write,
         read_only,
         open,
         resolver: network::host_resolver_file(),
-        home: Some(home.clone()),
+        home: Some(home),
+        home_fd: Some(FIRST_FOLDER_FD),
         machine_id: Some(machine_id_file),
         share_ipc: settings.share_ipc,
         hide_x11: launch.hide_x11,
@@ -272,10 +320,6 @@ fn spawn_with(
         devices: !helper,
     };
     alter_profile(&mut profile);
-    let writable = opened.iter().map(|folder| folder.real.clone()).collect();
-    let folders = numbers
-        .zip(opened.into_iter().map(|folder| folder.fd))
-        .collect();
     let mut prepared = Prepared {
         args: profile::interactive(&profile, &RealHost),
         filter: settings
@@ -323,22 +367,37 @@ fn spawn_closed_from(
             bind.path.display()
         )));
     }
-    let writable = profile
-        .binds
-        .iter()
-        .filter(|bind| bind.writable)
-        .map(|bind| bind.path.clone())
+    let hostile = registry::writable();
+    let mut writable = Vec::new();
+    let (mut open, mut folders) = (Vec::new(), Vec::new());
+    let binds: Vec<Bind> = profile::order(&profile.binds)
+        .into_iter()
+        .cloned()
         .collect();
+    for bind in &binds {
+        let opened = paths::open(&bind.path, &hostile)?;
+        if bind.writable {
+            writable.push(opened.real);
+        }
+        let number = FIRST_FOLDER_FD + folders.len() as i32;
+        // an archive can have more volumes than there are numbers
+        if folders.len() < MAX_FOLDERS {
+            open.push((bind.path.clone(), number));
+            folders.push((number, opened.fd));
+        } else if bind.writable {
+            return Err(SandboxError::refused("Too many folders for the sandbox"));
+        }
+    }
     start(
         Prepared {
-            args: profile::closed(&profile),
+            args: profile::closed(&profile, &open),
             filter: Some(seccomp::build(Level::High, Mode::Enforce)),
             nft: None,
             input,
             home: None,
             working_dir: "/".into(),
             writable,
-            folders: Vec::new(),
+            folders,
             by_launcher: true,
             output,
         },
@@ -415,8 +474,31 @@ pub fn bubblewrap() -> Result<PathBuf> {
     }))
 }
 
+/// Every descriptor of a folder must be the source of exactly one bind. bwrap
+/// closes those that it uses. Any other one stays open in the program, which
+/// then reaches the host through it.
+fn check_descriptors(args: &[OsString], folders: &[(i32, OwnedFd)]) -> Result<()> {
+    let options = args.split(|word| word == "--").next().unwrap_or_default();
+    let mut used: Vec<i32> = options
+        .windows(2)
+        .filter(|pair| pair[0] == "--bind-fd" || pair[0] == "--ro-bind-fd")
+        .filter_map(|pair| pair[1].to_str()?.parse().ok())
+        .collect();
+    used.sort_unstable();
+    let mut given: Vec<i32> = folders.iter().map(|(number, _)| *number).collect();
+    given.sort_unstable();
+    if used != given || options.iter().any(|word| word == "--bind") {
+        log::error!("sandbox: folders {given:?} do not match the binds {used:?}");
+        return Err(SandboxError::refused(
+            "The sandbox could not start: a folder has no bind of its own",
+        ));
+    }
+    Ok(())
+}
+
 fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
     let bwrap = bubblewrap()?;
+    check_descriptors(&prepared.args, &prepared.folders)?;
     let refused =
         |error: io::Error| SandboxError::refused(format!("The sandbox could not start: {error}"));
 
@@ -588,6 +670,22 @@ mod tests {
         ] {
             assert!(status(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn every_descriptor_has_one_bind() {
+        let fd = || File::open("/dev/null").unwrap().into();
+        let check = |line: &str, numbers: &[i32]| {
+            let args: Vec<OsString> = line.split(' ').map(Into::into).collect();
+            let folders: Vec<_> = numbers.iter().map(|number| (*number, fd())).collect();
+            check_descriptors(&args, &folders).is_ok()
+        };
+        assert!(check("--bind-fd 10 /a --ro-bind-fd 11 /b -- x", &[10, 11]));
+        assert!(check("--ro-bind /usr /usr -- --bind", &[]));
+        assert!(!check("--bind-fd 10 /a -- x", &[10, 11]));
+        assert!(!check("--bind-fd 10 /a -- --bind-fd 11 /b", &[10, 11]));
+        assert!(!check("--bind-fd 10 /a --bind-fd 10 /b -- x", &[10]));
+        assert!(!check("--bind /a /a -- x", &[]));
     }
 
     #[test]

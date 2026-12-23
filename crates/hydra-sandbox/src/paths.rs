@@ -19,6 +19,9 @@ pub struct HostDirs {
     /// folder and the one of the Electron app, which holds the imported games.
     pub user_data: Vec<PathBuf>,
     pub runtime: Option<PathBuf>,
+    /// Every folder that a game of the library can write. A link in one of them
+    /// can come from the game, also when that game does not run now.
+    pub games: Vec<PathBuf>,
 }
 
 /// Removable media mounts (udisks, the SD card of a Steam Deck) hold games.
@@ -93,15 +96,23 @@ fn location(fd: &OwnedFd) -> io::Result<PathBuf> {
     std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()))
 }
 
-/// Resolves `path` one part after the other and creates what is missing. Each
-/// part stays open while the next one is resolved. A link in one of the
-/// `hostile` folders, which a sandboxed program can write, must end inside that
-/// folder.
-fn walk(path: &Path, hostile: &[PathBuf]) -> io::Result<(OwnedFd, PathBuf)> {
+/// What to do with a part of a path that does not exist.
+#[derive(Clone, Copy, PartialEq)]
+enum Missing {
+    Create,
+    Keep,
+    Fail,
+}
+
+/// Resolves `path` one part after the other. Each part stays open while the next
+/// one is resolved. A link in one of the `hostile` folders, which a sandboxed
+/// program can write, must end inside that folder. Returns the last part that
+/// exists and the real path.
+fn walk(path: &Path, hostile: &[PathBuf], missing: Missing) -> io::Result<(OwnedFd, PathBuf)> {
     const MAX_LINKS: usize = 40;
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root = || rfs::open("/", flags | OFlags::DIRECTORY, Mode::empty());
-    let refuse = |why| io::Error::new(io::ErrorKind::PermissionDenied, why);
+    let refuse = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
     let parts = |path: &Path| -> Vec<OsString> {
         let parts = path.components().filter_map(|part| match part {
             Component::Normal(name) => Some(name.to_owned()),
@@ -110,17 +121,36 @@ fn walk(path: &Path, hostile: &[PathBuf]) -> io::Result<(OwnedFd, PathBuf)> {
         });
         parts.rev().collect()
     };
+    // O_PATH does not mount what systemd or autofs mounts at the first use
+    let _ = path.join(".").metadata();
     let mut current = root()?;
     let mut pending = parts(path);
-    let mut must_stay_in: Vec<&PathBuf> = Vec::new();
+    let mut must_stay_in: Vec<(&PathBuf, PathBuf)> = Vec::new();
+    let stays = |real: &Path, limits: &[(&PathBuf, PathBuf)]| match limits
+        .iter()
+        .find(|(folder, _)| !real.starts_with(folder))
+    {
+        Some((folder, link)) => Err(refuse(format!(
+            "the link {} leaves {}, which a game can write",
+            link.display(),
+            folder.display()
+        ))),
+        None => Ok(()),
+    };
     let mut links = 0;
     while let Some(name) = pending.pop() {
         let next = match rfs::openat(&current, &name, flags, Mode::empty()) {
-            Err(Errno::NOENT) => {
+            Err(Errno::NOENT) if missing != Missing::Fail => {
                 // a link must not make the launcher create a folder elsewhere
-                let here = location(&current)?;
-                if must_stay_in.iter().any(|folder| !here.starts_with(folder)) {
-                    return Err(refuse("a link leaves the folder of the game"));
+                let mut here = location(&current)?;
+                stays(&here, &must_stay_in)?;
+                if missing == Missing::Keep {
+                    here.push(name);
+                    if pending.iter().any(|part| part == "..") {
+                        return Err(Errno::NOENT.into());
+                    }
+                    here.extend(pending.iter().rev());
+                    return Ok((current, here));
                 }
                 match rfs::mkdirat(&current, &name, Mode::from_raw_mode(0o755)) {
                     Ok(()) | Err(Errno::EXIST) => {}
@@ -136,10 +166,11 @@ fn walk(path: &Path, hostile: &[PathBuf]) -> io::Result<(OwnedFd, PathBuf)> {
         }
         links += 1;
         if links > MAX_LINKS {
-            return Err(refuse("too many links"));
+            return Err(Errno::LOOP.into());
         }
         let here = location(&current)?;
-        must_stay_in.extend(hostile.iter().filter(|folder| here.starts_with(folder)));
+        let limits = hostile.iter().filter(|folder| here.starts_with(folder));
+        must_stay_in.extend(limits.map(|folder| (folder, here.join(&name))));
         let target = rfs::readlinkat(&next, "", Vec::new())?;
         let target = PathBuf::from(OsString::from_vec(target.into_bytes()));
         if target.is_absolute() {
@@ -148,42 +179,95 @@ fn walk(path: &Path, hostile: &[PathBuf]) -> io::Result<(OwnedFd, PathBuf)> {
         pending.extend(parts(&target));
     }
     let real = location(&current)?;
-    if must_stay_in.iter().any(|folder| !real.starts_with(folder)) {
-        return Err(refuse("a link leaves the folder of the game"));
-    }
+    stays(&real, &must_stay_in)?;
     Ok((current, real))
 }
 
+fn refused(path: &Path) -> impl Fn(io::Error) -> SandboxError {
+    move |error| SandboxError::refused(format!("Sandbox refuses {}: {error}", path.display()))
+}
+
+/// The real path. An error when a link in one of the `hostile` folders leaves
+/// that folder.
+pub fn resolve(path: &Path, hostile: &[PathBuf]) -> Result<PathBuf> {
+    match walk(path, hostile, Missing::Keep) {
+        Ok((_, real)) => Ok(real),
+        Err(error) if error.get_ref().is_some() => Err(refused(path)(error)),
+        Err(_) => Err(SandboxError::refused(format!(
+            "Sandbox cannot resolve path: {}",
+            path.display()
+        ))),
+    }
+}
+
+/// Opens a file or folder that must exist. `hostile` are real folders.
+pub fn open(path: &Path, hostile: &[PathBuf]) -> Result<Opened> {
+    let (fd, real) = walk(path, hostile, Missing::Fail).map_err(refused(path))?;
+    Ok(Opened {
+        path: path.into(),
+        real,
+        fd,
+    })
+}
+
+/// The real folders in which a link is not trusted: those of the library, those
+/// in the launcher state and `others`, which running sandboxes can write.
+pub fn hostile(dirs: &HostDirs, others: &[PathBuf]) -> Vec<PathBuf> {
+    let states = dirs.user_data.iter();
+    let own = states.flat_map(|state| LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)));
+    let known = dirs.games.iter().cloned().chain(own);
+    let known = known.filter_map(|path| canonical(&path).ok());
+    let mut all: Vec<PathBuf> = known.chain(others.iter().cloned()).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// Opens every folder that a sandbox gets read-write, and checks what it
-/// opened. `others` are the real folders that running sandboxes can write.
+/// opened. A folder that does not exist is created when its flag says so, else
+/// left out. `others` are the real folders that running sandboxes can write.
 pub fn open_writable(
-    writable: &[PathBuf],
+    writable: &[(PathBuf, bool)],
     others: &[PathBuf],
     dirs: &HostDirs,
 ) -> Result<Vec<Opened>> {
-    let mut hostile = others.to_vec();
-    for path in writable {
+    let mut hostile = hostile(dirs, others);
+    for (path, _) in writable {
         check(path, dirs)?;
         hostile.extend(canonical(path));
     }
-    writable
-        .iter()
-        .map(|path| {
-            let (fd, real) = walk(path, &hostile).map_err(|error| {
-                SandboxError::refused(format!("Sandbox refuses {}: {error}", path.display()))
-            })?;
-            check_real(&real, path, dirs)?;
-            Ok(Opened {
-                path: path.clone(),
-                real,
-                fd,
-            })
-        })
-        .collect()
+    let mut opened = Vec::new();
+    for (path, create) in writable {
+        let missing = match create {
+            true => Missing::Create,
+            false => Missing::Fail,
+        };
+        let (fd, real) = match walk(path, &hostile, missing) {
+            Err(error) if !create && error.kind() == io::ErrorKind::NotFound => continue,
+            result => result.map_err(refused(path))?,
+        };
+        check_real(&real, path, dirs)?;
+        opened.push(Opened {
+            path: path.clone(),
+            real,
+            fd,
+        });
+    }
+    Ok(opened)
+}
+
+/// Opens a file of the user that the program may read, with the checks of a
+/// writable folder.
+pub fn open_readable(path: &Path, others: &[PathBuf], dirs: &HostDirs) -> Result<Opened> {
+    check(path, dirs)?;
+    let opened = open(path, &hostile(dirs, others))?;
+    check_real(&opened.real, path, dirs)?;
+    Ok(opened)
 }
 
 /// Refuses a path that is a broad mount, a runtime or kernel tree, a secret,
-/// launcher state or an unknown hidden folder, also through a symlink.
+/// launcher state or an unknown hidden folder, also through a symlink. Refuses a
+/// link that a game of the library can have made too.
 pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
     if !target.is_absolute() || target.as_os_str().as_encoded_bytes().contains(&0) {
         return Err(SandboxError::refused("Sandbox paths must be absolute"));
@@ -196,7 +280,7 @@ pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
             target.display()
         )));
     }
-    check_real(&real(target)?, target, dirs)
+    check_real(&resolve(target, &hostile(dirs, &[]))?, target, dirs)
 }
 
 fn real(path: &Path) -> Result<PathBuf> {
@@ -293,6 +377,7 @@ mod tests {
             home: dir.join("home"),
             user_data: vec![dir.join("home/.config/data")],
             runtime: None,
+            games: Vec::new(),
         };
         (dir, game, user, dirs)
     }
@@ -300,7 +385,9 @@ mod tests {
     #[test]
     fn a_link_cannot_leave_a_folder_of_a_sandbox() {
         let (_dir, game, user, dirs) = setup("walk");
-        let open = |inner: &str| open_writable(&[game.clone(), game.join(inner)], &[], &dirs);
+        let new = |path: PathBuf| (path, true);
+        let open =
+            |inner: &str| open_writable(&[new(game.clone()), new(game.join(inner))], &[], &dirs);
         let opened = open("a/new/pfx").unwrap();
         assert_eq!(opened[1].real, game.join("a/new/pfx"));
         assert!(game.join("a/new/pfx").is_dir());
@@ -313,13 +400,29 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&user).unwrap().count(), 0);
         // the link is in a folder that another running sandbox writes
-        let planted = [game.join("b/pfx")];
+        let planted = [new(game.join("b"))];
         assert!(open_writable(&planted, std::slice::from_ref(&game), &dirs).is_err());
+        // the game that made the link does not run
+        let library = HostDirs {
+            games: vec![game.clone()],
+            ..dirs.clone()
+        };
+        let refusal = open_writable(&planted, &[], &library).unwrap_err();
+        let link = game.join("b").display().to_string();
+        assert!(refusal.to_string().contains(&link), "{refusal}");
+        assert!(check(&game.join("b/pfx"), &library).is_err());
+        assert!(check(&game.join("b"), &dirs).is_ok());
+        assert!(check(&game.join("inside/new"), &library).is_ok());
+        assert!(open_readable(&game.join("b"), &[], &library).is_err());
+        // a missing folder is not made without the flag
+        let missing = [(game.join("a/none"), false)];
+        assert!(open_writable(&missing, &[], &dirs).unwrap().is_empty());
+        assert!(!game.join("a/none").exists());
         // a link that the user made, in a folder of the user, is fine
         let own = game.with_file_name("own");
         symlink(&user, &own).unwrap();
         assert_eq!(
-            open_writable(&[own], &[game.clone()], &dirs).unwrap()[0].real,
+            open_writable(&[new(own)], &[game.clone()], &library).unwrap()[0].real,
             user
         );
     }
@@ -330,6 +433,7 @@ mod tests {
         let (_dir, game, user, dirs) = setup("swap");
         std::fs::create_dir(game.join("x")).unwrap();
         symlink(&user, game.join("y")).unwrap();
+        let folders = [(game.clone(), false), (game.join("x"), false)];
         let stop = AtomicBool::new(false);
         let (mut opened, mut refused) = (0, 0);
         std::thread::scope(|scope| {
@@ -341,9 +445,9 @@ mod tests {
                 }
             });
             for _ in 0..3000 {
-                match open_writable(&[game.clone(), game.join("x")], &[], &dirs) {
-                    Ok(folders) => {
-                        let real = location(&folders[1].fd).unwrap();
+                match open_writable(&folders, &[], &dirs) {
+                    Ok(opened_now) => {
+                        let real = location(&opened_now[1].fd).unwrap();
                         assert!(real.starts_with(&game), "{}", real.display());
                         opened += 1;
                     }

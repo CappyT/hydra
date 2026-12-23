@@ -403,6 +403,7 @@ mod tests {
                 home,
                 user_data: vec![user_data],
                 runtime: None,
+                games: Vec::new(),
             },
         };
         fake_scan(&mut engine, Some(vec![save.clone()]));

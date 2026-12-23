@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use hydra_db::{Db, keys};
 use hydra_sandbox::launch::{self, Launch, Output};
-use hydra_sandbox::paths::HostDirs;
+use hydra_sandbox::paths::{self, HostDirs};
 use hydra_sandbox::registry::{self, Kind, Running};
 use hydra_sandbox::settings::Settings;
 use hydra_sandbox::{SandboxError, game_dir, hostile_fs, trusted_bin};
@@ -16,19 +16,35 @@ use serde_json::Value;
 use crate::args::LaunchCommand;
 use crate::gamescope;
 
-/// The host folders that the path guard protects.
-pub fn host_dirs() -> Result<HostDirs, SandboxError> {
+/// The host folders that the path guard protects, and the ones of the games.
+pub fn host_dirs(db: &Db) -> Result<HostDirs, SandboxError> {
+    host_dirs_with(hydra_core::game_folders::all(db))
+}
+
+/// For a program that gets no folder of the user.
+pub fn host_dirs_without_games() -> Result<HostDirs, SandboxError> {
+    host_dirs_with(Vec::new())
+}
+
+fn host_dirs_with(mut games: Vec<PathBuf>) -> Result<HostDirs, SandboxError> {
     let missing = |what: &str| SandboxError::Refused(format!("{what} is not known"));
     let home = std::env::var_os("HOME").ok_or_else(|| missing("The home folder"))?;
     let own = hydra_db::paths::native_user_data().ok_or_else(|| missing("The data folder"))?;
     let mut user_data = vec![own];
     // imported games stay in the folder of the Electron app
     user_data.extend(hydra_db::paths::electron_profile().filter(|dir| dir.is_dir()));
-    Ok(HostDirs {
+    let mut dirs = HostDirs {
         home: home.into(),
         user_data,
         runtime: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
-    })
+        games: Vec::new(),
+    };
+    // no game ever got a folder that the guard refuses, such as the whole home
+    games.sort();
+    games.dedup();
+    games.retain(|folder| paths::check(folder, &dirs).is_ok());
+    dirs.games = games;
+    Ok(dirs)
 }
 
 type StartGuard = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
@@ -51,6 +67,8 @@ pub struct Contained {
     pub game_dir: PathBuf,
     home: Option<PathBuf>,
     use_gamescope: Option<bool>,
+    /// The folders of all games.
+    library: Vec<PathBuf>,
 }
 
 /// One start of a [`Contained`].
@@ -59,6 +77,8 @@ pub struct Run {
     pub working_dir: PathBuf,
     pub prefix: Option<PathBuf>,
     pub read_only: Vec<PathBuf>,
+    /// Files of the user that the program reads.
+    pub files: Vec<PathBuf>,
     pub output: Output,
 }
 
@@ -86,6 +106,7 @@ impl Contained {
             ),
             home: text(&game, "sandboxHome").map(PathBuf::from),
             use_gamescope: game.get("useGamescope").and_then(Value::as_bool),
+            library: hydra_core::game_folders::all(db),
         }
     }
 
@@ -99,6 +120,7 @@ impl Contained {
             game_dir: install.to_path_buf(),
             home: None,
             use_gamescope: None,
+            library: hydra_core::game_folders::all(db),
         }
     }
 
@@ -112,6 +134,7 @@ impl Contained {
             game_dir: PathBuf::from("/nonexistent"),
             home: None,
             use_gamescope: None,
+            library: Vec::new(),
         }
     }
 
@@ -129,6 +152,10 @@ impl Contained {
             .clone()
             .or_else(imported)
             .or_else(|| hydra_db::paths::native_user_data().map(homes))
+    }
+
+    pub fn host_dirs(&self) -> Result<HostDirs, SandboxError> {
+        host_dirs_with(self.library.clone())
     }
 
     pub fn sandboxed(&self) -> bool {
@@ -181,13 +208,14 @@ impl Contained {
                     .into_iter()
                     .map(|path| path.canonicalize().unwrap_or(path))
                     .collect(),
+                files: run.files,
                 home: self.home(),
                 hide_x11,
                 input: None,
                 output: run.output,
                 host_environment: host_environment(),
             },
-            &host_dirs()?,
+            &self.host_dirs()?,
         )
     }
 

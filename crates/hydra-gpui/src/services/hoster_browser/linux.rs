@@ -9,7 +9,7 @@ static BROWSER: OnceLock<Arc<PageBrowser>> = OnceLock::new();
 
 /// The page itself runs in `hydra-webview`, in the sandbox.
 pub fn init(_user_data: &Path) {
-    let browser = hydra_launch::contain::host_dirs()
+    let browser = hydra_launch::contain::host_dirs_without_games()
         .map_err(std::io::Error::other)
         .and_then(page::browser);
     match browser {

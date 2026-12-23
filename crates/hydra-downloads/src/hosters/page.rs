@@ -113,6 +113,7 @@ impl Page {
                 read_write: Vec::new(),
                 prefix: None,
                 read_only: vec![program],
+                files: Vec::new(),
                 home: None,
                 hide_x11: wayland,
                 input: Some(stdin.into()),

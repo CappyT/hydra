@@ -591,6 +591,7 @@ pub fn launch_with_wine(
             working_dir: working_directory(executable),
             prefix: prefix.map(Path::to_path_buf),
             read_only: Vec::new(),
+            files: Vec::new(),
             output: Output::Null,
         })
         .map_err(|error| error.to_string())?;
@@ -865,6 +866,7 @@ fn launch_native_on_linux(
                 .map_or_else(|| working_directory(executable), PathBuf::from),
             prefix: None,
             read_only: Vec::new(),
+            files: Vec::new(),
             output: Output::Null,
         })
         .map_err(|error| error.to_string())?;

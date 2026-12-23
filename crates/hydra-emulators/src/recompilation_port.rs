@@ -169,10 +169,6 @@ impl Port {
             .filter(|rom| !own.iter().flatten().any(|folder| rom.starts_with(folder)));
         let mut command = command;
         if self.contained.sandboxed() {
-            let dirs = hydra_launch::contain::host_dirs()?;
-            for rom in foreign.clone() {
-                hydra_sandbox::paths::check(rom, &dirs)?;
-            }
             // the values of the session can name folders that do not exist here
             let home = crate::paths::home();
             for (name, folder) in [
@@ -188,7 +184,8 @@ impl Port {
             command,
             working_dir: working_dir.to_path_buf(),
             prefix: None,
-            read_only: foreign.cloned().collect(),
+            read_only: Vec::new(),
+            files: foreign.cloned().collect(),
             output,
         })
     }
@@ -213,6 +210,7 @@ impl Port {
                 working_dir: staging.to_path_buf(),
                 prefix: None,
                 read_only: vec![archive.to_path_buf()],
+                files: Vec::new(),
                 output: Output::Null,
             })
             .map_err(|error| error.to_string())?;

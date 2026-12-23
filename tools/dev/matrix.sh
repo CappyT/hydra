@@ -24,7 +24,7 @@ built=$(tools/dev/run.sh bash -c '
   cargo build -q -p hydra-sandbox --features selftest --bin hydra-sandbox-canary &&
   cargo build -q -p hydra-helper -p hydra-webview && rm -rf target/debug/helper-lib && mkdir target/debug/helper-lib &&
   ldd target/debug/hydra-helper | sed -nE "s/.*=> (.*(hydra-ffmpeg|dav1d).*) \(.*/\1/p" | xargs cp -Lt target/debug/helper-lib &&
-  cargo test "$@" --test live --no-run --message-format json 2>/dev/null' build "${packages[@]}" |
+  cargo test "$@" --features hydra-sandbox/selftest --test live --no-run --message-format json 2>/dev/null' build "${packages[@]}" |
   jq -r 'select(.executable != null and .target.name == "live") | "\(.package_id) \(.executable)"')
 rm -rf target/debug/live-lib && cp -r target/debug/helper-lib target/debug/live-lib
 for crate in "${crates[@]}"; do

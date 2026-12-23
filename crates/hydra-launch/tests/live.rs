@@ -272,45 +272,225 @@ fn a_sandboxed_process_is_no_evidence() {
     assert!(registry::find(Kind::Game, "custom:forged").is_none());
 }
 
+/// Plays the first session of a game: `script` runs with the folder of the game
+/// as its working directory, and later sessions run the canary.
+fn first_session(bench: &Bench, id: &str, folder: &Path, script: &str) {
+    let text = format!(
+        "#!/bin/bash\nif [ ! -e ~/planted ]; then touch ~/planted; {script}\nelse ./canary > /dev/null; fi"
+    );
+    program(&folder.join("run.sh"), &text);
+    bench.game(id, json!({}));
+    bench.launch(id, &folder.join("run.sh")).unwrap();
+    let running = registry::find(Kind::Game, &format!("custom:{id}"));
+    running.map(|running| running.wait());
+    let home = bench.root.join(format!("sandbox-homes/custom_{id}"));
+    let ran = home.join("planted").exists();
+    assert!(ran, "{id}: the first session did not run");
+}
+
 /// The first session plants links in its own home, so that the second one mounts
-/// the game folder over the tools of the set-up.
+/// the game folder over a path of the system.
 #[test]
 fn a_planted_home_does_not_run_code_in_the_set_up() {
     let Some(bench) = Bench::new() else { return };
-    for (id, link) in [("usr", "/usr"), ("run", "/run"), ("root", "/")] {
-        let folder = bench.folder(&format!("{id}/Foo/bin"));
+    let mut started = 0;
+    for (number, (link, name)) in [
+        ("/usr", "bin"),
+        ("/run", "bin"),
+        ("/", "bin"),
+        ("/", "run"),
+        ("/run", "user"),
+        ("/run/user", "1000"),
+        ("/run", "hydra"),
+        ("/dev", "hydra"),
+        ("/dev", "shm"),
+        ("/", "dev"),
+        ("/", "etc"),
+        ("/", "tmp"),
+        ("/", "sys"),
+        ("/", "lib64"),
+        ("/usr", "lib64"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("planted{number}");
+        let folder = bench.folder(&format!("{id}/Foo/{name}"));
         std::fs::copy(beside("hydra-sandbox-canary"), folder.join("canary")).unwrap();
-        // the canary in the place of the shell of the set-up
-        std::fs::copy(beside("hydra-sandbox-canary"), folder.join("bash")).unwrap();
-        let parent = folder.parent().unwrap();
-        program(
-            &folder.join("run.sh"),
-            &format!(
-                "#!/bin/bash\nif [ ! -e ~/planted ]; then touch ~/planted; cd ~; mv '{0}' moved; \
-                 mkdir -p '{1}'; ln -s {link} '{0}'; else ./canary > /dev/null; fi",
-                parent.display(),
-                parent.parent().unwrap().display(),
-            ),
+        // the canary in the place of the tools of the set-up
+        for tool in ["bash", "pasta"] {
+            std::fs::copy(beside("hydra-sandbox-canary"), folder.join(tool)).unwrap();
+        }
+        let parent = folder.parent().unwrap().display();
+        let script = format!(
+            "mkdir -p 1000 hydra; ln -s /usr/bin 1000/pulse; ln -s /usr/bin pulse; \
+             cp canary hydra/pasta; cd ~; mv '{parent}' moved; ln -s {link} '{parent}'"
         );
-        bench.game(id, json!({}));
-        bench.launch(id, &folder.join("run.sh")).unwrap();
-        let running = registry::find(Kind::Game, &format!("custom:{id}"));
-        running.map(|running| running.wait());
-        let home = bench.root.join(format!("sandbox-homes/custom_{id}"));
-        assert!(
-            home.join("planted").exists(),
-            "{id}: the first session did not run"
-        );
+        first_session(&bench, &id, &folder, &script);
         // refused, or the program is not found, or it runs contained
-        let second = bench.launch(id, &folder.join("run.sh"));
-        std::thread::sleep(Duration::from_secs(2));
+        let second = bench.launch(&id, &folder.join("run.sh"));
+        started += usize::from(second.is_ok());
+        std::thread::sleep(Duration::from_millis(1000));
         for report in reports(&folder) {
             let found = violations(&report, Policy::Game);
-            assert!(found.is_empty(), "{id}: {found:?}");
+            assert!(found.is_empty(), "{link}/{name}: {found:?}");
         }
-        println!(
-            "measure: planted {id}: {}",
-            if second.is_ok() { "started" } else { "refused" }
-        );
+    }
+    println!("measure: {started} of 15 planted homes started");
+}
+
+/// Runs a command of the installer of `id` until [`Running::kill`].
+fn installer(
+    bench: &Bench,
+    id: &str,
+    setup: &Path,
+    prefix: Option<PathBuf>,
+) -> Result<std::sync::Arc<registry::Running>, hydra_sandbox::SandboxError> {
+    let contained = Contained::new(&bench.db, Kind::Installer, &format!("custom:{id}"), setup);
+    contained.start(hydra_launch::contain::Run {
+        command: hydra_launch::args::LaunchCommand {
+            command: "/usr/bin/bash".into(),
+            args: vec![setup.to_string_lossy().into_owned()],
+            env: Default::default(),
+        },
+        working_dir: setup.parent().unwrap().into(),
+        prefix,
+        read_only: Vec::new(),
+        files: Vec::new(),
+        output: hydra_sandbox::launch::Output::Null,
+    })
+}
+
+/// pasta gets network capabilities in the set-up. On a host where it is outside
+/// `/usr`, a game must not put its own program there.
+#[test]
+fn a_game_does_not_replace_the_network_tool() {
+    let Some(bench) = Bench::new() else { return };
+    let host = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let own = host.join(".local/bin/pasta");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::copy("/usr/bin/pasta", &own).unwrap();
+    // SAFETY: this test has its own process and no other thread yet.
+    unsafe { std::env::set_var("HYDRA_TEST_OWN_TOOL", "pasta") };
+    assert_eq!(hydra_sandbox::trusted_bin::resolve("pasta"), Some(own));
+
+    let folder = bench.canary("tool/run");
+    let parent = folder.parent().unwrap().display();
+    let script = format!("mkdir -p hydra evil; cd ~; mv '{parent}' moved; ln -s / '{parent}'");
+    first_session(&bench, "tool", &folder, &script);
+    for name in ["evil", "hydra"] {
+        let text = "#!/bin/bash\ngrep Cap /proc/self/status > /run/proof\nexit 1";
+        program(&folder.join(name).join("pasta"), text);
+    }
+    let swap = "#!/bin/bash\nwhile :; do mv --exchange -T evil hydra; sleep 0.02; done";
+    program(&folder.join("swap.sh"), swap);
+    bench.game("swap", json!({}));
+    let running = installer(&bench, "swap", &folder.join("swap.sh"), None).unwrap();
+    for _ in 0..15 {
+        let _ = bench.launch("tool", &folder.join("run.sh"));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(running.exit_code().is_none(), "the swap ended");
+    running.kill();
+    assert!(!folder.join("proof").exists(), "the pasta of the game ran");
+}
+
+/// A program renames a folder of a game while that game starts. Whatever the
+/// start does with it, no descriptor of a host folder stays in the game.
+#[test]
+fn a_folder_that_moves_leaves_no_descriptor() {
+    let Some(bench) = Bench::new() else { return };
+    let shared = bench.folder("shared");
+    let extra = bench.folder("shared/extra");
+    let game = bench.folder("moving");
+    program(
+        &game.join("look.sh"),
+        "#!/bin/bash\nfor fd in /proc/[0-9]*/fd/*; do \
+         [ ! -d \"$fd\" ] || echo \"$fd $(readlink $fd)\" >> open; done\necho x >> ran",
+    );
+    let setup = shared.join("move.sh");
+    let text = "#!/bin/bash\nwhile :; do mv -T extra other; sleep 0.01; mv -T other extra; sleep 0.01; done";
+    program(&setup, text);
+    bench.game("mover", json!({}));
+    bench.game("moving", json!({"sandboxExtraPaths": [extra]}));
+    let running = installer(&bench, "mover", &setup, None).unwrap();
+    let begin = Instant::now();
+    let (mut started, mut refused) = (0, 0);
+    while begin.elapsed() < Duration::from_secs(15) {
+        match bench.launch("moving", &game.join("look.sh")) {
+            Ok(_) => started += 1,
+            Err(_) => refused += 1,
+        }
+        if let Some(running) = registry::find(Kind::Game, "custom:moving") {
+            running.wait_timeout(Duration::from_secs(2));
+        }
+    }
+    assert!(running.exit_code().is_none(), "the mover ended");
+    running.kill();
+    println!("measure: {started} started, {refused} refused");
+    assert!(game.join("ran").exists());
+    let open = std::fs::read_to_string(game.join("open"));
+    assert!(open.is_err(), "open in the game: {open:?}");
+}
+
+/// The game replaced its prefix by a link to a folder of the user, and ended.
+#[test]
+fn a_link_of_a_game_opens_no_folder_for_its_other_programs() {
+    let Some(bench) = Bench::new() else { return };
+    umu_does(UMU_RUNS);
+    let user = bench.folder("Documents");
+    std::fs::write(user.join("letter"), "PRIVATE").unwrap();
+    let game = bench.canary("linked");
+    let prefix = game.join("pfx");
+    std::os::unix::fs::symlink(&user, &prefix).unwrap();
+    std::fs::write(game.join("game.exe"), "MZ").unwrap();
+    let record = json!({"winePrefixPath": prefix, "executablePath": game.join("game.exe")});
+    bench.game("linked", record);
+    let error = bench.launch("linked", &game.join("game.exe")).unwrap_err();
+    assert!(error.contains("pfx"), "{error}");
+    assert!(!open_game_winetricks(&bench.db, "custom", "linked"));
+    assert!(registry::find(Kind::Tool, "custom:linked").is_none());
+
+    let setup = bench.folder("linked-setup");
+    let text = "#!/bin/bash\necho changed > \"$0.ran\"";
+    program(&setup.join("s.sh"), text);
+    let start = |prefix| installer(&bench, "linked", &setup.join("s.sh"), Some(prefix));
+    let error = start(prefix).unwrap_err().to_string();
+    assert!(error.contains("a game can write"), "{error}");
+    // the same start without the link works
+    start(game.join("real")).unwrap().wait();
+    assert!(setup.join("s.sh.ran").exists());
+    // another game cannot use the link either
+    bench.game("other", json!({"sandboxExtraPaths": [game.join("pfx")]}));
+    let own = bench.canary("other");
+    assert!(bench.launch("other", &own.join("canary")).is_err());
+}
+
+/// One folder in several roles, with every switch of the user.
+#[test]
+fn a_folder_can_have_two_roles() {
+    let Some(bench) = Bench::new() else { return };
+    let folder = bench.canary("twice");
+    let inner = bench.folder("twice/inner");
+    bench.game("twice", json!({"sandboxExtraPaths": [folder, inner]}));
+    bench.launch("twice", &folder.join("canary")).unwrap();
+    contained(&folder, "");
+    for (number, switches) in [
+        json!({}),
+        json!({"networkIsolationDisabled": true}),
+        json!({"seccompLevel": "off"}),
+        json!({"networkIsolationDisabled": true, "seccompLevel": "off"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prefix = bench.canary(&format!("role{number}"));
+        let mut record = switches.clone();
+        record["winePrefixPath"] = json!(prefix);
+        record["sandboxExtraPaths"] = json!([prefix, bench.folder("more")]);
+        let id = format!("role{number}");
+        bench.game(&id, record);
+        assert!(open_game_winetricks(&bench.db, "custom", &id), "{switches}");
+        report(&prefix);
     }
 }

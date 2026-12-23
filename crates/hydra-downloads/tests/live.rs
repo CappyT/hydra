@@ -21,6 +21,7 @@ fn the_page_answers_and_sees_no_file_of_the_user() {
         home,
         user_data: vec![std::env::var_os("HYDRA_USER_DATA").unwrap().into()],
         runtime: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+        games: Vec::new(),
     })
     .unwrap();
     let title = |url: &str| {

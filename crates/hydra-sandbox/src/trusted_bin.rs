@@ -47,6 +47,11 @@ fn resolve_in(name: &str, roots: &[(PathBuf, u32)]) -> Vec<PathBuf> {
 /// The host program `name`. System folders win. `~/.local/bin` is last, for
 /// SteamOS, whose system image is read-only.
 pub fn resolve(name: &str) -> Option<PathBuf> {
+    // the test of a host without this tool in the system folders
+    #[cfg(feature = "selftest")]
+    if std::env::var("HYDRA_TEST_OWN_TOOL").is_ok_and(|tool| tool == name) {
+        return resolve_all(name).pop();
+    }
     resolve_all(name).into_iter().next()
 }
 

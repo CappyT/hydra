@@ -38,6 +38,8 @@ pub mod executables;
 pub mod external_url;
 pub mod file_explorer;
 pub mod fork;
+#[cfg(target_os = "linux")]
+pub mod game_folders;
 pub mod game_requests;
 pub mod game_visibility_migration;
 pub mod gamification;

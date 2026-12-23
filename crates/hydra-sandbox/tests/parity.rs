@@ -177,6 +177,33 @@ fn script<'a>(script: &'a str, label: &'a str) -> [&'a OsStr; 6] {
     ["/usr/bin/bash", "--norc", "-p", "-c", script, label].map(OsStr::new)
 }
 
+/// The place of each mount that a program can move with a link: before the whole
+/// system, or below a tree that is new.
+fn check_order(name: &str, built: &[Vec<OsString>], movable: &dyn Fn(&Vec<OsString>) -> bool) {
+    let place = |target: &str| {
+        let mut found = built
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.last().unwrap() == target);
+        let (place, _) = found.next().unwrap();
+        assert!(found.next().is_none(), "{name}: {target} twice");
+        place
+    };
+    for (number, operation) in built.iter().enumerate().filter(|(_, o)| movable(o)) {
+        let target = Path::new(operation.last().unwrap());
+        match ["/tmp", "/run"]
+            .iter()
+            .find(|tree| target.starts_with(tree))
+        {
+            Some(tree) => assert!(number > place(tree), "{name}: {operation:?} is hidden"),
+            None => assert!(number < place("/usr"), "{name}: {operation:?} is late"),
+        }
+    }
+    for system in ["/proc", "/dev", "/tmp", "/run"] {
+        assert!(place(system) > place("/usr"), "{name}: {system}");
+    }
+}
+
 #[test]
 fn interactive_profiles_are_identical() {
     let golden = golden("profile");
@@ -207,6 +234,7 @@ fn interactive_profiles_are_identical() {
                     .chain(paths_of(&options["extraRoBinds"]))
                     .collect(),
                 open: Vec::new(),
+                home_fd: None,
                 resolver: None,
                 home: path(&options["homePersistDir"]),
                 machine_id: path(&options["machineIdFile"]),
@@ -236,8 +264,8 @@ fn interactive_profiles_are_identical() {
                 .any(|folder| operation.get(1).is_some_and(|source| *source == *folder))
         });
         // EXCEPTION order: everything that the program names or can write is
-        // mounted before the system, which then covers it. The order inside
-        // both groups is the same.
+        // mounted before the system, which then covers it. Below `/run` and
+        // `/tmp`, which are new, it comes after them.
         let named: Vec<OsString> = [&options["protonDir"], &options["homePersistDir"]]
             .into_iter()
             .chain([&options["gameDir"], &options["winePrefix"]])
@@ -246,27 +274,26 @@ fn interactive_profiles_are_identical() {
             .chain(os(&texts(&options["extraBinds"])))
             .chain(os(&texts(&options["extraRoBinds"])))
             .collect();
-        let early = |operation: &Vec<OsString>| match operation[0].to_str().unwrap() {
-            "--tmpfs" => ["/tmp", "/home", "/run"]
-                .iter()
-                .any(|dir| operation[1] == *dir),
-            "--bind" | "--ro-bind" => named.contains(&operation[1]),
-            "--dir" => operation[1] == env["HOME"].as_str().unwrap(),
-            _ => false,
-        };
         let built = operations(built);
-        let system = built
-            .iter()
-            .position(|o| o.last().unwrap() == "/usr")
-            .unwrap();
-        assert!(
-            built[system..].iter().all(|o| !early(o)),
-            "{name}: a late bind"
-        );
-        let (first, rest): (Vec<_>, Vec<_>) = expected.into_iter().partition(early);
-        let (own_first, own_rest): (Vec<_>, Vec<_>) = built.into_iter().partition(early);
-        assert_eq!(own_first, first, "{name}");
-        assert_eq!(own_rest, rest, "{name}");
+        check_order(name, &built, &|operation| {
+            let home = env["HOME"].as_str().unwrap();
+            let kind = operation[0].to_str().unwrap();
+            matches!(kind, "--bind" | "--ro-bind" | "--dir")
+                && (named.contains(&operation[1])
+                    || Path::new(operation.last().unwrap()).starts_with(home))
+        });
+        let first_mount = |operations: &[Vec<OsString>]| {
+            let found = operations
+                .iter()
+                .position(|o| o[0] == "--tmpfs" || o[0] == "--ro-bind");
+            operations[..found.unwrap()].to_vec()
+        };
+        assert_eq!(first_mount(&built), first_mount(&expected), "{name}");
+        let sorted = |mut operations: Vec<Vec<OsString>>| {
+            operations.sort();
+            operations
+        };
+        assert_eq!(sorted(built), sorted(expected), "{name}");
 
         // EXCEPTION status channel: the start script reports `ready` and then
         // becomes the program, with and without network isolation.
@@ -329,7 +356,7 @@ fn network_wrapper_differs_only_in_the_status_channel() {
 fn closed_profiles_are_identical() {
     let golden = golden("profile");
     for case in list(&golden["closed"]) {
-        let built = profile::closed(&Closed {
+        let closed = Closed {
             payload: ["/opt/7zzs", "x", "a b"].map(OsString::from).into(),
             binds: list(&case["binds"])
                 .iter()
@@ -339,7 +366,8 @@ fn closed_profiles_are_identical() {
                 })
                 .collect(),
             chdir: path(&case["chdir"]).unwrap(),
-        });
+        };
+        let built = profile::closed(&closed, &Vec::new());
         let expected = os(&texts(&case["args"]));
         let ((built, payload), (expected, reference)) = (split(&built), split(&expected));
         // EXCEPTION extraction filter: the reference has no seccomp filter here.
@@ -347,17 +375,17 @@ fn closed_profiles_are_identical() {
         // EXCEPTION order: as in the interactive profile. The program itself is
         // the last bind in both.
         let mut own = operations(&[&built[..3], &built[5..]].concat());
-        let mut reference_order = operations(expected);
-        let system = own
+        let paths: Vec<OsString> = list(&case["binds"])
             .iter()
-            .position(|o| o.last().unwrap() == "/usr")
-            .unwrap();
-        for bind in list(&case["binds"]) {
-            let place = own
-                .iter()
-                .position(|o| o.last().unwrap() == text(&bind["path"]));
-            assert!(place.is_none_or(|place| place < system));
-        }
+            .map(|bind| text(&bind["path"]).into())
+            .collect();
+        check_order("closed", &own, &|operation| {
+            matches!(operation[0].to_str().unwrap(), "--bind" | "--ro-bind")
+                && paths.contains(&operation[1])
+        });
+        // EXCEPTION `/run`: it is new here too, as `/tmp`.
+        own.retain(|operation| operation.last().unwrap() != "/run");
+        let mut reference_order = operations(expected);
         own.sort();
         reference_order.sort();
         assert_eq!(own, reference_order);
@@ -410,6 +438,7 @@ fn path_verdicts_are_identical() {
         home: at("@/home").into(),
         user_data: vec![at("@/home/.config/data").into()],
         runtime: Some(at("@/run").into()),
+        games: Vec::new(),
     };
     let mut different = Vec::new();
     for case in list(&golden["targets"]) {

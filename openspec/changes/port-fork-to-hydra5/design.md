@@ -78,8 +78,9 @@ Alternative: run the TypeScript code of the reference. Rejected: every launch th
 
 The crate differs from the reference in how it mounts folders, because the review of this change left the sandbox through the way of the reference:
 
-- Folders that the program names or can write are mounted before the system folders. A link that a game leaves in its own home can move a mount, and the later system mounts cover it.
-- The launcher opens each writable folder once, checks the open folder and gives bwrap the descriptor. A check by name leaves time for a swap.
+- Folders that the program names or can write are mounted before the system folders. A link that a game leaves in its own home can move a mount, and the later system mounts cover it. `/tmp` and `/run` are new after that, so a folder below them is mounted last.
+- The launcher opens each writable folder once, checks the open folder and gives bwrap the descriptor. A check by name leaves time for a swap. A descriptor without a bind would stay open in the program, so the start counts them, and the last script refuses any other open descriptor.
+- A link in a folder of any game in the library must stay in that folder. The game that made the link does not have to run at that time. The cost: a link that the user made there to another disk is refused too.
 - bwrap 0.12 or later is required. Older versions follow a link in the place of a mount out of the sandbox.
 - Of the resolver folders only the file goes in, because the folder of systemd-resolved holds a socket of that daemon.
 

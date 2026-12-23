@@ -561,6 +561,7 @@ pub fn launch_executable_observed(
                 .unwrap_or_default(),
             prefix: options.wine_prefix.clone(),
             read_only,
+            files: Vec::new(),
             output: hydra_sandbox::launch::Output::File(output),
         })
         .map_err(|error| {
@@ -952,6 +953,7 @@ pub fn prepare_prefix(
             working_dir: prefix.to_path_buf(),
             prefix: Some(prefix.to_path_buf()),
             read_only,
+            files: Vec::new(),
             output: hydra_sandbox::launch::Output::File(output),
         })
         .map_err(|error| {

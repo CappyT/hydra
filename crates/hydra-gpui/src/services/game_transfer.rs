@@ -146,7 +146,7 @@ pub fn game_root(db: &hydra_db::Db, key: &str, executable: &str) -> Option<PathB
         let program = Path::new(executable);
         let kind = hydra_sandbox::registry::Kind::Game;
         let own = hydra_launch::contain::Contained::new(db, kind, key, program).game_dir;
-        let dirs = hydra_launch::contain::host_dirs().ok()?;
+        let dirs = hydra_launch::contain::host_dirs(db).ok()?;
         hydra_sandbox::paths::check(&own, &dirs)
             .inspect_err(|error| log::warn!("{key}: {error}"))
             .ok()?;

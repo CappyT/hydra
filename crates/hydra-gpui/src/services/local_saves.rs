@@ -149,7 +149,7 @@ fn engine(db: &Db) -> Outcome<Engine> {
         ludusavi: Ludusavi::new(ludusavi()?, manifest(&config)?, config.join("config.yaml")),
         device_id: device_id(&data).map_err(|error| error.to_string())?,
         hostname: gethostname::gethostname().to_string_lossy().into_owned(),
-        dirs: contain::host_dirs().map_err(|error| error.to_string())?,
+        dirs: contain::host_dirs(db).map_err(|error| error.to_string())?,
         backups,
     })
 }

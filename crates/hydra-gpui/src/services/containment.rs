@@ -355,7 +355,7 @@ pub fn game_controls(shop: &str, preferences: &Obj, game: &Obj, tools: Tools) ->
 /// Adds a folder that the game may write. The sandbox refuses the same folders
 /// at the start, so a refused one is never stored.
 pub fn add_extra_path(db: &Db, key: &str, folder: &Path) -> Result<(), String> {
-    let dirs = contain::host_dirs().map_err(|error| error.to_string())?;
+    let dirs = contain::host_dirs(db).map_err(|error| error.to_string())?;
     add_checked_path(db, key, folder, &dirs)
 }
 
@@ -606,6 +606,7 @@ mod tests {
             home: home.clone(),
             user_data: vec![dir.join("data")],
             runtime: None,
+            games: Vec::new(),
         };
         let db = Db::open(dir.join("db")).unwrap();
         let games = hydra_db::keys::GAMES;

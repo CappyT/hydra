@@ -69,6 +69,7 @@ pub fn open_winetricks(
             working_dir: prefix.to_path_buf(),
             prefix: Some(prefix.to_path_buf()),
             read_only: Vec::new(),
+            files: Vec::new(),
             output: hydra_sandbox::launch::Output::Null,
         })
         .map(drop)

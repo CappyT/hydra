@@ -155,6 +155,7 @@ impl Bench {
             read_write: vec![self.game.clone()],
             prefix: Some(self.prefix.clone()),
             read_only: Vec::new(),
+            files: Vec::new(),
             home: None,
             hide_x11: true,
             input: None,
@@ -328,6 +329,7 @@ fn bench(root: &Path) -> Res<Bench> {
             home: root.join("host-home"),
             user_data: vec![root.join("host-home/.config/launcher")],
             runtime: Some(runtime.into()),
+            games: Vec::new(),
         },
         game: root.join("game"),
         prefix: root.join("prefix"),
@@ -372,7 +374,9 @@ fn selftest(probe: &str) -> Res<()> {
     // SAFETY: no other thread runs yet.
     unsafe { std::env::set_var("HYDRA_AUDIT_SECRET", "never inherit") };
 
-    let root = std::env::temp_dir().join(format!("hydra-selftest-{}", std::process::id()));
+    // a home below /tmp is refused, because the sandbox has a new /tmp
+    let place = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let root = Path::new(&place).join(format!("hydra-selftest-{}", std::process::id()));
     fs::create_dir_all(&root)?;
     let root = Root(root.canonicalize()?);
     let mut bench = bench(&root.0)?;
@@ -646,7 +650,8 @@ fn selftest(probe: &str) -> Res<()> {
                 ),
                 variables: [quiet(), vec![pair("HYDRA_AUDIT_SECRET", "synthetic-leak")]].concat(),
                 profile: Box::new(move |profile| {
-                    profile.read_write.push(exposed);
+                    // the one writable bind that needs no descriptor
+                    profile.cameras.push(exposed);
                     profile.audio = Some(Audio::SessionAll);
                 }),
                 ..Run::default()
@@ -914,11 +919,16 @@ fn selftest(probe: &str) -> Res<()> {
         })?;
         judge("webview profile", &view, Policy::WebView)?;
 
-        let out = bench.game.join("closed");
+        // not below the home folder, which this profile must not show
+        let name = format!("hydra-selftest-closed-{}", std::process::id());
+        let place = Root(std::env::temp_dir().join(name));
+        let out = place.0.join("out");
         fs::create_dir_all(&out)?;
+        let closed_canary = place.0.join("canary");
+        fs::copy(&own_canary, &closed_canary)?;
         let closed = collect(&|output| {
             let profile = Closed {
-                payload: vec![own_canary.clone().into()],
+                payload: vec![closed_canary.clone().into()],
                 binds: vec![Bind {
                     path: out.clone(),
                     writable: true,
@@ -1002,6 +1012,22 @@ fn selftest(probe: &str) -> Res<()> {
         };
         bench.refuses("bwrap-error", "nonexistent-source", missing)
     }));
+    // A descriptor that bwrap does not use would stay open in the program.
+    for (name, reason, option, count) in [
+        ("folder-without-bind", "no bind of its own", "--bind-fd", 3),
+        ("open-descriptor", "descriptor 3 is open", "--seccomp", 2),
+    ] {
+        jobs.push(Box::new(move || {
+            let unused = Run {
+                start: Box::new(move |start| {
+                    let place = start.args.iter().position(|word| word == option).unwrap();
+                    start.args.drain(place..place + count);
+                }),
+                ..Run::default()
+            };
+            bench.refuses(name, reason, unused)
+        }));
+    }
     // The program must not start before pasta has set the route.
     if list(&routes).is_empty() {
         skip("route at the start: the host has no default route");

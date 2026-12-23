@@ -72,6 +72,7 @@ fn device(root: &Path, name: &str, wine: bool) -> Device {
                 home: std::env::var_os("HOME").unwrap().into(),
                 user_data: vec![user_data],
                 runtime: None,
+                games: Vec::new(),
             },
         },
         game: Game {

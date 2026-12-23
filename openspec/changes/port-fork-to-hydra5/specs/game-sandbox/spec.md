@@ -76,8 +76,12 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **WHEN** a running program replaces a folder with a link while another program starts with it
 - **THEN** the start uses the checked folder or is refused
 
+#### Scenario: Link left by a game that ended
+- **WHEN** a game replaced its prefix with a link to a folder of the user, and its installer, a prefix tool or another game starts with that path
+- **THEN** the start is refused with a message that names the link
+
 ### Requirement: No inherited channels
-A sandboxed process SHALL inherit no file descriptor except its standard streams. It SHALL reach no session bus, container socket or launcher socket.
+A sandboxed process SHALL inherit no file descriptor except its standard streams. The start SHALL be refused when another one is open. It SHALL reach no session bus, container socket or launcher socket.
 
 #### Scenario: Launcher instance socket
 - **WHEN** a sandboxed process with network isolation off looks for the launcher's single-instance socket

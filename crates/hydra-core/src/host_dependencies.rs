@@ -73,10 +73,7 @@ mod tests {
         assert_eq!(list(|name| name != "nft", || true, || true), ["nft"]);
         assert_eq!(list(|_| true, || true, || false), [USER_NAMESPACES]);
         assert_eq!(list(|_| true, || false, || true), [OLD_BWRAP]);
-        assert_eq!(
-            list(|name| name != "bwrap", || false, || false),
-            ["bwrap"]
-        );
+        assert_eq!(list(|name| name != "bwrap", || false, || false), ["bwrap"]);
     }
 
     #[test]

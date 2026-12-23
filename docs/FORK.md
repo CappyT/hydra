@@ -17,13 +17,15 @@ Each profile has no capabilities, private pid, IPC and mount namespaces, an envi
 How a start works:
 
 1. `hydra_launch::contain::Contained` reads the settings of the game (`hydra_sandbox::settings`) and its folders.
-2. `paths::open_writable` opens each writable folder, refuses one that would expose the home, secrets, runtime sockets or launcher state, and refuses a link that a sandboxed program put on the way. bwrap binds the open descriptors, so a later change of a name has no effect.
+2. `paths::open_writable` opens each writable folder, and refuses one that would expose the home, secrets, runtime sockets or launcher state. bwrap binds the open descriptors, so a later change of a name has no effect. Every descriptor has exactly one bind (`check_descriptors`), and `start.sh` ends the start when any other descriptor is open: a game could reach the host through it.
 3. `network::plan` reads the addresses and routes of the host and builds the egress policy.
 4. A permanent thread starts bwrap. bwrap ends with the thread that started it, and launch threads are short.
 5. Inside, `net_wrapper.sh` opens the network namespace, starts pasta and asks the launcher for the nft policy. `egress_loader` loads it from outside.
 6. The last script writes `ready` on the status channel and becomes the program. Without `ready` the launch returns an error with the reason, and nothing else is tried.
 
-The order of the mounts is a protection. A game can put links in its own home, and bwrap follows them for the place of a mount. So everything that a program names or can write is mounted first, and `/usr`, `/etc`, `/proc`, `/dev`, `/sys` and the sockets come later and cover it.
+The order of the mounts is a protection. A game can put links in its own home, and bwrap follows them for the place of a mount. So everything that a program names or can write is mounted first, and `/usr`, `/etc`, `/proc`, `/dev`, `/sys`, a new `/tmp` and a new `/run` come later and cover it. A folder below `/run/media` or `/tmp` is mounted after those two, which hold no link. A set-up tool outside `/usr` goes to `/dev/hydra`.
+
+A link in a folder that a game can write must stay in that folder, for every start and also when that game does not run (`hydra_core::game_folders`, `paths::hostile`). This includes a link that the user made, for example from `drive_c` or from the default prefix folder to another disk: the start is refused and the message names the link. Set the prefix or the game folder to the real path instead.
 
 bwrap 0.12 or later is required, because older versions follow such a link out of the sandbox. SteamOS has it since 3.8. On an older system a newer `bwrap` in `~/.local/bin` is used.
 
