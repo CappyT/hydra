@@ -701,6 +701,10 @@ pub fn add_outside_library(
         keep("addedToLibraryAt", json!(now_iso())),
     );
     game.insert("platform".into(), keep("platform", Value::Null));
+    if existing.is_none() {
+        let automatic = library_actions::backs_up_new_games(db);
+        game.insert("automaticCloudSync".into(), json!(automatic));
+    }
     let game = with_executable(game, executable_path);
     db.put_in(keys::GAMES, &key, &game).ok()?;
     let _ = library_actions::create_game(db, api, &game);

@@ -1019,6 +1019,7 @@ fn apply_executable_path(shop: &str, object_id: &str, path: Option<String>, cx: 
         }
         if path.is_none() {
             game.insert("installedSizeInBytes".into(), Value::Null);
+            game.insert("automaticCloudSync".into(), json!(false));
         }
     });
     if environment_changed {

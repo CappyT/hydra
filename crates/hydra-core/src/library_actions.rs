@@ -473,6 +473,12 @@ pub fn merge_play_time(local: &Obj, remote: &Value) -> (f64, f64, f64) {
     (local_hydra.max(hydra), steam, epic)
 }
 
+/// The preference that a new game gets automatic save backups.
+pub(crate) fn backs_up_new_games(db: &Db) -> bool {
+    let preferences: Option<Obj> = db.get(keys::USER_PREFERENCES);
+    preferences.is_some_and(|p| p.get("autoBackupNewGames") == Some(&Value::Bool(true)))
+}
+
 /// Drop any old download record and make sure the game is in the library.
 pub fn prepare_game_entry(
     db: &Db,
@@ -515,6 +521,7 @@ pub fn prepare_game_entry(
             "lastTimePlayed": null,
             "addedToLibraryAt": now_iso(),
             "isDeleted": false,
+            "automaticCloudSync": backs_up_new_games(db),
         });
         db.put_in(keys::GAMES, key, &game)
     }
@@ -712,6 +719,7 @@ pub fn add_to_library(
                     resolved_platform.map(Value::from).unwrap_or(Value::Null),
                 );
                 game.insert("source".into(), json!("hydra"));
+                game.insert("automaticCloudSync".into(), json!(backs_up_new_games(db)));
                 game
             }
         };
@@ -947,4 +955,46 @@ fn update_current_record(
     patch(&mut game);
     db.put_in(keys::GAMES, key, &game)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn a_new_game_follows_the_backup_preference() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = std::env::temp_dir().join(format!("hydra-new-games-{}", std::process::id()));
+        let db = Arc::new(Db::open(dir.join("db")).unwrap());
+        let api = HydraApi::new(db.clone(), reqwest::blocking::Client::new());
+        let automatic = |id: &str| {
+            let game: Obj = db.get_in(keys::GAMES, &format!("steam:{id}")).unwrap();
+            game["automaticCloudSync"].clone()
+        };
+        let add = |ids: [&str; 3]| {
+            prepare_game_entry(&db, &format!("steam:{}", ids[0]), "A", ids[0], "steam").unwrap();
+            add_to_library(&db, &api, "steam", ids[1], "B", None).unwrap();
+            // assets from now on need no request
+            let assets = json!({ "title": "C", "updatedAt": 9_999_999_999_999_i64 });
+            let key = format!("steam:{}", ids[2]);
+            db.put_in(keys::GAME_SHOP_ASSETS, &key, &assets).unwrap();
+            crate::scan::add_outside_library(&db, &api, ids[2], "/games/c.exe").unwrap();
+        };
+        let first = ["1", "2", "3"];
+        add(first);
+        assert!(first.iter().all(|id| automatic(id) == json!(false)));
+
+        let preferences = json!({ "autoBackupNewGames": true });
+        db.put(keys::USER_PREFERENCES, &preferences).unwrap();
+        let second = ["4", "5", "6"];
+        add(second);
+        assert!(second.iter().all(|id| automatic(id) == json!(true)));
+
+        // a game that is already there keeps its own value
+        add(first);
+        assert!(first.iter().all(|id| automatic(id) == json!(false)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
