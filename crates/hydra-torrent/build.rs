@@ -1,5 +1,6 @@
-//! Links the prebuilt libtorrent bridge (bridge/prebuilt, rebuilt by
-//! bridge/prebuilt.ps1) and copies its shared library next to the binaries.
+//! Links the libtorrent bridge and copies its shared library next to the
+//! binaries. Linux: bridge/build, from tools/package/build-torrent-bridge.sh.
+//! Windows: the committed bridge/prebuilt.
 use std::path::PathBuf;
 
 fn main() {
@@ -12,13 +13,19 @@ fn main() {
             prebuilt.join("x64-windows-static/bin/hydra_torrent_bridge.dll"),
         ),
         "linux" => (
-            prebuilt.join("x64-linux/lib"),
-            prebuilt.join("x64-linux/lib/libhydra_torrent_bridge.so"),
+            manifest.join("bridge/build/x64-linux/lib"),
+            manifest.join("bridge/build/x64-linux/lib/libhydra_torrent_bridge.so"),
         ),
         other => panic!("no prebuilt torrent bridge for {other}"),
     };
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rerun-if-changed={}", shared.display());
+    // Only a warning: `cargo check` and clippy need no library.
+    if target_os == "linux" && !shared.exists() {
+        println!(
+            "cargo:warning=the torrent bridge is missing, linking will fail: run tools/package/build-torrent-bridge.sh"
+        );
+    }
     if target_os == "linux" {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     }

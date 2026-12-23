@@ -18,6 +18,9 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal \
       --default-toolchain 1.100.1 -c clippy -c rustfmt \
  && chmod -R a+rwX /opt/cargo /opt/rustup
+# For vcpkg (tools/package/build-torrent-bridge.sh) and the AppImage update file.
+RUN apt-get update && apt-get install -y --no-install-recommends zip unzip zsync \
+ && rm -rf /var/lib/apt/lists/*
 ENV HYDRA_FFMPEG_PREFIX=/opt/hydra-ffmpeg \
     PKG_CONFIG_PATH=/opt/hydra-ffmpeg/lib/pkgconfig \
     LD_LIBRARY_PATH=/opt/hydra-ffmpeg/lib
