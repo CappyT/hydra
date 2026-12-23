@@ -372,6 +372,10 @@ pub fn apply_screenshot_edit(id: &str, edit: &hydra_core::screenshots::feed::Edi
 /// screenshot too.
 pub fn remove_screenshot(id: &str, cx: &mut App) {
     pages::screenshots::remove(id, cx);
+    if crate::services::tray::is_off() {
+        crate::services::main_window::quit(cx);
+        return;
+    }
 }
 
 /// Opens `path` in Big Picture while it is open. Returns false when it is

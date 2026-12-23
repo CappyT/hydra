@@ -109,6 +109,9 @@ pub struct Args {
     pub link: Option<String>,
     /// `--big-picture`: open in Big Picture.
     pub big_picture: bool,
+    /// `--no-tray`: closing the last window quits (Steam's gaming mode shows no
+    /// tray).
+    pub no_tray: bool,
 }
 
 fn parse_args() -> Args {
@@ -129,6 +132,7 @@ fn parse_args() -> Args {
         hidden: false,
         link: None,
         big_picture: false,
+        no_tray: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -165,6 +169,7 @@ fn parse_args() -> Args {
             }
             "--hidden" => args.hidden = true,
             "--big-picture" => args.big_picture = true,
+            "--no-tray" | "--notray" => args.no_tray = true,
             // the updater's restart (services::app_update::wait_for_previous)
             "--updated-from" => {
                 it.next();
@@ -495,6 +500,7 @@ fn main() {
             };
             // the tray, then --hidden (auto-launch) and cold-start "run"
             // links stay in the tray when there is one to come back from
+            services::tray::set_off(args.no_tray);
             services::tray::init();
             let start_hidden = services::tray::available()
                 && (args.hidden

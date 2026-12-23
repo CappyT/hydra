@@ -8,6 +8,8 @@
 //!   it, so the winit loop needs no GTK. Click (Activate) shows the window,
 //!   right-click shows the menu; the host fetches the menu over dbusmenu.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use hydra_db::{Db, keys};
 use serde_json::Value;
 
@@ -670,8 +672,26 @@ mod imp {
     }
 }
 
+/// `--no-tray`.
+static OFF: AtomicBool = AtomicBool::new(false);
+
+pub fn set_off(off: bool) {
+    OFF.store(off, Ordering::Relaxed);
+}
+
+/// No tray in this run, so the last window that closes ends the launcher.
+pub fn is_off() -> bool {
+    OFF.load(Ordering::Relaxed)
+}
+
 #[cfg(any(windows, target_os = "linux"))]
-pub use imp::{available, init, refresh};
+pub fn init() {
+    if !is_off() {
+        imp::init();
+    }
+}
+#[cfg(any(windows, target_os = "linux"))]
+pub use imp::{available, refresh};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn init() {}
