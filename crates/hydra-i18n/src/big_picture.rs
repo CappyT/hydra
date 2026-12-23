@@ -15,7 +15,7 @@ macro_rules! locales {
 }
 
 /// The languages, in order (the reverse table's last writer wins).
-static SOURCES: &[(&str, &str)] = locales!("en", "ru", "pt-BR", "es", "fr", "el", "vi");
+static SOURCES: &[(&str, &str)] = locales!("en", "ru", "pt-BR", "es", "fr", "el", "vi", "it");
 
 struct Locale {
     exact: HashMap<String, String>,
@@ -109,6 +109,8 @@ pub fn resolve_language(language: &str) -> &'static str {
         "el"
     } else if language.starts_with("vi") {
         "vi"
+    } else if language.starts_with("it") {
+        "it"
     } else {
         "en"
     }
