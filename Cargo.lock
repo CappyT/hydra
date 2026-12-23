@@ -4083,6 +4083,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hydra-sandbox"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "rustix 1.1.6",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "hydra-store"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,23 @@
+[package]
+name = "hydra-sandbox"
+description = "Containment of untrusted programs: bubblewrap profiles, seccomp filter, isolated network and the one function that starts them"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+log.workspace = true
+rustix = { version = "1.1", features = ["event", "fs", "process"] }
+serde_json.workspace = true
+sha2 = "0.10"
+
+[features]
+# Lets the selftest start sandboxes with a defect. The launcher never sets it.
+selftest = []
+
+[[bin]]
+name = "hydra-sandbox-selftest"
+path = "src/bin/selftest.rs"
+required-features = ["selftest"]

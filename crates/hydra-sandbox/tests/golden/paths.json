@@ -1,0 +1,416 @@
+{
+ "dirs": [
+  "home/.ssh",
+  "home/.config/autostart",
+  "home/.config/rclone",
+  "home/.config/data/Downloads/g",
+  "home/.config/data/sandbox-homes/g",
+  "home/.config/data/wine-prefixes/g",
+  "home/.config/data/wine-prefix",
+  "home/.config/data/db",
+  "home/.config/other",
+  "home/.local/share/Steam/steamapps/common/g",
+  "home/.local/share/Steam/ubuntu12_32",
+  "home/.local/share/lutris/runners/w",
+  "home/.local/share/lutris/g",
+  "home/.local/share/umu",
+  "home/.local/bin",
+  "home/.wine/drive_c",
+  "home/.steam",
+  "home/bin",
+  "home/Games/g/bin",
+  "home/.hidden/g",
+  "run/pulse",
+  "mnt/disk/g",
+  "outside"
+ ],
+ "links": {
+  "home/Games/ssh": "@/home/.ssh",
+  "home/Games/autostart": "@/home/.config/autostart",
+  "home/Games/home": "@/home",
+  "home/Games/disk": "@/mnt/disk",
+  "home/Games/loop": "@/home/Games/loop",
+  "home/Games/runtime": "@/run",
+  "home/.steam/steam": "@/home/.local/share/Steam",
+  "home/.steam/root": "@/home/.local/share/Steam"
+ },
+ "targets": [
+  {
+   "target": "/",
+   "refusal": "Sandbox refuses the filesystem root: /"
+  },
+  {
+   "target": "relative",
+   "refusal": "Sandbox paths must be absolute"
+  },
+  {
+   "target": "",
+   "refusal": "Sandbox paths must be absolute"
+  },
+  {
+   "target": "/proc",
+   "refusal": "Sandbox refuses runtime or kernel path: /proc"
+  },
+  {
+   "target": "/proc/sys/kernel",
+   "refusal": "Sandbox refuses runtime or kernel path: /proc/sys/kernel"
+  },
+  {
+   "target": "/sys/fs",
+   "refusal": "Sandbox refuses runtime or kernel path: /sys/fs"
+  },
+  {
+   "target": "/dev",
+   "refusal": "Sandbox refuses runtime or kernel path: /dev"
+  },
+  {
+   "target": "/dev/shm/x",
+   "refusal": "Sandbox refuses runtime or kernel path: /dev/shm/x"
+  },
+  {
+   "target": "/run",
+   "refusal": "Sandbox refuses runtime or kernel path: /run"
+  },
+  {
+   "target": "/run/user/1/x",
+   "refusal": "Sandbox refuses runtime or kernel path: /run/user/1/x"
+  },
+  {
+   "target": "/run/media/u/d/g",
+   "refusal": null
+  },
+  {
+   "target": "/run/media",
+   "refusal": null
+  },
+  {
+   "target": "/tmp",
+   "refusal": "Sandbox refuses broad host directory: /tmp"
+  },
+  {
+   "target": "/tmp/g",
+   "refusal": null
+  },
+  {
+   "target": "/usr",
+   "refusal": null
+  },
+  {
+   "target": "/home",
+   "refusal": null
+  },
+  {
+   "target": "/etc/x",
+   "refusal": null
+  },
+  {
+   "target": "@",
+   "refusal": "Sandbox refuses broad host directory: @"
+  },
+  {
+   "target": "@/home",
+   "refusal": "Sandbox refuses broad host directory: @/home"
+  },
+  {
+   "target": "@/run",
+   "refusal": "Sandbox refuses runtime or kernel path: @/run"
+  },
+  {
+   "target": "@/run/pulse",
+   "refusal": "Sandbox refuses runtime or kernel path: @/run/pulse"
+  },
+  {
+   "target": "@/mnt/disk/g",
+   "refusal": null
+  },
+  {
+   "target": "@/mnt/new/deep/g",
+   "refusal": null
+  },
+  {
+   "target": "@/outside",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games/g/bin",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games/new",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games/ssh",
+   "refusal": "Sandbox refuses sensitive host path: @/home/Games/ssh"
+  },
+  {
+   "target": "@/home/Games/ssh/x",
+   "refusal": "Sandbox refuses sensitive host path: @/home/Games/ssh/x"
+  },
+  {
+   "target": "@/home/Games/autostart",
+   "refusal": "Sandbox refuses sensitive host path: @/home/Games/autostart"
+  },
+  {
+   "target": "@/home/Games/home",
+   "refusal": "Sandbox refuses broad host directory: @/home/Games/home"
+  },
+  {
+   "target": "@/home/Games/home/.ssh",
+   "refusal": "Sandbox refuses sensitive host path: @/home/Games/home/.ssh"
+  },
+  {
+   "target": "@/home/Games/disk/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games/loop",
+   "refusal": "Sandbox cannot resolve path: @/home/Games/loop"
+  },
+  {
+   "target": "@/home/Games/runtime/pulse",
+   "refusal": "Sandbox refuses runtime or kernel path: @/home/Games/runtime/pulse"
+  },
+  {
+   "target": "@/home/.ssh",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.ssh"
+  },
+  {
+   "target": "@/home/.gnupg/x",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.gnupg/x"
+  },
+  {
+   "target": "@/home/.bashrc",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.bashrc"
+  },
+  {
+   "target": "@/home/bin",
+   "refusal": "Sandbox refuses sensitive host path: @/home/bin"
+  },
+  {
+   "target": "@/home/bin/x",
+   "refusal": "Sandbox refuses sensitive host path: @/home/bin/x"
+  },
+  {
+   "target": "@/home/.local",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.local"
+  },
+  {
+   "target": "@/home/.local/bin",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.local/bin"
+  },
+  {
+   "target": "@/home/.config",
+   "refusal": "Sandbox refuses broad host directory: @/home/.config"
+  },
+  {
+   "target": "@/home/.config/autostart/x",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.config/autostart/x"
+  },
+  {
+   "target": "@/home/.config/other",
+   "refusal": "Sandbox refuses hidden home path: @/home/.config/other"
+  },
+  {
+   "target": "@/home/.config/rclone",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.config/rclone"
+  },
+  {
+   "target": "@/home/.config/data",
+   "refusal": "Sandbox refuses broad host directory: @/home/.config/data"
+  },
+  {
+   "target": "@/home/.config/data/db",
+   "refusal": "Sandbox refuses launcher state: @/home/.config/data/db"
+  },
+  {
+   "target": "@/home/.config/data/Downloads",
+   "refusal": "Sandbox refuses broad host directory: @/home/.config/data/Downloads"
+  },
+  {
+   "target": "@/home/.config/data/Downloads/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.config/data/sandbox-homes",
+   "refusal": "Sandbox refuses broad host directory: @/home/.config/data/sandbox-homes"
+  },
+  {
+   "target": "@/home/.config/data/sandbox-homes/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.config/data/wine-prefixes",
+   "refusal": "Sandbox refuses broad host directory: @/home/.config/data/wine-prefixes"
+  },
+  {
+   "target": "@/home/.config/data/wine-prefixes/new",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.config/data/wine-prefix",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.config/data/wine-prefix/x",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.hidden",
+   "refusal": "Sandbox refuses hidden home path: @/home/.hidden"
+  },
+  {
+   "target": "@/home/.hidden/g",
+   "refusal": "Sandbox refuses hidden home path: @/home/.hidden/g"
+  },
+  {
+   "target": "@/home/.newhidden/g",
+   "refusal": "Sandbox refuses hidden home path: @/home/.newhidden/g"
+  },
+  {
+   "target": "@/home/.wine",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.wine/drive_c",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.local/share",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.local/share"
+  },
+  {
+   "target": "@/home/.local/share/Steam",
+   "refusal": "Sandbox refuses hidden home path: @/home/.local/share/Steam"
+  },
+  {
+   "target": "@/home/.local/share/Steam/ubuntu12_32",
+   "refusal": "Sandbox refuses hidden home path: @/home/.local/share/Steam/ubuntu12_32"
+  },
+  {
+   "target": "@/home/.local/share/Steam/steamapps",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.local/share/Steam/steamapps/common/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.steam/steam/steamapps/common/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.steam",
+   "refusal": "Sandbox refuses hidden home path: @/home/.steam"
+  },
+  {
+   "target": "@/home/.steam/root",
+   "refusal": "Sandbox refuses hidden home path: @/home/.steam/root"
+  },
+  {
+   "target": "@/home/.local/share/lutris",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.local/share/lutris"
+  },
+  {
+   "target": "@/home/.local/share/lutris/g",
+   "refusal": null
+  },
+  {
+   "target": "@/home/.local/share/lutris/runners/w",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.local/share/lutris/runners/w"
+  },
+  {
+   "target": "@/home/.local/share/umu/x",
+   "refusal": "Sandbox refuses sensitive host path: @/home/.local/share/umu/x"
+  },
+  {
+   "target": "@/home/.local/share/bottles/bottles/b",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games//g/./bin/",
+   "refusal": null
+  },
+  {
+   "target": "@/home/Games/g/../../.hidden",
+   "refusal": "Sandbox refuses hidden home path: @/home/Games/g/../../.hidden"
+  }
+ ],
+ "file": "home/Games/g/bin/game",
+ "gameDirs": [
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games",
+   "folderName": "g",
+   "dir": "@/home/Games/g"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games/",
+   "folderName": "./g",
+   "dir": "@/home/Games/g"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games",
+   "folderName": "../Games",
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games",
+   "folderName": ".",
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games",
+   "folderName": "other",
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games",
+   "folderName": "home",
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home",
+   "folderName": "Games/g",
+   "dir": "@/home/Games/g"
+  },
+  {
+   "executable": "@/home/Games/g/bin/missing",
+   "downloadPath": "@/home/Games",
+   "folderName": "g",
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": null,
+   "folderName": "g",
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "@/home/Games",
+   "folderName": null,
+   "dir": "@/home/Games/g/bin"
+  },
+  {
+   "executable": "@/home/Games/g/bin/game",
+   "downloadPath": "",
+   "folderName": "g",
+   "dir": "@/home/Games/g/bin"
+  }
+ ]
+}

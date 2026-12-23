@@ -1,0 +1,496 @@
+//! The one way to start an untrusted program.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, Write};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags, poll};
+use sha2::{Digest, Sha256};
+
+use crate::error::{Result, SandboxError};
+use crate::network::NftLoad;
+use crate::paths::HostDirs;
+use crate::profile::{
+    self, Audio, CONTROL_FD, Closed, Interactive, RealHost, SECCOMP_FD, STDERR_FD, Session,
+};
+use crate::registry::{self, Kind, Running};
+use crate::seccomp::{self, Level, Mode};
+use crate::settings::Settings;
+use crate::{audio, egress_loader, env, input, network, paths, spawner, trusted_bin};
+
+/// Longer than every bounded wait of the network wrapper together.
+const READY_LIMIT: Duration = Duration::from_secs(60);
+const MAX_REASON: usize = 4096;
+
+/// Where the output of the program goes. Its input is always `/dev/null`.
+#[derive(Debug, Default)]
+pub enum Output {
+    #[default]
+    Null,
+    File(File),
+    /// Separate streams for the caller.
+    Streams {
+        stdout: OwnedFd,
+        stderr: OwnedFd,
+    },
+}
+
+impl Output {
+    fn split(self) -> io::Result<(OwnedFd, OwnedFd)> {
+        match self {
+            Output::Null => {
+                let null = File::options().write(true).open("/dev/null")?;
+                Ok((null.try_clone()?.into(), null.into()))
+            }
+            Output::File(file) => Ok((file.try_clone()?.into(), file.into())),
+            Output::Streams { stdout, stderr } => Ok((stdout, stderr)),
+        }
+    }
+}
+
+/// A game, an installer, a prefix tool or a recompiled port.
+#[derive(Debug)]
+pub struct Launch {
+    pub kind: Kind,
+    /// Stable identity: names the home and the machine id. Game key or slug.
+    pub id: String,
+    pub settings: Settings,
+    pub command: PathBuf,
+    pub args: Vec<OsString>,
+    /// Variables of the launcher and of the user's launch options. They reach
+    /// only the program, never bwrap or the network wrapper.
+    pub variables: Vec<(String, String)>,
+    pub working_dir: PathBuf,
+    /// The game folder and what else this kind of launch writes.
+    pub read_write: Vec<PathBuf>,
+    /// Created when it does not exist.
+    pub prefix: Option<PathBuf>,
+    /// Runtime files of the launcher, such as umu and Proton.
+    pub read_only: Vec<PathBuf>,
+    /// The home stored in the game record, or `None` for the own one.
+    pub home: Option<PathBuf>,
+    /// The program runs in gamescope, which has its own X server.
+    pub hide_x11: bool,
+    pub output: Output,
+}
+
+/// The name of a folder or file of one game. The Electron fork uses the same
+/// rule, so an imported game finds its home.
+pub fn file_name(id: &str) -> String {
+    // JavaScript replaces each UTF-16 unit
+    id.encode_utf16()
+        .map(|unit| match u8::try_from(unit).map(char::from) {
+            Ok(c) if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+/// 32 hex characters, the same for a game on every start and different between
+/// games.
+pub fn machine_id(id: &str) -> String {
+    let digest = Sha256::digest(id.as_bytes());
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn session(dirs: &HostDirs) -> Session {
+    let name = |key| std::env::var(key).ok().filter(|value| !value.is_empty());
+    Session {
+        home: dirs.home.clone(),
+        runtime_dir: dirs.runtime.clone(),
+        xauthority: std::env::var_os("XAUTHORITY").map(PathBuf::from),
+        wayland_display: name("WAYLAND_DISPLAY"),
+        gamescope_display: name("GAMESCOPE_WAYLAND_DISPLAY"),
+    }
+}
+
+fn choose_audio(settings: &Settings, state: &Path, runtime: Option<&Path>) -> Result<Audio> {
+    if settings.permissions.microphone {
+        // the PipeWire socket also carries cameras and screen shares
+        return Ok(match settings.permissions.camera {
+            true => Audio::SessionAll,
+            false => Audio::SessionPulse,
+        });
+    }
+    runtime
+        .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is missing"))
+        .and_then(|runtime| audio::filtered_socket(&state.join("audio"), runtime))
+        .map(Audio::Filtered)
+        .map_err(|error| {
+            SandboxError::refused(format!(
+                "Could not start the filtered audio endpoint ({error}). It needs pipewire-pulse and a running PipeWire session: install pipewire-pulse. The microphone permission of the game bypasses the filter."
+            ))
+        })
+}
+
+fn prepare<T>(what: &str, result: io::Result<T>) -> Result<T> {
+    result.map_err(|error| {
+        log::error!("sandbox: {what}: {error}");
+        SandboxError::refused(format!("Could not prepare {what}. Launch refused."))
+    })
+}
+
+/// Starts the program and returns when every protection is active and the
+/// program is about to run. An error means that it never ran.
+pub fn spawn(launch: Launch, dirs: &HostDirs) -> Result<Arc<Running>> {
+    spawn_with(launch, dirs, |_| {}, |_| {})
+}
+
+/// [`spawn`] with a defect, for the negative controls of the selftest.
+#[cfg(feature = "selftest")]
+pub fn spawn_altered(
+    launch: Launch,
+    dirs: &HostDirs,
+    profile: impl FnOnce(&mut Interactive),
+    start: impl FnOnce(&mut Prepared),
+) -> Result<Arc<Running>> {
+    spawn_with(launch, dirs, profile, start)
+}
+
+fn spawn_with(
+    launch: Launch,
+    dirs: &HostDirs,
+    alter_profile: impl FnOnce(&mut Interactive),
+    alter_start: impl FnOnce(&mut Prepared),
+) -> Result<Arc<Running>> {
+    if !launch.settings.sandbox {
+        return spawn_on_host(launch);
+    }
+    let settings = &launch.settings;
+    let own = dirs
+        .user_data
+        .first()
+        .ok_or_else(|| SandboxError::refused("The launcher has no data folder"))?;
+    let state = own.join("sandbox");
+    let name = file_name(&launch.id);
+    if name.is_empty() || name.starts_with('.') {
+        return Err(SandboxError::refused("The launch has no valid identity"));
+    }
+    let home = launch
+        .home
+        .clone()
+        .unwrap_or_else(|| own.join("sandbox-homes").join(&name));
+
+    let mut read_write = launch.read_write.clone();
+    read_write.extend(launch.prefix.clone());
+    read_write.extend(settings.extra_paths.iter().map(PathBuf::from));
+    for path in read_write.iter().chain([&home]) {
+        paths::check(path, dirs)?;
+    }
+    if let Some(prefix) = &launch.prefix {
+        prepare("the game prefix", fs::create_dir_all(prefix))?;
+    }
+    prepare("the game sandbox home", fs::create_dir_all(&home))?;
+    let machine_id_file = state.join("machine-ids").join(&name);
+    prepare(
+        "the game sandbox identity",
+        fs::create_dir_all(state.join("machine-ids"))
+            .and_then(|()| fs::write(&machine_id_file, machine_id(&launch.id) + "\n")),
+    )?;
+
+    let (network, nft) = if settings.network_isolation {
+        let file = state.join("resolv.conf");
+        let content = format!("nameserver {}\noptions edns0\n", network::DNS_FORWARD);
+        prepare("the sandbox resolver", fs::write(&file, content))?;
+        let (network, nft) = network::plan(settings.permissions.local_network, &file)?;
+        (Some(network), nft)
+    } else {
+        (None, None)
+    };
+    let audio = choose_audio(settings, &state, dirs.runtime.as_deref())?;
+
+    let payload = env::into_payload(&launch.variables, launch.command.as_os_str(), &launch.args)?;
+    // the /home tmpfs hides a gamescope of ~/.local/bin (SteamOS)
+    let mut read_only = launch.read_only.clone();
+    read_only.extend(
+        trusted_bin::resolve("gamescope")
+            .filter(|gamescope| payload.iter().any(|word| word == gamescope.as_os_str())),
+    );
+    log::info!(
+        "sandbox for {:?} {}: seccomp {}, network {}, permissions {:?}",
+        launch.kind,
+        launch.id,
+        settings.seccomp.map_or("off".into(), |(level, mode)| {
+            format!("{}/{}", level.name(), mode.name())
+        }),
+        if network.is_some() {
+            "isolated"
+        } else {
+            "shared with the host"
+        },
+        settings.permissions,
+    );
+
+    let mut profile = Interactive {
+        payload,
+        session: session(dirs),
+        read_write: read_write.clone(),
+        read_only,
+        home: Some(home.clone()),
+        machine_id: Some(machine_id_file),
+        share_ipc: settings.share_ipc,
+        hide_x11: launch.hide_x11,
+        seccomp: settings.seccomp.is_some(),
+        network,
+        audio: Some(audio),
+        cameras: match settings.permissions.camera {
+            true => input::cameras(),
+            false => Vec::new(),
+        },
+        devices: true,
+    };
+    alter_profile(&mut profile);
+    read_write.push(home);
+    let mut prepared = Prepared {
+        args: profile::interactive(&profile, &RealHost),
+        filter: settings
+            .seccomp
+            .map(|(level, mode)| seccomp::build(level, mode)),
+        nft,
+        home: Some(dirs.home.clone()),
+        working_dir: launch.working_dir,
+        writable: read_write,
+        output: launch.output,
+    };
+    alter_start(&mut prepared);
+    start(prepared, launch.kind, launch.id)
+}
+
+/// Starts a program without network, home, session or devices, such as 7-Zip.
+pub fn spawn_closed(profile: Closed, id: String, output: Output) -> Result<Arc<Running>> {
+    let writable = profile
+        .binds
+        .iter()
+        .filter(|bind| bind.writable)
+        .map(|bind| bind.path.clone())
+        .collect();
+    start(
+        Prepared {
+            args: profile::closed(&profile),
+            filter: Some(seccomp::build(Level::High, Mode::Enforce)),
+            nft: None,
+            home: None,
+            working_dir: "/".into(),
+            writable,
+            output,
+        },
+        Kind::Helper,
+        id,
+    )
+}
+
+/// The command line of bwrap and what the start must provide for it.
+#[derive(Debug)]
+pub struct Prepared {
+    pub args: Vec<OsString>,
+    pub filter: Option<Vec<u8>>,
+    pub nft: Option<NftLoad>,
+    home: Option<PathBuf>,
+    working_dir: PathBuf,
+    writable: Vec<PathBuf>,
+    output: Output,
+}
+
+/// The filter in anonymous memory that nobody can change after this.
+fn filter_file(filter: &[u8]) -> io::Result<OwnedFd> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    let mut file: File = memfd_create(
+        "hydra-seccomp",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?
+    .into();
+    file.write_all(filter)?;
+    file.rewind()?;
+    let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
+    fcntl_add_seals(&file, seals)?;
+    Ok(file.into())
+}
+
+fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
+    let bwrap = trusted_bin::resolve("bwrap").ok_or_else(|| {
+        SandboxError::refused(
+            "bubblewrap (bwrap) is not available, but the sandbox is enabled. Install bubblewrap or disable the sandbox to launch this game.",
+        )
+    })?;
+    let refused =
+        |error: io::Error| SandboxError::refused(format!("The sandbox could not start: {error}"));
+
+    let mut fds: Vec<(i32, OwnedFd)> = Vec::new();
+    if let Some(filter) = &prepared.filter {
+        let file = prepare("the required seccomp filter", filter_file(filter))?;
+        fds.push((SECCOMP_FD, file));
+    }
+    let control = match &prepared.nft {
+        Some(nft) => {
+            let (ours, theirs) = UnixStream::pair().map_err(refused)?;
+            fds.push((CONTROL_FD, theirs.into()));
+            Some((ours, nft))
+        }
+        None => None,
+    };
+    let (stdout, stderr) = prepared.output.split().map_err(refused)?;
+    fds.push((STDERR_FD, stderr));
+    let (status, status_writer) = io::pipe().map_err(refused)?;
+
+    let mut command = Command::new(bwrap);
+    command
+        .args(&prepared.args)
+        .env_clear()
+        .envs(env::filter(std::env::vars_os()))
+        .envs(prepared.home.iter().map(|home| ("HOME", home)))
+        .current_dir(&prepared.working_dir)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(status_writer)
+        .process_group(0);
+    let child = spawner::spawn(command, fds).map_err(refused)?;
+    // The canonical form lets `registry::holds` compare paths.
+    let writable = prepared
+        .writable
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect();
+    let running = registry::add(child, kind, id, true, writable);
+
+    let loaded = match control {
+        Some((socket, nft)) => egress_loader::serve(socket, running.pid(), nft),
+        None => Ok(()),
+    };
+    match wait_ready(status) {
+        Ok(()) => Ok(running),
+        Err(reason) => {
+            running.kill();
+            running.wait();
+            let detail = loaded.err().map(|e| format!(" ({e})")).unwrap_or_default();
+            log::error!("sandbox did not start: {reason}{detail}");
+            Err(SandboxError::refused(format!(
+                "The sandbox could not start: {reason}{detail}"
+            )))
+        }
+    }
+}
+
+/// Reads the status channel up to the line `ready`. Everything before it is the
+/// reason when the sandbox ends first.
+fn wait_ready(mut status: io::PipeReader) -> std::result::Result<(), String> {
+    let deadline = Instant::now() + READY_LIMIT;
+    let mut text = Vec::new();
+    let reason = |text: &[u8]| {
+        let text = String::from_utf8_lossy(text);
+        match text.trim() {
+            "" => "it ended without a reason".to_string(),
+            text => text.to_string(),
+        }
+    };
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timeout = rustix::event::Timespec {
+            tv_sec: left.as_secs() as i64,
+            tv_nsec: 0,
+        };
+        let mut wait = [PollFd::from_borrowed_fd(status.as_fd(), PollFlags::IN)];
+        match poll(&mut wait, Some(&timeout)) {
+            Ok(0) => return Err(format!("no answer in time. {}", reason(&text))),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.to_string()),
+            Ok(_) => {}
+        }
+        let mut chunk = [0; 512];
+        match status.read(&mut chunk) {
+            Ok(0) => return Err(reason(&text)),
+            Ok(count) => text.extend_from_slice(&chunk[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+        if text
+            .split_inclusive(|byte| *byte == b'\n')
+            .any(|line| line == b"ready\n")
+        {
+            let before = String::from_utf8_lossy(&text);
+            let before = before.trim().trim_end_matches("ready").trim();
+            if !before.is_empty() {
+                log::warn!("sandbox set-up: {before}");
+            }
+            return Ok(());
+        }
+        if text.len() > MAX_REASON {
+            return Err(reason(&text[..MAX_REASON]));
+        }
+    }
+}
+
+/// The user turned the sandbox off for this game.
+fn spawn_on_host(launch: Launch) -> Result<Arc<Running>> {
+    log::warn!("{:?} {} runs without a sandbox", launch.kind, launch.id);
+    let failed =
+        |error: io::Error| SandboxError::Start(format!("{}: {error}", launch.command.display()));
+    let (stdout, stderr) = launch.output.split().map_err(failed)?;
+    let mut command = Command::new(&launch.command);
+    command
+        .args(&launch.args)
+        .envs(launch.variables.iter().map(|(name, value)| (name, value)))
+        .current_dir(&launch.working_dir)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .process_group(0);
+    let child = spawner::spawn(command, Vec::new()).map_err(failed)?;
+    Ok(registry::add(
+        child,
+        launch.kind,
+        launch.id,
+        false,
+        Vec::new(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(bytes: &[u8]) -> std::result::Result<(), String> {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let bytes = bytes.to_vec();
+        // the reader stops early on a long text, so the write can fail
+        std::thread::spawn(move || writer.write_all(&bytes));
+        wait_ready(reader)
+    }
+
+    #[test]
+    fn only_the_ready_line_is_a_success() {
+        assert_eq!(status(b"ready\n"), Ok(()));
+        assert_eq!(status(b"bash: warning: setlocale\nready\n"), Ok(()));
+        assert_eq!(
+            status(b"bwrap: no such file\n"),
+            Err("bwrap: no such file".into())
+        );
+        for bad in [
+            &b""[..],
+            b"ready",
+            b"not ready\n",
+            b"already\n",
+            &[b'x'; 9000],
+        ] {
+            assert!(status(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn identities_match_the_electron_fork() {
+        assert_eq!(file_name("steam:1091500"), "steam_1091500");
+        assert_eq!(file_name("custom:a/../b \u{1f3ae}"), "custom_a_.._b___");
+        // sha256("steam:1091500"), first 32 characters
+        assert_eq!(machine_id("steam:1091500").len(), 32);
+        assert_ne!(machine_id("steam:1"), machine_id("steam:2"));
+    }
+}
