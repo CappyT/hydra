@@ -2,7 +2,7 @@
 # Runs the live tests in the VM: every route that starts an untrusted program.
 # Each test has its own folder and process, and they run at the same time.
 #
-#   tools/dev/matrix.sh [--run-only|--build-only] [archive|launch|emulators|media|downloads|local-save ...]
+#   tools/dev/matrix.sh [--run-only|--build-only] [archive|launch|emulators|media|downloads|local-save|torrent ...]
 #
 # Several suites run in one VM each, at the same time. --run-only takes the
 # programs of the last build, for a run beside another cargo process: two cargo
@@ -15,9 +15,9 @@ case ${1:-} in
   --build-only) build_only=1; shift ;;
 esac
 crates=("$@")
-[ $# -gt 0 ] || crates=(archive launch emulators media downloads local-save)
+[ $# -gt 0 ] || crates=(archive launch emulators media downloads local-save torrent)
 if [ -z "$run_only" ]; then
-packages=()
+packages=(-p hydra-sandbox)
 for crate in "${crates[@]}"; do packages+=(-p "hydra-$crate"); done
 # one cargo run for all, so nothing is built twice
 built=$(tools/dev/run.sh bash -c '
@@ -52,13 +52,15 @@ if [ ${#crates[@]} -gt 1 ]; then
 fi
 files=(target/debug/hydra-sandbox-canary binaries/7zzs binaries/ludusavi/ludusavi target/debug/hydra-helper target/debug/hydra-webview
   target/debug/live-lib crates/hydra-media/tests/data "target/debug/live-${crates[0]}")
+bridge=crates/hydra-torrent/bridge/build/x64-linux
+[ "${crates[0]}" != torrent ] || files+=("$bridge/lib/libhydra_torrent_bridge.so" "$bridge/torrent_bridge_test")
 HYDRA_VM_LIMIT=${HYDRA_VM_LIMIT:-100} tools/dev/vm.sh run '
 export HYDRA_LIVE_TEST=1
 # a display for the web page
 if [ -f live-downloads ]; then Xvfb :5 -screen 0 800x600x24 > /dev/null 2>&1 & export DISPLAY=:5; fi
 chmod +x ./* 2>/dev/null
 count=0
-for suite in live-archive live-launch live-emulators live-media live-downloads live-local-save; do
+for suite in live-archive live-launch live-emulators live-media live-downloads live-local-save live-torrent; do
   [ -f "$suite" ] || continue
   for test in $("./$suite" --list 2>/dev/null | sed -n "s/: test$//p"); do
     while [ "$(jobs -rp | wc -l)" -ge 9 ]; do wait -n; done
@@ -75,6 +77,11 @@ for suite in live-archive live-launch live-emulators live-media live-downloads l
       if [ "$test" = nothing_runs_without_bwrap ]; then
         export HYDRA_LIVE_NO_BWRAP=1
         run=(unshare --map-root-user --mount bash -c "mount --bind /dev/null /usr/bin/bwrap && exec ./$suite --exact $test --nocapture")
+      fi
+      if [ "$suite" = live-torrent ]; then
+        # without a network: the engine knows public trackers
+        export HYDRA_TORRENT_PEER=$OLDPWD/torrent_bridge_test LD_LIBRARY_PATH=$OLDPWD
+        run=(unshare --map-root-user --net bash -c "ip link set lo up && exec ./$suite --exact $test --nocapture")
       fi
       # a test that hangs fails with its name, before the VM ends
       timeout -k 2 40 "${run[@]}" > log 2>&1

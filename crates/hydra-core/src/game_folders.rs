@@ -20,10 +20,14 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
     let downloads: std::collections::HashMap<String, Value> =
         records(keys::DOWNLOADS).into_iter().collect();
     let mut folders = Vec::new();
-    let mut add = |path: &str| folders.push(path.into());
+    let home = crate::wine::home();
+    let mut add = |path: &str| folders.push(crate::wine::named_prefix_path(path, &home));
     text(&preferences, "defaultWinePrefixPath").map(&mut add);
     for (key, game) in records(keys::GAMES) {
-        ["winePrefixPath", "sandboxHome"].map(|name| text(&game, name).map(&mut add));
+        let named = ["winePrefixPath", "sandboxHome"].into_iter();
+        named
+            .filter_map(|name| text(&game, name))
+            .for_each(&mut add);
         let extra = game.get("sandboxExtraPaths").and_then(Value::as_array);
         let extra = extra.into_iter().flatten().filter_map(Value::as_str);
         extra.for_each(&mut add);

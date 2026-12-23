@@ -23,7 +23,7 @@ use crate::profile::{
 use crate::registry::{self, Kind, Running};
 use crate::seccomp::{self, Level, Mode};
 use crate::settings::Settings;
-use crate::{audio, egress_loader, env, input, network, paths, spawner, tool, trusted_bin};
+use crate::{audio, egress_loader, env, grants, input, network, paths, spawner, tool, trusted_bin};
 
 /// Longer than every bounded wait of the network wrapper together.
 const READY_LIMIT: Duration = Duration::from_secs(60);
@@ -224,7 +224,7 @@ fn spawn_with(
     }
 
     let folders = folders(&launch, settings);
-    if folders.len() + launch.files.len() >= MAX_FOLDERS {
+    if folders.len() + launch.files.len() + launch.read_only.len() >= MAX_FOLDERS {
         return Err(SandboxError::refused("The game has too many added paths"));
     }
     let running = registry::writable();
@@ -236,17 +236,37 @@ fn spawn_with(
         !others.any(|(other, _)| folder.path.starts_with(other))
     });
     let read_write: Vec<PathBuf> = opened.iter().map(|folder| folder.path.clone()).collect();
+    let written = |path: &Path| read_write.iter().any(|folder| path.starts_with(folder));
     let mut own_home = paths::open_writable(&[(home.clone(), true)], &running, dirs)?;
-    let writable = own_home
+    let writable: Vec<PathBuf> = own_home
         .iter()
         .map(|home| home.real.clone())
         .chain(writable)
         .collect();
+    // before the program can leave a link there
+    let mut granted = writable.clone();
+    granted.push(home.clone());
+    granted.extend(folders.iter().map(|(folder, _)| folder.clone()));
+    prepare(
+        "the list of the game folders",
+        grants::remember(own, &granted),
+    )?;
     let mut read_only = Vec::new();
     for file in &launch.files {
-        if !read_write.iter().any(|folder| file.starts_with(folder)) && !read_only.contains(file) {
+        if !written(file) && !read_only.contains(file) {
             opened.push(paths::open_readable(file, &running, dirs)?);
             read_only.push(file.clone());
+        }
+    }
+    // Another game can write a folder with a Proton version in it. The bind is
+    // at the real path, so nothing in the sandbox depends on a link.
+    let hostile = paths::hostile(dirs, &running)?;
+    for path in launch.read_only.iter().filter(|path| path.exists()) {
+        let mut found = paths::open(path, &hostile)?;
+        found.path = found.real.clone();
+        if !written(&found.path) && !read_only.contains(&found.path) {
+            read_only.push(found.path.clone());
+            opened.push(found);
         }
     }
     let open = opened.iter().map(|opened| opened.path.clone());
@@ -278,7 +298,6 @@ fn spawn_with(
 
     let payload = env::into_payload(&launch.variables, launch.command.as_os_str(), &launch.args)?;
     // the /home tmpfs hides a gamescope of ~/.local/bin (SteamOS)
-    read_only.extend(launch.read_only.iter().cloned());
     read_only.extend(
         trusted_bin::resolve("gamescope")
             .filter(|gamescope| payload.iter().any(|word| word == gamescope.as_os_str())),
@@ -304,6 +323,7 @@ fn spawn_with(
         read_write,
         read_only,
         open,
+        chdir: Some(launch.working_dir.clone()),
         resolver: network::host_resolver_file(),
         home: Some(home),
         home_fd: Some(FIRST_FOLDER_FD),

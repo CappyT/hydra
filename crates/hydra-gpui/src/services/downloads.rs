@@ -79,7 +79,10 @@ pub fn init(cx: &mut App) {
     #[cfg(target_os = "linux")]
     {
         let guard = manager.clone();
-        hydra_launch::contain::set_start_guard(move |folder| guard.before_sandbox(folder));
+        hydra_launch::contain::set_start_guard(move |folders| guard.before_sandbox(folders));
+        if let Err(error) = hydra_launch::contain::remember_library(&core.db) {
+            log::error!("{error}");
+        }
     }
     // the managed Epic installs' transfers (built by epic::init)
     manager.set_epic_transfers(super::epic_managed::transfers());

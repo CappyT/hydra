@@ -403,6 +403,10 @@ impl Manager {
         if response.is_null() || self.core().generation != generation {
             return;
         }
+        if let Some(error) = response.get("error").and_then(Value::as_str) {
+            self.handle_runtime_error(id, error, generation);
+            return;
+        }
         let status = torrent_progress(&response, &download);
         if let Some(updated) = status.updated.as_ref() {
             let core = self.core();
@@ -549,7 +553,6 @@ impl Manager {
             let _ = download;
             return Ok(());
         }
-        super::files::prepare(download)?;
         self.torrent_call(
             "action",
             resume_seeding_payload(download),

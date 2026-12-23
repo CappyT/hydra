@@ -4,8 +4,9 @@ mod validation;
 use ffi::{Handle, Params, Result, Session};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -19,6 +20,16 @@ const MAX_METADATA_CACHE_ENTRIES: usize = 128;
 const MAX_TORRENT_FILES: i32 = 100_000;
 const DEFAULT_FILE_PRIORITY: u8 = 4;
 const SEEDING_STATE: i32 = 5;
+
+#[cfg(unix)]
+fn private_folder(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+#[cfg(not(unix))]
+fn private_folder(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
+}
 
 type Reply = oneshot::Sender<Result<Value>>;
 struct Request {
@@ -57,10 +68,42 @@ fn selection_is_applied(handle: &Handle, indices: Option<&[i64]>) -> Result<bool
         Err(_) => Ok(false),
     }
 }
+/// Keeps every sandbox out of a folder until it is dropped.
+pub type FolderHold = Box<dyn std::any::Any>;
+type FolderGuard = Box<dyn Fn(&Path, &Path) -> Result<FolderHold> + Send + Sync>;
+
+static FOLDER_GUARD: OnceLock<FolderGuard> = OnceLock::new();
+
+/// Asked with the downloads folder and the name of a torrent, before the engine
+/// opens a file there. Without a guard no torrent starts.
+pub fn set_folder_guard(
+    guard: impl Fn(&Path, &Path) -> Result<FolderHold> + Send + Sync + 'static,
+) {
+    let _ = FOLDER_GUARD.set(Box::new(guard));
+}
+
+fn enter(save_path: &str, handle: &Handle) -> Result<FolderHold> {
+    let guard = FOLDER_GUARD
+        .get()
+        .ok_or("the torrent engine has no folder guard")?;
+    guard(Path::new(save_path), Path::new(&handle.info()?.0))
+}
+
 struct Download {
     handle: Rc<Handle>,
     selected_size: Option<i64>,
     save_path: String,
+    /// The torrent is in the lookup folder, because its name is not known yet.
+    pending: Option<Pending>,
+    /// Present while the engine can have files of the torrent open.
+    hold: Option<FolderHold>,
+}
+/// How to add the torrent in its own folder.
+struct Pending {
+    magnet: String,
+    seed: bool,
+    selective: bool,
+    trackers: Vec<String>,
 }
 enum JobKind {
     Files {
@@ -99,6 +142,11 @@ struct Engine {
     cache: HashMap<String, Cached>,
     pool: Vec<Pooled>,
     active: Option<String>,
+    /// The active download that the engine gave up, and why.
+    failed: Option<String>,
+    /// Torrents without a known name go here, in upload mode: libtorrent then
+    /// writes no data.
+    lookup: PathBuf,
     fallback_trackers: Vec<String>,
     port: u16,
     limit: i32,
@@ -107,7 +155,12 @@ struct Engine {
 }
 impl Engine {
     fn new(port: u16) -> Result<Self> {
+        let lookup = std::env::temp_dir().join(format!("hydra-torrent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lookup);
+        private_folder(&lookup).map_err(|error| error.to_string())?;
         Ok(Self {
+            failed: None,
+            lookup,
             session: Session::new(port)?,
             port,
             limit: 0,
@@ -143,7 +196,71 @@ impl Engine {
         }
         self.downloads.clear();
         self.pool.clear();
+        let _ = std::fs::remove_dir_all(&self.lookup);
     }
+    /// Pauses the torrent and gives its folder free. On an error the engine can
+    /// still have a file open, so the folder stays held.
+    fn stop(session: &Session, download: &mut Download) -> Result<()> {
+        download.handle.pause()?;
+        if download.hold.is_some() {
+            session.close_files(&download.handle)?;
+            download.hold = None;
+        }
+        Ok(())
+    }
+    /// Moves each torrent whose name is known now to its own folder.
+    fn place(&mut self) {
+        let known = |(_, d): &(&String, &Download)| {
+            d.pending.is_some() && d.handle.status().is_ok_and(|status| status.metadata != 0)
+        };
+        let ready: Vec<String> = self
+            .downloads
+            .iter()
+            .filter(known)
+            .map(|(game, _)| game.clone())
+            .collect();
+        for game in ready {
+            let Err(error) = self.place_one(&game) else {
+                continue;
+            };
+            log::error!("Torrent of {game} not started: {error}");
+            for job in std::mem::take(&mut self.jobs) {
+                match &job.kind {
+                    JobKind::Selection { game: id, .. } if *id == game => {
+                        let _ = job.reply.send(Err(error.clone()));
+                    }
+                    _ => self.jobs.push(job),
+                }
+            }
+            if self.active.as_deref() == Some(&game) {
+                self.active = None;
+                self.failed = Some(error);
+            }
+        }
+    }
+    fn place_one(&mut self, game: &str) -> Result<()> {
+        let Some(mut download) = self.downloads.remove(game) else {
+            return Ok(());
+        };
+        let Some(pending) = download.pending.take() else {
+            return Ok(());
+        };
+        let hold = enter(&download.save_path, &download.handle)?;
+        let handle = self.add(
+            &pending.magnet,
+            &download.save_path,
+            pending.seed,
+            pending.selective,
+            &pending.trackers,
+            Some(game),
+            Some(&download.handle),
+        )?;
+        download.handle = handle;
+        download.hold = Some(hold);
+        self.downloads.insert(game.to_string(), download);
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
         magnet: &str,
@@ -152,8 +269,12 @@ impl Engine {
         selective: bool,
         trackers: &[String],
         game: Option<&str>,
+        known: Option<&Handle>,
     ) -> Result<Rc<Handle>> {
         let params = Params::new(magnet, path, seed, selective)?;
+        if let Some(known) = known {
+            params.info(known)?;
+        }
         let existing = params.trackers()?;
         for (tracker, tier) in
             validation::additional_trackers(&existing, trackers, &self.fallback_trackers)
@@ -302,6 +423,7 @@ impl Engine {
     }
     fn dispatch(&mut self, request: Request) {
         let result = match request.method.as_str() {
+            "status" if self.failed.is_some() => json!({"error": self.failed.take()}),
             "status" => self
                 .active
                 .as_ref()
@@ -372,8 +494,8 @@ impl Engine {
             return;
         }
         let timeout = validation::timeout(&request.params["timeout_ms"]);
-        let temp = std::env::temp_dir().to_string_lossy().into_owned();
-        match self.add(&magnet, &temp, true, false, &trackers, None) {
+        let lookup = self.lookup.to_string_lossy().into_owned();
+        match self.add(&magnet, &lookup, true, false, &trackers, None, None) {
             Ok(handle) => self.jobs.push(Job {
                 handle,
                 kind: JobKind::Files { hash },
@@ -423,8 +545,8 @@ impl Engine {
             match action {
                 "pause" | "cancel" | "pause_seeding" => {
                     self.cancel_jobs(&game);
-                    if let Some(d) = self.downloads.get(&game) {
-                        d.handle.pause()?;
+                    if let Some(d) = self.downloads.get_mut(&game) {
+                        Self::stop(&self.session, d)?;
                     }
                     if action != "pause" {
                         self.downloads.remove(&game);
@@ -472,10 +594,13 @@ impl Engine {
             self.cancel_jobs(&game);
             // Resume in place (keeping peers and state) unless the folder or
             // the file selection changed; then add the torrent again.
-            if let Some(existing) = self.downloads.get(&game) {
+            if let Some(existing) = self.downloads.get_mut(&game) {
                 if existing.save_path == path
                     && selection_is_applied(&existing.handle, indices.as_deref())?
                 {
+                    if existing.pending.is_none() && existing.hold.is_none() {
+                        existing.hold = Some(enter(path, &existing.handle)?);
+                    }
                     existing.handle.resume()?;
                     for tracker in &trackers {
                         if let Err(e) = existing.handle.add_tracker(tracker) {
@@ -488,8 +613,10 @@ impl Engine {
                     return Ok(None);
                 }
             }
+            if let Some(old) = self.downloads.get_mut(&game) {
+                Self::stop(&self.session, old)?;
+            }
             if let Some(old) = self.downloads.remove(&game) {
-                old.handle.pause()?;
                 for entry in &mut self.pool {
                     if Rc::ptr_eq(&old.handle, &entry.handle) {
                         entry.delete_partfile = false;
@@ -499,20 +626,21 @@ impl Engine {
                 self.collect_handles();
             }
             self.session.limit(self.limit)?;
-            let handle = self.add(
-                magnet,
-                path,
-                seed,
-                indices.is_some(),
-                &trackers,
-                Some(&game),
-            )?;
+            let lookup = self.lookup.to_string_lossy().into_owned();
+            let handle = self.add(magnet, &lookup, true, false, &trackers, Some(&game), None)?;
             self.downloads.insert(
                 game.clone(),
                 Download {
                     handle: handle.clone(),
                     selected_size: None,
                     save_path: path.to_string(),
+                    pending: Some(Pending {
+                        magnet: magnet.to_string(),
+                        seed,
+                        selective: indices.is_some(),
+                        trackers,
+                    }),
+                    hold: None,
                 },
             );
             if let Some(indices) = indices {
@@ -597,6 +725,9 @@ impl Engine {
                 priorities,
                 activate,
             } => {
+                if (self.downloads.get(game)).is_some_and(|d| d.pending.is_some()) {
+                    return Ok(None);
+                }
                 if priorities.is_none() {
                     let (_, _, count) = job.handle.info()?;
                     let values = selection_priorities(indices, count)?;
@@ -626,6 +757,7 @@ impl Engine {
         }
     }
     fn poll(&mut self) {
+        self.place();
         let jobs = std::mem::take(&mut self.jobs);
         for mut job in jobs {
             match self.poll_job(&mut job) {

@@ -50,6 +50,7 @@ cmake -G Ninja -S "$bridge" -B "$work" \
 cmake --build "$work" --parallel
 ctest --test-dir "$work" --output-on-failure
 cmake --install "$work" --strip
+cp "$work/torrent_bridge_test" "$out/"
 
 # One section per license text, with the ports that share it.
 python3 -I - "$work/installed/$triplet/share" "$triplet" > "$out/THIRD_PARTY_NOTICES.txt" <<'PY'

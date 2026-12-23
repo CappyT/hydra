@@ -15,6 +15,7 @@ pub mod debrid;
 pub mod errors;
 pub mod extraction;
 pub mod filename;
+pub mod folder_hold;
 pub mod global_trackers;
 pub mod hosters;
 pub mod http;

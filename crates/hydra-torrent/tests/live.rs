@@ -1,0 +1,134 @@
+//! The engine with a peer on the loopback interface. See `tools/dev/matrix.sh`.
+
+#![cfg(target_os = "linux")]
+// the peer is a program of this repository
+#![allow(clippy::disallowed_methods)]
+
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use hydra_torrent::{set_folder_guard, Torrent};
+use serde_json::{json, Value};
+
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+static REFUSE: AtomicBool = AtomicBool::new(true);
+
+struct Hold;
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        HELD.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let begin = Instant::now();
+    while !ready() {
+        assert!(begin.elapsed() < Duration::from_secs(40), "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The files of `folder` that this process has open.
+fn open_files(folder: &Path) -> Vec<PathBuf> {
+    let files = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+    let targets = files.filter_map(|file| std::fs::read_link(file.path()).ok());
+    targets.filter(|file| file.starts_with(folder)).collect()
+}
+
+#[test]
+fn the_engine_holds_the_folder_while_it_works_there() {
+    let Some(peer) = std::env::var_os("HYDRA_TORRENT_PEER") else {
+        eprintln!("skipped: HYDRA_TORRENT_PEER is not set");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("hydra-engine-live-{}", std::process::id()));
+    let out = root.join("out");
+    std::fs::create_dir_all(root.join("seed/Game")).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let data: Vec<u8> = (0..3_000_000u32).flat_map(|n| n.to_le_bytes()).collect();
+    std::fs::write(root.join("seed/Game/data.bin"), &data).unwrap();
+    let mut peer = Command::new(peer)
+        .arg("seed")
+        .arg(root.join("seed"))
+        .arg("Game")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut magnet = String::new();
+    let mut lines = std::io::BufReader::new(peer.stdout.take().unwrap());
+    lines.read_line(&mut magnet).unwrap();
+
+    let place = out.clone();
+    set_folder_guard(move |base, name| {
+        assert_eq!((base, name), (place.as_path(), Path::new("Game")));
+        if ASKED.fetch_add(1, Ordering::SeqCst) == 0 {
+            assert!(!place.join("Game").exists(), "written before the question");
+        }
+        if REFUSE.load(Ordering::SeqCst) {
+            return Err("the game runs".into());
+        }
+        HELD.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Hold))
+    });
+    let engine = Torrent::start(0).unwrap();
+    let action = |name: &str, indices: Value| {
+        let params = json!({
+            "action": name, "game_id": "g", "url": magnet.trim(), "save_path": out,
+            "file_indices": indices, "metadata_timeout_ms": 30_000, "trackers": null,
+        });
+        engine.request("action", params)
+    };
+    let status = || engine.request("status", Value::Null).unwrap();
+    let held = || HELD.load(Ordering::SeqCst);
+
+    // a refusal ends the download, and nothing is written
+    action("start", Value::Null).unwrap();
+    let mut last = Value::Null;
+    wait_until("the refusal", || {
+        last = status();
+        last.get("error").is_some()
+    });
+    assert_eq!(last["error"], "the game runs");
+    assert!(status().is_null() && !out.join("Game").exists() && held() == 0);
+    let refused = action("start", json!([0]));
+    assert_eq!(refused, Err("the game runs".to_string()));
+
+    REFUSE.store(false, Ordering::SeqCst);
+    for (round, indices) in [Value::Null, json!([0])].into_iter().enumerate() {
+        action("start", indices.clone()).unwrap();
+        wait_until("the download", || status()["progress"] == 1.0);
+        assert_eq!(held(), 1, "round {round}");
+        action("pause", Value::Null).unwrap();
+        assert_eq!(held(), 0, "round {round}");
+        assert_eq!(open_files(&out.join("Game")), Vec::<PathBuf>::new());
+        assert_eq!(std::fs::read(out.join("Game/data.bin")).unwrap(), data);
+        // the folder is asked for again
+        let before = ASKED.load(Ordering::SeqCst);
+        action("start", indices).unwrap();
+        wait_until("the resume", || held() == 1);
+        assert_eq!(ASKED.load(Ordering::SeqCst), before + 1);
+        action("cancel", Value::Null).unwrap();
+        assert_eq!(held(), 0);
+        std::fs::remove_file(out.join("Game/data.bin")).unwrap();
+    }
+
+    std::fs::write(out.join("Game/data.bin"), &data).unwrap();
+    action("resume_seeding", Value::Null).unwrap();
+    wait_until("the seed", || {
+        let seeds = engine.request("seed_status", Value::Null).unwrap();
+        held() == 1 && seeds.as_array().is_some_and(|seeds| seeds.len() == 1)
+    });
+    action("pause_seeding", Value::Null).unwrap();
+    assert_eq!(held(), 0);
+    assert_eq!(open_files(&out.join("Game")), Vec::<PathBuf>::new());
+    engine.shutdown();
+    drop(peer.stdin.take());
+    peer.wait().unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}

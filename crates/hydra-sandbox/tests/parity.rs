@@ -235,6 +235,7 @@ fn interactive_profiles_are_identical() {
                     .collect(),
                 open: Vec::new(),
                 home_fd: None,
+                chdir: None,
                 resolver: None,
                 home: path(&options["homePersistDir"]),
                 machine_id: path(&options["machineIdFile"]),

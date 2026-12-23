@@ -11,6 +11,7 @@
 mod batches;
 mod disk;
 mod epic;
+#[cfg(target_os = "linux")]
 mod files;
 mod network;
 mod orchestrate;
@@ -655,7 +656,6 @@ impl Manager {
         if downloader == Downloader::Epic {
             return self.start_epic_download(download, &id);
         }
-        files::prepare(download).map_err(DlError::msg)?;
         if downloader == Downloader::Torrent {
             return self.start_torrent_download(download, &id);
         }

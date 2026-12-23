@@ -4,6 +4,8 @@
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <libtorrent/announce_entry.hpp>
+#include <libtorrent/alert_types.hpp>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -39,6 +41,8 @@ int ht_session_new(uint16_t port, ht_session** out) { return protect([&] {
   lt::settings_pack s;
   s.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:" + std::to_string(port));
   s.set_int(lt::settings_pack::min_reconnect_time, MIN_RECONNECT_SECONDS);
+  // ht_close_files waits for one of these
+  s.set_int(lt::settings_pack::alert_mask, lt::alert_category::storage);
   *out = new ht_session(s);
 }); }
 void ht_session_free(ht_session* p) { protect([&] { delete p; }); }
@@ -60,6 +64,9 @@ int ht_prepare(const char* magnet, const char* path, int seed, int selective, ht
   if (selective) p->value.flags |= lt::torrent_flags::default_dont_download;
   p->value.tracker_tiers.resize(p->value.trackers.size(), 0);
   *out = p.release();
+}); }
+int ht_params_info(ht_params* p, ht_handle* h) { return protect([&] {
+  p->value.ti = std::make_shared<lt::torrent_info>(*info(h));
 }); }
 void ht_params_free(ht_params* p) { protect([&] { delete p; }); }
 int ht_tracker_count(ht_params* p, int32_t* n) { return protect([&] { *n = int32_t(p->value.trackers.size()); }); }
@@ -84,6 +91,24 @@ int ht_remove(ht_session* s, ht_handle* h, int part) { return protect([&] {
 }); }
 int ht_pause(ht_handle* h) { return protect([&] {
   h->value.pause(); h->value.unset_flags(lt::torrent_flags::auto_managed);
+}); }
+int ht_close_files(ht_session* s, ht_handle* h, int32_t ms) { return protect([&] {
+  if (!h->value.is_valid() || !h->value.status().has_metadata) return;
+  auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  std::vector<lt::alert*> alerts;
+  // a full queue drops new alerts
+  s->value.pop_alerts(&alerts);
+  h->value.flush_cache();
+  for (;;) {
+    auto const left = end - std::chrono::steady_clock::now();
+    if (left <= left.zero()) throw std::runtime_error("files_still_open");
+    s->value.wait_for_alert(std::chrono::duration_cast<lt::time_duration>(left));
+    s->value.pop_alerts(&alerts);
+    for (auto* alert : alerts) {
+      auto* flushed = lt::alert_cast<lt::cache_flushed_alert>(alert);
+      if (flushed && flushed->handle == h->value) return;
+    }
+  }
 }); }
 int ht_resume(ht_handle* h) { return protect([&] {
   h->value.set_flags(lt::torrent_flags::auto_managed); h->value.resume();

@@ -33,6 +33,8 @@ extern "C" {
         out: *mut Raw,
     ) -> i32;
     fn ht_params_free(p: Raw);
+    fn ht_params_info(p: Raw, h: Raw) -> i32;
+    fn ht_close_files(s: Raw, h: Raw, ms: i32) -> i32;
     fn ht_tracker_count(p: Raw, count: *mut i32) -> i32;
     fn ht_tracker_get(p: Raw, index: i32, url: *mut *mut c_char, tier: *mut i32) -> i32;
     fn ht_tracker_append(p: Raw, url: *const c_char, tier: i32) -> i32;
@@ -114,6 +116,11 @@ impl Session {
         }
         Ok(Handle(p))
     }
+    /// Writes what is pending and closes the files of a paused torrent.
+    pub fn close_files(&self, handle: &Handle) -> Result<()> {
+        const LIMIT_MS: i32 = 10_000;
+        unsafe { check(ht_close_files(self.0, handle.0, LIMIT_MS)) }
+    }
     pub fn remove(&self, handle: &Handle, part: bool) -> Result<()> {
         unsafe { check(ht_remove(self.0, handle.0, part as i32)) }
     }
@@ -148,6 +155,10 @@ impl Params {
             }
         }
         Ok(result)
+    }
+    /// Adds the metadata of `handle`, so that it is not fetched again.
+    pub fn info(&self, handle: &Handle) -> Result<()> {
+        unsafe { check(ht_params_info(self.0, handle.0)) }
     }
     pub fn append_tracker(&self, url: &str, tier: i32) -> Result<()> {
         let url = text(url)?;

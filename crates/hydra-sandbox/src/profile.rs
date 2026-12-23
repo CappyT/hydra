@@ -112,6 +112,9 @@ pub struct Interactive {
     /// Descriptors of the checked folders and files, by their path. bwrap binds
     /// these and does not resolve the names again.
     pub open: Open,
+    /// The working folder. bwrap knows only the real path of its own one, which
+    /// is not in the sandbox when a link of the user leads there.
+    pub chdir: Option<PathBuf>,
     /// The resolver file of the host and its place, without an isolated network.
     pub resolver: Option<(PathBuf, PathBuf)>,
     /// Bound over the home folder. Without it the home is an empty tmpfs.
@@ -416,6 +419,13 @@ pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
     }
     if let (Some(runtime), Some(Audio::Filtered(socket))) = (runtime, &profile.audio) {
         args.bind("--ro-bind", socket, &runtime.join("pulse/native"));
+    }
+
+    let mut there = profile.read_write.iter().chain(&profile.read_only);
+    let chdir = profile.chdir.as_ref();
+    let chdir = chdir.filter(|dir| there.any(|path| dir.starts_with(path)) && present(dir));
+    if let Some(dir) = chdir {
+        args.add(["--chdir".as_ref(), dir.as_os_str()]);
     }
 
     args.add(["--"]);

@@ -23,6 +23,7 @@ use reqwest::{Client, Response, StatusCode};
 use tokio_util::sync::CancellationToken;
 
 use crate::filename;
+use crate::folder_hold;
 use crate::range_state::{self, RangeState};
 use crate::throttle::Throttle;
 
@@ -636,6 +637,17 @@ struct Inner {
     throttle: Arc<Throttle>,
     /// Serializes runs.
     run_lock: tokio::sync::Mutex<()>,
+    /// Keeps the games out of the folder of the file during a run.
+    hold: Mutex<Option<folder_hold::Hold>>,
+}
+
+/// Gives the folder free at the end of a run, also when the run is dropped.
+struct Release<'a>(&'a Inner);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        *self.0.hold.lock().unwrap() = None;
+    }
 }
 
 /// Downloads one file over HTTP. Cheap to clone; clones share the download.
@@ -663,6 +675,7 @@ impl HttpDownloader {
                 state: Mutex::new(State::default()),
                 throttle: Arc::new(Throttle::default()),
                 run_lock: tokio::sync::Mutex::new(()),
+                hold: Mutex::new(None),
             }),
         }
     }
@@ -678,6 +691,13 @@ impl HttpDownloader {
     /// Whether both handles are the same download.
     pub fn same(&self, other: &HttpDownloader) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
+    /// Before each access to the file `name` below `save_path`.
+    fn enter(&self, save_path: &Path, name: &str) -> Result<(), String> {
+        let hold = folder_hold::enter(save_path, Path::new(name))?;
+        *self.inner.hold.lock().unwrap() = Some(hold);
+        Ok(())
     }
 
     /// Runs until complete, paused, cancelled or failed.
@@ -700,6 +720,8 @@ impl HttpDownloader {
             let _ = throttle_reset;
         }
         self.inner.throttle.reset();
+        let _run = self.inner.run_lock.lock().await;
+        let _release = Release(&self.inner);
         if options.expected_size == Some(0) {
             let (file, _, _) = self.prepare_download_path(
                 &options.save_path,
@@ -712,7 +734,6 @@ impl HttpDownloader {
             std::fs::write(&file, b"").map_err(|e| e.to_string())?;
             return self.complete_download(&file);
         }
-        let _run = self.inner.run_lock.lock().await;
         self.start_with_retry().await
     }
 
@@ -1036,6 +1057,7 @@ impl HttpDownloader {
         let file = save_path.join(&name);
         s.output_file = Some(file.clone());
         std::fs::create_dir_all(save_path).map_err(|e| e.to_string())?;
+        self.enter(save_path, &name)?;
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -1231,7 +1253,7 @@ impl HttpDownloader {
                     used_fallback,
                     fresh,
                     &options,
-                );
+                )?;
                 self.persist_resource_identity(&actual)?;
                 if fresh {
                     std::fs::write(&actual, b"").map_err(|e| Fail::Other(e.to_string()))?;
@@ -1485,7 +1507,7 @@ impl HttpDownloader {
             used_fallback,
             !append,
             &options,
-        );
+        )?;
         let mut saved_prefix = if verify_prefix && skip_bytes > 0 {
             Some(File::open(&actual).map_err(|e| Fail::Other(e.to_string()))?)
         } else {
@@ -1613,10 +1635,10 @@ impl HttpDownloader {
         used_fallback: bool,
         fresh: bool,
         options: &Options,
-    ) -> PathBuf {
+    ) -> Result<PathBuf, Fail> {
         let mut s = self.lock();
         if !fresh || s.resolved_filename.is_some() {
-            return file.to_path_buf();
+            return Ok(file.to_path_buf());
         }
         let url_name = file
             .file_name()
@@ -1637,9 +1659,10 @@ impl HttpDownloader {
         s.output_file = Some(path.clone());
         if preserve {
             s.resolved_filename = Some(name);
-            return path;
+            return Ok(path);
         }
         if let Some(header_name) = header_name {
+            self.enter(save_path, &name).map_err(Fail::Other)?;
             if header_name != url_name {
                 log::info!(
                     "[JsHttpDownloader] Filename mismatch detected. URL-derived=\"{url_name}\" header-derived=\"{header_name}\""
@@ -1651,7 +1674,7 @@ impl HttpDownloader {
                 let _ = std::fs::create_dir_all(parent);
             }
             log::info!("[JsHttpDownloader] Using filename from Content-Disposition: {header_name}");
-            return path;
+            return Ok(path);
         }
         s.resolved_filename = Some(url_name);
         if used_fallback {
@@ -1659,7 +1682,7 @@ impl HttpDownloader {
                 "[JsHttpDownloader] Content-Disposition filename not found, using fallback filename"
             );
         }
-        file.to_path_buf()
+        Ok(file.to_path_buf())
     }
 
     fn complete_download(&self, file: &Path) -> Result<(), String> {
@@ -2031,7 +2054,11 @@ impl HttpDownloader {
             && let Some(options) = s.options.as_ref()
         {
             let file = options.save_path.join(&s.folder_name);
-            if file.exists() {
+            let hold = folder_hold::enter(&options.save_path, Path::new(&s.folder_name));
+            if let Err(error) = &hold {
+                log::error!("[JsHttpDownloader] The partial file stays: {error}");
+            }
+            if hold.is_ok() && file.exists() {
                 match std::fs::remove_file(&file) {
                     Ok(()) => {
                         range_state::remove(&file);

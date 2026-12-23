@@ -10,6 +10,7 @@ use rustix::fs::{self as rfs, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::error::{Result, SandboxError};
+use crate::grants;
 
 /// The host folders that the guard protects.
 #[derive(Debug, Clone)]
@@ -211,16 +212,23 @@ pub fn open(path: &Path, hostile: &[PathBuf]) -> Result<Opened> {
 }
 
 /// The real folders in which a link is not trusted: those of the library, those
-/// in the launcher state and `others`, which running sandboxes can write.
-pub fn hostile(dirs: &HostDirs, others: &[PathBuf]) -> Vec<PathBuf> {
-    let states = dirs.user_data.iter();
-    let own = states.flat_map(|state| LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)));
-    let known = dirs.games.iter().cloned().chain(own);
-    let known = known.filter_map(|path| canonical(&path).ok());
+/// that a sandbox ever got, those in the launcher state and `others`, which
+/// running sandboxes can write.
+pub fn hostile(dirs: &HostDirs, others: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut known = dirs.games.clone();
+    for state in &dirs.user_data {
+        known.extend(LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)));
+        known.extend(grants::all(state).map_err(|error| {
+            SandboxError::refused(format!("Cannot read the folders of the games: {error}"))
+        })?);
+    }
+    known.sort();
+    known.dedup();
+    let known = known.iter().filter_map(|path| canonical(path).ok());
     let mut all: Vec<PathBuf> = known.chain(others.iter().cloned()).collect();
     all.sort();
     all.dedup();
-    all
+    Ok(all)
 }
 
 /// Opens every folder that a sandbox gets read-write, and checks what it
@@ -231,10 +239,11 @@ pub fn open_writable(
     others: &[PathBuf],
     dirs: &HostDirs,
 ) -> Result<Vec<Opened>> {
-    let mut hostile = hostile(dirs, others);
+    let guard = Guard::new(dirs)?;
+    let mut hostile = hostile(dirs, others)?;
+    hostile.extend(writable.iter().filter_map(|(path, _)| canonical(path).ok()));
     for (path, _) in writable {
-        check(path, dirs)?;
-        hostile.extend(canonical(path));
+        guard.check(path, &hostile)?;
     }
     let mut opened = Vec::new();
     for (path, create) in writable {
@@ -246,7 +255,7 @@ pub fn open_writable(
             Err(error) if !create && error.kind() == io::ErrorKind::NotFound => continue,
             result => result.map_err(refused(path))?,
         };
-        check_real(&real, path, dirs)?;
+        guard.check_real(&real, path)?;
         opened.push(Opened {
             path: path.clone(),
             real,
@@ -259,9 +268,11 @@ pub fn open_writable(
 /// Opens a file of the user that the program may read, with the checks of a
 /// writable folder.
 pub fn open_readable(path: &Path, others: &[PathBuf], dirs: &HostDirs) -> Result<Opened> {
-    check(path, dirs)?;
-    let opened = open(path, &hostile(dirs, others))?;
-    check_real(&opened.real, path, dirs)?;
+    let guard = Guard::new(dirs)?;
+    let hostile = hostile(dirs, others)?;
+    guard.check(path, &hostile)?;
+    let opened = open(path, &hostile)?;
+    guard.check_real(&opened.real, path)?;
     Ok(opened)
 }
 
@@ -269,18 +280,14 @@ pub fn open_readable(path: &Path, others: &[PathBuf], dirs: &HostDirs) -> Result
 /// launcher state or an unknown hidden folder, also through a symlink. Refuses a
 /// link that a game of the library can have made too.
 pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
-    if !target.is_absolute() || target.as_os_str().as_encoded_bytes().contains(&0) {
-        return Err(SandboxError::refused("Sandbox paths must be absolute"));
-    }
-    // The kernel resolves "link/.." through the link and a lexical check does
-    // not, so the checked folder and the bound folder could differ.
-    if target.components().any(|part| part == Component::ParentDir) {
-        return Err(SandboxError::refused(format!(
-            "Sandbox refuses a path with '..': {}",
-            target.display()
-        )));
-    }
-    check_real(&resolve(target, &hostile(dirs, &[]))?, target, dirs)
+    Guard::new(dirs)?.check(target, &hostile(dirs, &[])?)
+}
+
+/// The folders that pass [`check`].
+pub fn allowed(folders: Vec<PathBuf>, dirs: &HostDirs) -> Result<Vec<PathBuf>> {
+    let (guard, hostile) = (Guard::new(dirs)?, hostile(dirs, &[])?);
+    let allowed = |folder: &PathBuf| guard.check(folder, &hostile).is_ok();
+    Ok(folders.into_iter().filter(allowed).collect())
 }
 
 fn real(path: &Path) -> Result<PathBuf> {
@@ -289,78 +296,127 @@ fn real(path: &Path) -> Result<PathBuf> {
     })
 }
 
-/// [`check`] for a path without links. `target` is its name for the message.
-fn check_real(candidate: &Path, target: &Path, dirs: &HostDirs) -> Result<()> {
-    let shown = target.display();
-    let refuse = |reason: &str| Err(SandboxError::refused(format!("{reason}: {shown}")));
-    if candidate.parent().is_none() {
-        return refuse("Sandbox refuses the filesystem root");
-    }
+/// The real protected folders, resolved once for many checks.
+struct Guard {
+    home: PathBuf,
+    states: Vec<PathBuf>,
+    run: PathBuf,
+    run_media: PathBuf,
+    system: Vec<PathBuf>,
+    broad: Vec<PathBuf>,
+    secrets: Vec<PathBuf>,
+    game_dirs: Vec<PathBuf>,
+    hidden_game_dirs: Vec<PathBuf>,
+}
 
-    let home = real(&dirs.home)?;
-    let states = dirs
-        .user_data
-        .iter()
-        .map(|dir| real(dir))
-        .collect::<Result<Vec<_>>>()?;
-    let run = real(Path::new("/run"))?;
-    // These trees hold the session and system buses, agent and display sockets
-    // and the roots of other processes.
-    let mut system = ["/proc", "/sys", "/dev"]
-        .iter()
-        .map(|tree| real(Path::new(tree)))
-        .collect::<Result<Vec<_>>>()?;
-    if let Some(runtime) = &dirs.runtime {
-        system.push(real(runtime)?);
-    }
-    if system.iter().any(|tree| candidate.starts_with(tree))
-        || (candidate.starts_with(&run) && !candidate.starts_with(real(Path::new(RUN_MEDIA))?))
-    {
-        return refuse("Sandbox refuses runtime or kernel path");
-    }
-
-    let mut broad = vec![home.clone(), real(Path::new("/tmp"))?, run];
-    broad.extend(system);
-    for state in &states {
-        broad.push(state.clone());
-        broad.extend(["sandbox-homes", "wine-prefixes", "Downloads"].map(|dir| state.join(dir)));
-    }
-    if broad.iter().any(|root| root.starts_with(candidate)) {
-        return refuse("Sandbox refuses broad host directory");
-    }
-
-    for secret in SECRETS {
-        let secret = real(&home.join(secret))?;
-        if candidate.starts_with(&secret) || secret.starts_with(candidate) {
-            return refuse("Sandbox refuses sensitive host path");
+impl Guard {
+    fn new(dirs: &HostDirs) -> Result<Guard> {
+        let home = real(&dirs.home)?;
+        let states = dirs
+            .user_data
+            .iter()
+            .map(|dir| real(dir))
+            .collect::<Result<Vec<_>>>()?;
+        let run = real(Path::new("/run"))?;
+        // These trees hold the session and system buses, agent and display sockets
+        // and the roots of other processes.
+        let mut system = ["/proc", "/sys", "/dev"]
+            .iter()
+            .map(|tree| real(Path::new(tree)))
+            .collect::<Result<Vec<_>>>()?;
+        if let Some(runtime) = &dirs.runtime {
+            system.push(real(runtime)?);
         }
+        let mut broad = vec![home.clone(), real(Path::new("/tmp"))?, run.clone()];
+        broad.extend(system.iter().cloned());
+        for state in &states {
+            broad.push(state.clone());
+            broad
+                .extend(["sandbox-homes", "wine-prefixes", "Downloads"].map(|dir| state.join(dir)));
+        }
+        let below_home = |names: &[&str]| -> Result<Vec<PathBuf>> {
+            names.iter().map(|name| real(&home.join(name))).collect()
+        };
+        let own = states.iter();
+        Ok(Guard {
+            run_media: real(Path::new(RUN_MEDIA))?,
+            secrets: below_home(&SECRETS)?,
+            hidden_game_dirs: below_home(&HIDDEN_HOME_GAME_DIRS)?,
+            game_dirs: own
+                .flat_map(|state| LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)))
+                .collect(),
+            home,
+            states,
+            run,
+            system,
+            broad,
+        })
     }
 
-    let game_dirs: Vec<PathBuf> = states
-        .iter()
-        .flat_map(|state| LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)))
-        .collect();
-    let is_game_dir = game_dirs.iter().any(|dir| candidate.starts_with(dir));
-    if !is_game_dir && states.iter().any(|state| candidate.starts_with(state)) {
-        return refuse("Sandbox refuses launcher state");
+    fn check(&self, target: &Path, hostile: &[PathBuf]) -> Result<()> {
+        if !target.is_absolute() || target.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err(SandboxError::refused("Sandbox paths must be absolute"));
+        }
+        // The kernel resolves "link/.." through the link and a lexical check does
+        // not, so the checked folder and the bound folder could differ.
+        if target.components().any(|part| part == Component::ParentDir) {
+            return Err(SandboxError::refused(format!(
+                "Sandbox refuses a path with '..': {}",
+                target.display()
+            )));
+        }
+        self.check_real(&resolve(target, hostile)?, target)
     }
 
-    // Hidden entries of the home hold shell, session and tool configuration
-    // where a writable bind could plant code. No list names them all.
-    let hidden = candidate
-        .strip_prefix(&home)
-        .ok()
-        .and_then(|rest| rest.components().next())
-        .is_some_and(|first| first.as_os_str().as_encoded_bytes().starts_with(b"."));
-    if hidden && !is_game_dir {
-        for dir in HIDDEN_HOME_GAME_DIRS {
-            if candidate.starts_with(real(&home.join(dir))?) {
-                return Ok(());
+    /// [`Guard::check`] for a path without links. `target` is its name for the
+    /// message.
+    fn check_real(&self, candidate: &Path, target: &Path) -> Result<()> {
+        let shown = target.display();
+        let refuse = |reason: &str| Err(SandboxError::refused(format!("{reason}: {shown}")));
+        if candidate.parent().is_none() {
+            return refuse("Sandbox refuses the filesystem root");
+        }
+
+        if self.system.iter().any(|tree| candidate.starts_with(tree))
+            || (candidate.starts_with(&self.run) && !candidate.starts_with(&self.run_media))
+        {
+            return refuse("Sandbox refuses runtime or kernel path");
+        }
+
+        if self.broad.iter().any(|root| root.starts_with(candidate)) {
+            return refuse("Sandbox refuses broad host directory");
+        }
+
+        for secret in &self.secrets {
+            if candidate.starts_with(secret) || secret.starts_with(candidate) {
+                return refuse("Sandbox refuses sensitive host path");
             }
         }
-        return refuse("Sandbox refuses hidden home path");
+
+        let is_game_dir = self.game_dirs.iter().any(|dir| candidate.starts_with(dir));
+        if !is_game_dir && self.states.iter().any(|state| candidate.starts_with(state)) {
+            return refuse("Sandbox refuses launcher state");
+        }
+
+        // Hidden entries of the home hold shell, session and tool configuration
+        // where a writable bind could plant code. No list names them all.
+        let hidden = candidate
+            .strip_prefix(&self.home)
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .is_some_and(|first| first.as_os_str().as_encoded_bytes().starts_with(b"."));
+        if hidden && !is_game_dir {
+            if self
+                .hidden_game_dirs
+                .iter()
+                .any(|dir| candidate.starts_with(dir))
+            {
+                return Ok(());
+            }
+            return refuse("Sandbox refuses hidden home path");
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

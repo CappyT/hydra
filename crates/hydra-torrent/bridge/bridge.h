@@ -36,6 +36,11 @@ HT_API int ht_add(ht_session*, ht_params*, ht_handle**);
 HT_API void ht_handle_free(ht_handle*);
 HT_API int ht_equal(ht_handle*, ht_handle*, int32_t*);
 HT_API int ht_remove(ht_session*, ht_handle*, int delete_partfile);
+/* Adds the metadata of another handle, so that it is not fetched again. */
+HT_API int ht_params_info(ht_params*, ht_handle*);
+/* Writes what is pending and closes the files of a paused torrent. An error
+   after `ms`: the files can still be open. */
+HT_API int ht_close_files(ht_session*, ht_handle*, int32_t ms);
 HT_API int ht_pause(ht_handle*);
 HT_API int ht_resume(ht_handle*);
 HT_API int ht_download_mode(ht_handle*, int selective);

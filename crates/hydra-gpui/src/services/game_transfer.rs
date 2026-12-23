@@ -206,6 +206,10 @@ fn run(
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .map(Duration::from_millis);
+    // the game can have left links in the folder that moves
+    #[cfg(target_os = "linux")]
+    hydra_launch::contain::remember(vec![target_root.clone()])
+        .map_err(|error| Failure::Other(error.to_string()))?;
     let moved = Mover::new(size, cancel, &reporter)
         .throttle(throttle)
         .move_game(&game_root, &target_root);

@@ -80,7 +80,7 @@ The crate differs from the reference in how it mounts folders, because the revie
 
 - Folders that the program names or can write are mounted before the system folders. A link that a game leaves in its own home can move a mount, and the later system mounts cover it. `/tmp` and `/run` are new after that, so a folder below them is mounted last.
 - The launcher opens each writable folder once, checks the open folder and gives bwrap the descriptor. A check by name leaves time for a swap. A descriptor without a bind would stay open in the program, so the start counts them, and the last script refuses any other open descriptor.
-- A link in a folder of any game in the library must stay in that folder. The game that made the link does not have to run at that time. The cost: a link that the user made there to another disk is refused too.
+- A link in a folder of any game in the library must stay in that folder. The game that made the link does not have to run at that time. The launcher keeps a list of every folder that a sandbox ever got, because the library records change and the link stays. The cost: a link that the user made there to another disk is refused too.
 - bwrap 0.12 or later is required. Older versions follow a link in the place of a mount out of the sandbox.
 - Of the resolver folders only the file goes in, because the folder of systemd-resolved holds a socket of that daemon.
 
@@ -161,7 +161,7 @@ One module opens files below a folder with `openat2` and `RESOLVE_BENEATH | RESO
 
 The first task of this part is an inventory of every launcher access to game folders, prefixes, sandbox homes and folders of recompiled ports. Known users are the achievement readers, configuration and trophies of recompiled ports, ROM choice, registry files of a prefix, the executable bit of a game, and save restore.
 
-The download engines work by path and cannot use this module. They never work on a folder that a running sandbox can write: a download refuses to start then, a program refuses to start during its download, and seeds stop until the sandbox ends.
+The download engines work by path and cannot use this module. An engine holds the folder from before it opens the first file until its last file is closed, and no sandbox that can write there runs in that time: a download refuses to start beside such a program, the program refuses to start during the download, and seeds stop until the sandbox ends. A torrent has no known folder before its metadata arrives, so the engine fetches the metadata in a private folder and in upload mode, then asks for the hold.
 
 The sweep that removes escaping links after an extraction is kept in addition, because 7-Zip and ROM tools write by path.
 

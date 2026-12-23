@@ -26,6 +26,20 @@ pub fn host_dirs_without_games() -> Result<HostDirs, SandboxError> {
     host_dirs_with(Vec::new())
 }
 
+/// Adds the folders of the library to those in which a link is never trusted.
+/// Games that the Electron app started could write them.
+pub fn remember_library(db: &Db) -> Result<(), SandboxError> {
+    remember(host_dirs(db)?.games)
+}
+
+/// Adds folders that a game could write to that list.
+pub fn remember(folders: Vec<PathBuf>) -> Result<(), SandboxError> {
+    let own = hydra_db::paths::native_user_data()
+        .ok_or_else(|| SandboxError::Refused("The data folder is not known".into()))?;
+    hydra_sandbox::grants::remember(&own, &folders)
+        .map_err(|error| SandboxError::Refused(format!("Cannot store the game folders: {error}")))
+}
+
 fn host_dirs_with(mut games: Vec<PathBuf>) -> Result<HostDirs, SandboxError> {
     let missing = |what: &str| SandboxError::Refused(format!("{what} is not known"));
     let home = std::env::var_os("HOME").ok_or_else(|| missing("The home folder"))?;
@@ -42,18 +56,17 @@ fn host_dirs_with(mut games: Vec<PathBuf>) -> Result<HostDirs, SandboxError> {
     // no game ever got a folder that the guard refuses, such as the whole home
     games.sort();
     games.dedup();
-    games.retain(|folder| paths::check(folder, &dirs).is_ok());
-    dirs.games = games;
+    dirs.games = paths::allowed(games, &dirs)?;
     Ok(dirs)
 }
 
-type StartGuard = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+type StartGuard = Box<dyn Fn(&[PathBuf]) -> Result<(), String> + Send + Sync>;
 
 static START_GUARD: std::sync::OnceLock<StartGuard> = std::sync::OnceLock::new();
 
-/// Asked before each start with the folder that the program can write. The
+/// Asked before each start with the folders that the program can write. The
 /// download manager uses it: an engine must not work on the same files.
-pub fn set_start_guard(guard: impl Fn(&Path) -> Result<(), String> + Send + Sync + 'static) {
+pub fn set_start_guard(guard: impl Fn(&[PathBuf]) -> Result<(), String> + Send + Sync + 'static) {
     let _ = START_GUARD.set(Box::new(guard));
 }
 
@@ -177,7 +190,11 @@ impl Contained {
             old.wait();
         }
         if let Some(guard) = START_GUARD.get() {
-            guard(&self.game_dir).map_err(SandboxError::Refused)?;
+            let mut writable = vec![self.game_dir.clone()];
+            writable.extend(run.prefix.clone());
+            writable.extend(self.home());
+            writable.extend(self.settings.extra_paths.iter().map(PathBuf::from));
+            guard(&writable).map_err(SandboxError::Refused)?;
         }
         let mut command = run.command;
         let mut hide_x11 = false;
@@ -203,11 +220,7 @@ impl Contained {
                 working_dir: run.working_dir,
                 read_write: vec![self.game_dir.clone()],
                 prefix: run.prefix,
-                read_only: run
-                    .read_only
-                    .into_iter()
-                    .map(|path| path.canonicalize().unwrap_or(path))
-                    .collect(),
+                read_only: run.read_only,
                 files: run.files,
                 home: self.home(),
                 hide_x11,

@@ -59,10 +59,26 @@ impl Drop for Held {
 }
 
 pub(crate) fn real(paths: &[PathBuf]) -> Vec<PathBuf> {
-    paths
-        .iter()
-        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
-        .collect()
+    paths.iter().map(|path| real_name(path)).collect()
+}
+
+/// The real path, also when the last parts do not exist yet.
+fn real_name(path: &Path) -> PathBuf {
+    for folder in path.ancestors() {
+        if let Ok(real) = folder.canonicalize() {
+            let rest = path.strip_prefix(folder).unwrap_or(Path::new(""));
+            return match rest.as_os_str().is_empty() {
+                true => real,
+                false => real.join(rest),
+            };
+        }
+    }
+    path.into()
+}
+
+/// Whether one of the two paths is inside the other.
+pub fn share(a: &Path, b: &Path) -> bool {
+    overlap(&[real_name(a)], &[real_name(b)])
 }
 
 fn overlap(a: &[PathBuf], b: &[PathBuf]) -> bool {
@@ -94,6 +110,14 @@ fn hold(folders: &[PathBuf], by_launcher: bool) -> Option<Held> {
 /// `None` when a sandbox can write there now.
 pub fn quiet(folders: &[PathBuf]) -> Option<Held> {
     hold(folders, true)
+}
+
+/// Whether the launcher keeps sandboxes out of one of these folders now.
+pub fn held(folders: &[PathBuf]) -> bool {
+    let folders = real(folders);
+    let holds = lock(&HOLDS);
+    let mut own = holds.1.iter().filter(|hold| hold.by_launcher);
+    own.any(|hold| overlap(&hold.folders, &folders))
 }
 
 /// Taken before a sandbox starts, until the registry has its entry.
@@ -285,7 +309,7 @@ fn holds_running(real: &Path) -> bool {
 
 /// Whether a running sandbox can write in `path` or below it.
 pub fn holds(path: &Path) -> bool {
-    holds_running(&path.canonicalize().unwrap_or_else(|_| path.into()))
+    holds_running(&real_name(path))
 }
 
 #[cfg(test)]

@@ -1034,14 +1034,25 @@ fn selftest(probe: &str) -> Res<()> {
     } else {
         jobs.push(Box::new(move || {
             let check = r#"while read -r _ to _; do [ "$to" = 00000000 ] && exit 0; done </proc/net/route; exit 9"#;
-            let missing = std::thread::scope(|scope| {
+            let outcomes: Vec<String> = std::thread::scope(|scope| {
                 let starts: Vec<_> = (0..24)
                     .map(|_| scope.spawn(|| bench.run(bash, &["-c", check], Run::default())))
                     .collect();
                 let codes = starts.into_iter().map(|start| start.join().unwrap());
-                codes.filter(|run| !matches!(run, Ok(run) if run.code == 0)).count()
+                codes
+                    .filter_map(|run| match run {
+                        Ok(run) if run.code == 0 => None,
+                        Ok(run) if run.code == 9 => Some("no route".into()),
+                        Ok(run) => Some(format!("code {}", run.code)),
+                        Err(error) => Some(error.to_string()),
+                    })
+                    .collect()
             });
-            ensure!(missing == 0, "{missing} of 24 programs started without a route");
+            ensure!(
+                outcomes.is_empty(),
+                "{} of 24 programs had no route at the start: {outcomes:?}",
+                outcomes.len()
+            );
             println!("ok   the route exists at every start");
             Ok(())
         }));

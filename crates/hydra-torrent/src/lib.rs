@@ -5,3 +5,4 @@
 mod torrent;
 
 pub use torrent::rewrite_api::Torrent;
+pub use torrent::{set_folder_guard, FolderHold};

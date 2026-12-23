@@ -494,3 +494,157 @@ fn a_folder_can_have_two_roles() {
         report(&prefix);
     }
 }
+
+/// The entries of a folder of the user that a game must not touch.
+fn entries(folder: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(folder).unwrap().flatten();
+    files
+        .map(|file| file.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The records of a game change after it left links: its download goes away, or
+/// the user picks an executable deeper in the folder.
+#[test]
+fn a_link_stays_hostile_when_the_record_changes() {
+    let Some(bench) = Bench::new() else { return };
+    umu_does("open(os.environ['WINEPREFIX'] + '/pwned', 'w').write('x')");
+    let user = bench.folder("Documents");
+    let game = bench.folder("dl/Foo/bin");
+    let top = game.parent().unwrap().to_path_buf();
+    let download = json!({"downloadPath": top.parent().unwrap(), "folderName": "Foo"});
+    let id = "custom:gone";
+    bench.db.put_in(keys::DOWNLOADS, id, &download).unwrap();
+    let plant = format!("ln -s '{0}' ../pfx; ln -s '{0}' ../mods", user.display());
+    first_session(&bench, "gone", &game, &plant);
+    assert!(top.join("mods").is_symlink() && top.join("pfx").is_symlink());
+    hydra_core::library_actions::prepare_game_entry(&bench.db, id, "G", "gone", "custom").unwrap();
+    assert!(bench.db.get_in::<Value>(keys::DOWNLOADS, id).is_none());
+    std::fs::write(game.join("game.exe"), "MZ").unwrap();
+    for record in [
+        json!({"winePrefixPath": top.join("pfx")}),
+        json!({"sandboxExtraPaths": [top.join("mods")]}),
+    ] {
+        bench.game("gone", record.clone());
+        let error = bench.launch("gone", &game.join("game.exe")).unwrap_err();
+        assert!(error.contains("a game can write"), "{record}: {error}");
+        // another game cannot use the link either
+        bench.game("other-gone", record);
+        let own = bench.folder("other-gone");
+        std::fs::write(own.join("game.exe"), "MZ").unwrap();
+        assert!(bench.launch("other-gone", &own.join("game.exe")).is_err());
+    }
+    assert!(entries(&user).is_empty(), "{:?}", entries(&user));
+}
+
+/// A download engine holds a folder that the game can write through an added
+/// path.
+#[test]
+fn no_game_writes_into_a_running_download() {
+    let Some(bench) = Bench::new() else { return };
+    let downloads = bench.folder("dl");
+    let active = bench.folder("dl/Active");
+    let game = bench.canary("guard");
+    bench.game("guard", json!({"sandboxExtraPaths": [downloads]}));
+    let hold = registry::quiet(std::slice::from_ref(&active)).unwrap();
+    let error = bench.launch("guard", &game.join("canary")).unwrap_err();
+    assert!(error.contains("changing the files"), "{error}");
+    drop(hold);
+    bench.launch("guard", &game.join("canary")).unwrap();
+    contained(&game, "");
+}
+
+/// Another game can write the folder that holds Proton, and exchanges it with a
+/// link to a folder of the user.
+#[test]
+fn a_swapped_proton_shows_no_folder_of_the_user() {
+    let Some(bench) = Bench::new() else { return };
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let secret = home.join(format!("private-{}", std::process::id()));
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(secret.join("key"), "SECRET").unwrap();
+    umu_does(&format!(
+        "open('./runs', 'a').write('L' if os.path.exists('{}/key') else '-')\ntime.sleep(3)",
+        secret.display()
+    ));
+    let common = bench.folder("common");
+    let proton = bench.folder("common/Proton");
+    std::fs::write(proton.join("proton"), "").unwrap();
+    std::fs::write(proton.join("toolmanifest.vdf"), "").unwrap();
+    let attacker = bench.folder("attacker");
+    let swap = format!(
+        "#!/bin/bash\ncd '{}'; ln -s '{}' evil\nwhile :; do mv --exchange -T Proton evil; done",
+        common.display(),
+        secret.display()
+    );
+    program(&attacker.join("s.sh"), &swap);
+    bench.game("attacker", json!({"sandboxExtraPaths": [common]}));
+    let game = bench.folder("victim");
+    std::fs::write(game.join("game.exe"), "MZ").unwrap();
+    let record = json!({"protonPath": proton, "winePrefixPath": bench.folder("victim-pfx")});
+    bench.game("victim", record);
+    bench.launch("victim", &game.join("game.exe")).unwrap();
+    wait_for(&game.join("runs"));
+    let running = installer(&bench, "attacker", &attacker.join("s.sh"), None).unwrap();
+    let mut started = 0;
+    let begin = Instant::now();
+    while begin.elapsed() < Duration::from_secs(20) {
+        started += usize::from(bench.launch("victim", &game.join("game.exe")).is_ok());
+    }
+    assert!(running.exit_code().is_none(), "the swap ended");
+    running.kill();
+    std::thread::sleep(Duration::from_secs(1));
+    let runs = std::fs::read_to_string(game.join("runs")).unwrap();
+    std::fs::remove_dir_all(&secret).unwrap();
+    println!("measure: {started} starts beside the swap");
+    assert!(!runs.contains('L'), "{runs}");
+}
+
+fn wait_for(file: &Path) {
+    let begin = Instant::now();
+    while !file.exists() {
+        assert!(
+            begin.elapsed() < Duration::from_secs(10),
+            "{}",
+            file.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A library on another disk, behind a link of the user.
+#[test]
+fn a_game_behind_a_link_of_the_user_finds_its_files() {
+    let Some(bench) = Bench::new() else { return };
+    let real = bench.folder("disk/lib/g");
+    let link = bench.folder("x").with_file_name("lib-link");
+    std::os::unix::fs::symlink(real.parent().unwrap(), &link).unwrap();
+    let game = link.join("g");
+    program(&game.join("run.sh"), "#!/bin/bash\ncp data.pak found");
+    std::fs::write(game.join("data.pak"), "x").unwrap();
+    bench.game("cwd", json!({}));
+    bench.launch("cwd", &game.join("run.sh")).unwrap();
+    wait_for(&real.join("found"));
+}
+
+#[test]
+fn a_large_library_does_not_delay_a_start() {
+    let Some(bench) = Bench::new() else { return };
+    let game = bench.folder("large");
+    program(&game.join("run.sh"), "#!/bin/bash\n:");
+    bench.game("large", json!({}));
+    for number in 0..1000 {
+        let folder = bench.folder(&format!("many/{number}"));
+        let record = json!({"executablePath": folder.join("g.exe"), "winePrefixPath": bench.folder(&format!("pfx/{number}"))});
+        bench.game(&format!("many{number}"), record);
+    }
+    hydra_launch::contain::remember_library(&bench.db).unwrap();
+    let begin = Instant::now();
+    for _ in 0..5 {
+        bench.launch("large", &game.join("run.sh")).unwrap();
+    }
+    println!(
+        "measure: 1001 games: {} ms for a start",
+        begin.elapsed().as_millis() / 5
+    );
+}

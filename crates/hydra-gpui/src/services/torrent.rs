@@ -40,6 +40,10 @@ impl Engine {
         if let Some(engine) = slot.as_ref() {
             return Ok(engine.clone());
         }
+        hydra_torrent::set_folder_guard(|base, name| {
+            let hold = hydra_downloads::folder_hold::enter(base, name)?;
+            Ok(Box::new(hold))
+        });
         let engine = Arc::new(hydra_torrent::Torrent::start(DEFAULT_TORRENT_PORT)?);
         log::info!("[TorrentService] started on port {DEFAULT_TORRENT_PORT}");
         *slot = Some(engine.clone());
