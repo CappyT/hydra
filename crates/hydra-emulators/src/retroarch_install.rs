@@ -68,15 +68,14 @@ pub fn parse_stable_versions(html: &str) -> Vec<String> {
 }
 
 fn latest_stable_version(client: &reqwest::blocking::Client) -> Option<String> {
-    let html = client
+    let answer = client
         .get(format!("{BUILDBOT_BASE}/stable/"))
         .header("User-Agent", "HydraLauncher")
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .ok()
-        .filter(|r| r.status().is_success())?
-        .text()
-        .ok()?;
+        .filter(|r| r.status().is_success())?;
+    let html = hydra_http::text(answer).ok()?;
     parse_stable_versions(&html).pop()
 }
 

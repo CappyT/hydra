@@ -451,7 +451,8 @@ fn compatibility_table(cache: &Path) -> Vec<(String, Vec<String>)> {
             .timeout(Duration::from_secs(10))
             .send()
             .and_then(|r| r.error_for_status())
-            .and_then(|r| r.text())
+            .map_err(|e| e.to_string())
+            .and_then(hydra_http::text)
             .ok()
     });
     if let Some(readme) = fetched {

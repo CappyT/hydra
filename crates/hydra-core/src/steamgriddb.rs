@@ -45,7 +45,7 @@ fn get(
         .send()
         .map_err(|e| network(e.without_url().to_string()))?;
     let status = response.status().as_u16();
-    Ok((status, response.json().unwrap_or(Value::Null)))
+    Ok((status, hydra_http::json(response).unwrap_or(Value::Null)))
 }
 
 /// `steam/<app id>`, or `game/<id>` of the first game with the stored title.

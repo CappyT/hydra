@@ -24,6 +24,8 @@ pub const REDISTRIBUTABLES: [&str; 6] = [
     "xnafx40_redist.msi",
     "VisualCppRedist_AIO_x86_x64.exe",
 ];
+/// The DirectX runtime has 96 MB.
+const MAX_REDIST_BYTES: u64 = 256 << 20;
 const DOWNLOAD_BASE: &str =
     "https://github.com/hydralauncher/hydra-common-redist/raw/refs/heads/main/";
 /// How long install.bat gets.
@@ -137,7 +139,8 @@ pub fn download(dir: &Path) -> Result<(), String> {
             .get(format!("{DOWNLOAD_BASE}{redist}"))
             .send()
             .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
+            .map_err(|e| e.to_string())
+            .and_then(|r| hydra_http::bytes_up_to(r, MAX_REDIST_BYTES))
             .map_err(|e| format!("{redist}: {e}"))?;
         std::fs::write(&path, &bytes).map_err(|e| format!("{redist}: {e}"))?;
         log::info!("Downloaded {redist} successfully");

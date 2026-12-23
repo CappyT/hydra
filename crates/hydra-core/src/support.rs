@@ -985,9 +985,7 @@ impl Client {
             .send()
             .map_err(|e| SupportError::Network(e.to_string()))?;
         let status = response.status().as_u16();
-        let text = response
-            .text()
-            .map_err(|e| SupportError::Network(e.to_string()))?;
+        let text = hydra_http::text(response).map_err(SupportError::Network)?;
         if !(200..300).contains(&status) {
             return Err(SupportError::Status(status, cut(text, ERROR_BODY_LIMIT)));
         }

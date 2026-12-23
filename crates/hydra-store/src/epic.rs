@@ -68,7 +68,7 @@ fn graphql(
             response.status().as_u16()
         ));
     }
-    let body: Value = response.json().map_err(|e| e.to_string())?;
+    let body: Value = hydra_http::json(response)?;
     match body.get("data") {
         Some(data) if body.get("errors").is_none_or(Value::is_null) && !data.is_null() => {
             Ok(data.clone())

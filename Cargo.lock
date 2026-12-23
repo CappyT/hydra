@@ -3732,6 +3732,7 @@ dependencies = [
  "hydra-analytics",
  "hydra-core",
  "hydra-db",
+ "hydra-http",
  "indexmap",
  "known-folders",
  "log",
@@ -3764,6 +3765,7 @@ dependencies = [
  "flate2",
  "hydra-anim",
  "hydra-db",
+ "hydra-http",
  "hydra-sandbox",
  "icu_collator",
  "icu_locale_core",
@@ -3844,6 +3846,7 @@ dependencies = [
  "hydra-cloud-save",
  "hydra-core",
  "hydra-db",
+ "hydra-http",
  "hydra-launch",
  "hydra-safe-storage",
  "hydra-sandbox",
@@ -3874,6 +3877,7 @@ dependencies = [
  "dunce",
  "hydra-core",
  "hydra-db",
+ "hydra-http",
  "icu_collator",
  "libc",
  "log",
@@ -3928,6 +3932,7 @@ dependencies = [
  "hydra-emulators",
  "hydra-epic",
  "hydra-gamepad",
+ "hydra-http",
  "hydra-i18n",
  "hydra-launch",
  "hydra-local-save",
@@ -3991,6 +3996,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hydra-http"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hydra-i18n"
 version = "0.1.0"
 dependencies = [
@@ -4011,6 +4025,7 @@ dependencies = [
  "hydra-capture",
  "hydra-core",
  "hydra-db",
+ "hydra-http",
  "hydra-overlay-host",
  "hydra-sandbox",
  "libc",
@@ -4149,6 +4164,7 @@ name = "hydra-store"
 version = "0.1.0"
 dependencies = [
  "dom_query",
+ "hydra-http",
  "pulldown-cmark",
  "reqwest",
  "rustls",
@@ -4167,6 +4183,7 @@ dependencies = [
  "dom_query",
  "flate2",
  "hydra-db",
+ "hydra-http",
  "log",
  "reqwest",
  "serde",
@@ -4192,6 +4209,7 @@ dependencies = [
  "base64",
  "chrono",
  "hydra-core",
+ "hydra-http",
  "libc",
  "log",
  "reqwest",

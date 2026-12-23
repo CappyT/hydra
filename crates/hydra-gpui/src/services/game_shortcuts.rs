@@ -465,15 +465,15 @@ fn write_icon(path: &Path, sources: &[Option<String>]) -> Option<PathBuf> {
     let path = path.to_path_buf();
     for url in valid {
         let bytes = if let Some(local) = url.strip_prefix("local:") {
-            std::fs::read(local).ok()
+            hydra_core::achievement_formats::read(std::path::Path::new(local)).ok()
         } else {
             hydra_store::http_client()
                 .get(url.as_str())
                 .send()
                 .and_then(|r| r.error_for_status())
-                .and_then(|r| r.bytes())
+                .map_err(|e| e.to_string())
+                .and_then(hydra_http::bytes)
                 .ok()
-                .map(|b| b.to_vec())
         };
         let Some(bytes) = bytes else { continue };
         if url.to_lowercase().ends_with(".ico") {

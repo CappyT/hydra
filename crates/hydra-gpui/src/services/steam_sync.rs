@@ -235,9 +235,7 @@ fn request_store_direct(
     let content_type = header("content-type");
     let retry_after = header("retry-after");
     let error_message = header("x-error_message");
-    let bytes = response
-        .bytes()
-        .map_err(|error| SteamError::Other(error.without_url().to_string()))?;
+    let bytes = hydra_http::bytes(response).map_err(SteamError::Other)?;
     Ok(StoreReply {
         status,
         result,
@@ -529,9 +527,7 @@ impl SteamAccess for Steam {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok()),
         );
-        let body = response
-            .text()
-            .map_err(|e| SteamError::Other(e.to_string()))?;
+        let body = hydra_http::text(response).map_err(SteamError::Other)?;
         Ok(CommunityPage {
             status,
             body,

@@ -385,9 +385,9 @@ pub fn fetch_progress(
     http.get(url)
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.json::<Value>())
         // the URL carries the key: keep it out of the logs
         .map_err(|e| e.without_url().to_string())
+        .and_then(hydra_http::json)
 }
 
 /// The user's souvenirs for the game (errors: none).

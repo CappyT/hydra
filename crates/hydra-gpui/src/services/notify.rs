@@ -90,18 +90,14 @@ fn transcode(bytes: &[u8], name: &str) -> Option<PathBuf> {
 /// Blocking, so call it off the UI thread.
 pub(crate) fn icon_for(url: &str) -> Option<PathBuf> {
     if let Some(local) = url.strip_prefix("local:") {
-        let bytes = std::fs::read(local).ok()?;
+        let bytes = hydra_core::achievement_formats::read(std::path::Path::new(local)).ok()?;
         return transcode(&bytes, url);
     }
     if !url.starts_with("http") {
         return None;
     }
-    let bytes = reqwest::blocking::get(url)
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .bytes()
-        .ok()?;
+    let answer = reqwest::blocking::get(url).ok()?.error_for_status().ok()?;
+    let bytes = hydra_http::bytes(answer).ok()?;
     transcode(&bytes, url)
 }
 

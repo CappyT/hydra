@@ -22,12 +22,8 @@ pub fn fetch(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>, S
     if !response.status().is_success() {
         return Err(format!("{url}: HTTP {}", response.status().as_u16()));
     }
-    let bytes = response.bytes().map_err(|e| format!("{url}: {e}"))?;
     // the info files are a few hundred bytes; refuse anything absurd
-    if bytes.len() > 1 << 20 {
-        return Err(format!("{url}: {} bytes is too large", bytes.len()));
-    }
-    Ok(bytes.to_vec())
+    hydra_http::bytes_up_to(response, 1 << 20).map_err(|e| format!("{url}: {e}"))
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]

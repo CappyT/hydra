@@ -361,8 +361,8 @@ fn fetch_releases(url: &str) -> Result<Vec<Release>, String> {
         .timeout(Duration::from_secs(20))
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.text())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+        .and_then(hydra_http::text)?;
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     Ok(changelog::parse_releases(&value))
 }

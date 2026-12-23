@@ -330,8 +330,8 @@ fn run_check() {
             .header("Accept", "application/vnd.github+json")
             .send()
             .and_then(|r| r.error_for_status())
-            .and_then(|r| r.json())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())
+            .and_then(hydra_http::json)?;
         let release =
             parse_release(&payload).filter(|r| compare_versions(&r.version, &current).is_gt());
         let Some(release) = release else {

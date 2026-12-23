@@ -42,7 +42,7 @@ fn link_slot() -> &'static tokio::sync::Mutex<Option<Instant>> {
 /// Parses a response: an error status becomes Http with the body.
 async fn read(response: reqwest::Response) -> DlResult<(u16, Value)> {
     let status = response.status().as_u16();
-    let text = response.text().await?;
+    let text = crate::hosters::page_text(response).await?;
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok((status, body))
 }

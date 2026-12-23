@@ -618,12 +618,8 @@ pub fn latest_remote(
             Ok(())
         },
     )?;
-    let bytes = response
-        .bytes()
+    let bytes = hydra_http::bytes_up_to(response, MAX_RESPONSE_BYTES as u64)
         .map_err(|_| EpicError::new("save-sync-failed"))?;
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return err("save-sync-failed");
-    }
     cancel.check()?;
     let input: Value =
         serde_json::from_slice(&bytes).map_err(|_| EpicError::new("save-sync-failed"))?;

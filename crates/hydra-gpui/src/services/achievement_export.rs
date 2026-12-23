@@ -254,7 +254,6 @@ fn fetch_icon(url: &str) -> Result<Vec<u8>, String> {
         .timeout(metadata::ICON_REQUEST_TIMEOUT)
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.bytes())
-        .map(|b| b.to_vec())
         .map_err(|e| e.to_string())
+        .and_then(hydra_http::bytes)
 }

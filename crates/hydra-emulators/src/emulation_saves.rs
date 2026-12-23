@@ -283,10 +283,7 @@ pub fn download_bytes(
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| Error::Other(e.to_string()))?;
-    response
-        .bytes()
-        .map(|b| b.to_vec())
-        .map_err(|e| Error::Other(e.to_string()))
+    hydra_http::bytes(response).map_err(Error::Other)
 }
 
 pub fn delete(api: &HydraApi, db: &Db, id: &str) -> Result<(), Error> {

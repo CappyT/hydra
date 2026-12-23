@@ -131,9 +131,9 @@ async fn download_manifest(source_url: &str) -> Result<String> {
         .error_for_status()
         .with_context(|| format!("Cloud save manifest request failed for {source_url}"))?;
 
-    response
-        .text()
+    hydra_http::text_async(response)
         .await
+        .map_err(anyhow::Error::msg)
         .with_context(|| format!("Failed to read cloud save manifest body from {source_url}"))
 }
 

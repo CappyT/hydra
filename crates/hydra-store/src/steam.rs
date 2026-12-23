@@ -152,7 +152,8 @@ pub fn app_details(
         .get(&url)
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.json())
+        .map_err(|e| e.to_string())
+        .and_then(hydra_http::json)
         .map_err(|e| format!("appdetails {app_id}: {e}"))?;
     Ok(parse_app_details(&body, app_id))
 }
@@ -317,14 +318,8 @@ pub fn hydra_assets(client: &Client, api_url: &str, shop: &str, object_id: &str)
         "{}/games/{shop}/{object_id}/assets",
         api_url.trim_end_matches('/')
     );
-    let body: Value = client
-        .get(url)
-        .send()
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json()
-        .ok()?;
+    let answer = client.get(url).send().ok()?.error_for_status().ok()?;
+    let body: Value = hydra_http::json(answer).ok()?;
     let field = |key: &str| {
         body.get(key)
             .and_then(Value::as_str)

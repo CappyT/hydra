@@ -81,9 +81,9 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
         .get(url)
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.bytes())
+        .map_err(|e| e.to_string())
+        .and_then(hydra_http::bytes)
         .ok()
-        .map(|b| b.to_vec())
 }
 
 /// `~/.local/share/Steam`, for the shortcut's Wine prefix (the fixture in

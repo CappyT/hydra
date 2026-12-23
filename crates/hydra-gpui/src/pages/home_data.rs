@@ -77,7 +77,8 @@ pub fn steam250_list() -> Vec<(String, String)> {
         let Ok(body) = client
             .get(format!("https://steam250.com{path}"))
             .send()
-            .and_then(|r| r.text())
+            .map_err(|e| e.to_string())
+            .and_then(hydra_http::text)
         else {
             continue;
         };

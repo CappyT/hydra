@@ -56,7 +56,8 @@ pub fn connect(
         return Err(invalid);
     }
     let answer = answer.error_for_status().map_err(failed)?;
-    let profile: Value = answer.json().map_err(failed)?;
+    let profile: Value =
+        hydra_http::json(answer).map_err(|_| "retroachievements-validation-failed")?;
     if !profile["User"].is_string() {
         return Err(invalid);
     }

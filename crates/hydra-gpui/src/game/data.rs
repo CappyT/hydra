@@ -97,7 +97,8 @@ pub fn load_details(db: &Db, app_id: u64, locale: &str) -> Option<steam::AppDeta
                 .get(&url)
                 .send()
                 .and_then(|r| r.error_for_status())
-                .and_then(|r| r.json())
+                .map_err(|e| e.to_string())
+                .and_then(hydra_http::json)
                 .ok();
             body.and_then(|body| {
                 if let Some(data) = body.get(app_id.to_string()).and_then(|e| e.get("data")) {

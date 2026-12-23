@@ -11,6 +11,7 @@ name = "hydra"
 path = "src/main.rs"
 
 [dependencies]
+hydra-http = { path = "../hydra-http" }
 # Big Picture's language picker: locale-aware sorting and the search's accent
 # folding
 icu_collator = "2"

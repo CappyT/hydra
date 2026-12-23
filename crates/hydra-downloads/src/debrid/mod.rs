@@ -83,7 +83,7 @@ pub(crate) async fn sleep(ms: u64, signal: Option<&CancellationToken>) -> DlResu
 /// The JSON body, or an Http error with the status and body.
 pub(crate) async fn read_json(response: reqwest::Response) -> DlResult<Value> {
     let status = response.status().as_u16();
-    let text = response.text().await.map_err(DlError::from)?;
+    let text = crate::hosters::page_text(response).await?;
     let body: Option<Value> = serde_json::from_str(&text).ok();
     if status >= 400 {
         return Err(DlError::Http { status, body });

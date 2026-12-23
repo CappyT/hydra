@@ -162,7 +162,7 @@ impl AllDebrid {
                 .send()
                 .await?;
             let status = response.status().as_u16();
-            let text = response.text().await?;
+            let text = crate::hosters::page_text(response).await?;
             let parsed: Option<Value> = serde_json::from_str(&text).ok();
             if status == 429 || status == 503 {
                 if retry >= RL_RETRY_MAX {

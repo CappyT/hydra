@@ -471,16 +471,15 @@ fn install_shadps4_core(
 }
 
 fn github_get(client: &reqwest::blocking::Client, url: &str) -> Option<Value> {
-    client
+    let answer = client
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "HydraLauncher")
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .ok()
-        .filter(|r| r.status().is_success())?
-        .json()
-        .ok()
+        .filter(|r| r.status().is_success())?;
+    hydra_http::json(answer).ok()
 }
 
 fn fetch_release(client: &reqwest::blocking::Client, repo: &str, channel: &str) -> Option<Value> {

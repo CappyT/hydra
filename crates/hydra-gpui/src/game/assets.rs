@@ -1137,8 +1137,8 @@ fn tile_clicked(id: i64, cx: &mut App) {
                 http.get(&url)
                     .send()
                     .and_then(|r| r.error_for_status())
-                    .and_then(|r| r.bytes())
-                    .map_err(|error| error.to_string())
+                    .map_err(|e| e.to_string())
+                    .and_then(hydra_http::bytes)
                     .and_then(|bytes| {
                         let ext = url
                             .split('?')

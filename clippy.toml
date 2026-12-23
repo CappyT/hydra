@@ -9,4 +9,10 @@ disallowed-methods = [
   { path = "tokio::process::Command::output", reason = "use hydra_sandbox::launch or hydra_core::process" },
   { path = "tokio::process::Command::status", reason = "use hydra_sandbox::launch or hydra_core::process" },
   { path = "gpui::App::open_url", reason = "use hydra_core::process::open_web_link" },
+  { path = "reqwest::Response::json", reason = "no limit: use hydra_http or hosters::page_text" },
+  { path = "reqwest::Response::text", reason = "no limit: use hydra_http or hosters::page_text" },
+  { path = "reqwest::Response::bytes", reason = "no limit: use hydra_http or hosters::page_text" },
+  { path = "reqwest::blocking::Response::json", reason = "no limit: use hydra_http or hosters::page_text" },
+  { path = "reqwest::blocking::Response::text", reason = "no limit: use hydra_http or hosters::page_text" },
+  { path = "reqwest::blocking::Response::bytes", reason = "no limit: use hydra_http or hosters::page_text" },
 ]

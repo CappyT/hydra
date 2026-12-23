@@ -7,6 +7,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+hydra-http = { path = "../hydra-http" }
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

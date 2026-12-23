@@ -236,10 +236,7 @@ impl Host for ApiHost {
         if (200..300).contains(&status) {
             return Ok(());
         }
-        let body = response
-            .text()
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let body = hydra_http::json::<Value>(response).ok();
         Err(SouvenirError::Http(ApiError::Status { status, body }))
     }
 

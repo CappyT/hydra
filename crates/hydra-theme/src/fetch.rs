@@ -39,9 +39,8 @@ fn get_with_url(url: &str) -> Result<(Vec<u8>, Url), String> {
         return Err(format!("{url}: HTTP {}", response.status()));
     }
     let final_url = response.url().clone();
-    response
-        .bytes()
-        .map(|b| (b.to_vec(), final_url))
+    hydra_http::bytes(response)
+        .map(|bytes| (bytes, final_url))
         .map_err(|e| format!("{url}: {e}"))
 }
 
@@ -389,8 +388,8 @@ pub fn import_store_sound(theme: &Theme, themes_root: &Path) -> StoreSound {
             theme.name.to_lowercase()
         );
         let bytes = match http().get(&url).send() {
-            Ok(r) if r.status().is_success() => match r.bytes() {
-                Ok(b) => b.to_vec(),
+            Ok(r) if r.status().is_success() => match hydra_http::bytes(r) {
+                Ok(b) => b,
                 Err(_) => {
                     unreachable = true;
                     continue;

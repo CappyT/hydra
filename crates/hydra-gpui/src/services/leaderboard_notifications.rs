@@ -147,7 +147,7 @@ pub fn publish(_cx: &mut App) {
                 .timeout(std::time::Duration::from_secs(FEATURES_TIMEOUT_SECS))
                 .send()
                 .ok()
-                .and_then(|r| r.json::<Vec<String>>().ok());
+                .and_then(|r| hydra_http::json::<Vec<String>>(r).ok());
             if !features.is_some_and(|f| f.iter().any(|n| n == "GLOBAL_LEADERBOARDS")) {
                 return Vec::new();
             }

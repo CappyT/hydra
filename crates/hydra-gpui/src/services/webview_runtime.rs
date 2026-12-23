@@ -300,8 +300,8 @@ fn download(path: &Path) -> Result<(), String> {
         .get(BOOTSTRAPPER_URL)
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.bytes())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+        .and_then(hydra_http::bytes)?;
     std::fs::write(path, &bytes).map_err(|e| e.to_string())
 }
 

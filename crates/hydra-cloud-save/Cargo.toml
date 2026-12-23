@@ -8,6 +8,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+hydra-http = { path = "../hydra-http" }
 hydra-analytics = { path = "../hydra-analytics" }
 hydra-core = { path = "../hydra-core" }
 hydra-db = { path = "../hydra-db" }

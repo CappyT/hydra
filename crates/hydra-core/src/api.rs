@@ -232,18 +232,8 @@ pub fn me_query() -> [(&'static str, String); 1] {
     [("includeWorkwondersJwt", "false".to_string())]
 }
 
-/// More than the largest catalogue answer.
-const MAX_ANSWER_BYTES: u64 = 64 << 20;
-
 fn read_text(response: reqwest::blocking::Response) -> Result<String, ApiError> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    let read = response.take(MAX_ANSWER_BYTES + 1).read_to_end(&mut bytes);
-    read.map_err(|error| ApiError::Network(error.to_string()))?;
-    if bytes.len() as u64 > MAX_ANSWER_BYTES {
-        return Err(ApiError::Network("the answer is too large".into()));
-    }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    hydra_http::text(response).map_err(ApiError::Network)
 }
 
 impl HydraApi {
@@ -382,11 +372,11 @@ impl HydraApi {
             .map_err(|e| call.network_error(&e))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            let body: Option<Value> = response.json().ok();
+            let body: Option<Value> = hydra_http::json(response).ok();
             call.log_response(status, body.as_ref());
             return Err(ApiError::Status { status, body });
         }
-        let body: Value = response.json().map_err(|e| call.network_error(&e))?;
+        let body: Value = hydra_http::json(response).map_err(ApiError::Network)?;
         call.log_response(status, Some(&body));
         let access = body
             .get("accessToken")

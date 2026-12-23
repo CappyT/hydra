@@ -54,7 +54,7 @@ impl Host for RealHost {
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(|e| e.to_string())?;
-        let bytes = response.bytes().map_err(|e| e.to_string())?;
+        let bytes = hydra_http::bytes(response)?;
         std::fs::write(to, &bytes).map_err(|e| e.to_string())
     }
 

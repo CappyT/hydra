@@ -53,7 +53,7 @@ pub fn authenticate(
         if !response.status().is_success() {
             return Err(AuthError::Invalid);
         }
-        response.json::<Value>().map_err(|_| AuthError::Invalid)
+        hydra_http::json(response).map_err(|_| AuthError::Invalid)
     };
     let text = |v: &Value, key: &str| {
         v.get(key).map(|x| {

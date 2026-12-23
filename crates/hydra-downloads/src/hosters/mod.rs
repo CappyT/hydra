@@ -137,7 +137,7 @@ pub async fn assert_multipart_enabled(ctx: &Context) -> DlResult<()> {
 }
 
 /// The text of a page or an answer of a host, with a limit.
-async fn page_text(mut response: reqwest::Response) -> DlResult<String> {
+pub(crate) async fn page_text(mut response: reqwest::Response) -> DlResult<String> {
     const MAX_PAGE: usize = 16 << 20;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {

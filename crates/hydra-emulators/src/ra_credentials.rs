@@ -126,7 +126,7 @@ pub fn request_connect_token(
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.without_url().to_string())?;
-    let answer: Value = response.json().map_err(|e| e.to_string())?;
+    let answer: Value = hydra_http::json(response)?;
     parse_login(&answer)
 }
 
