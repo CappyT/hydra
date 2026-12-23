@@ -34,6 +34,9 @@ pub fn has_in_place_journal(archive: &Path) -> bool {
 pub struct Request<'a> {
     pub file: &'a Path,
     pub output: &'a Path,
+    /// The folder of all downloads. The folders in it belong to games, and no
+    /// link in one of them may lead the output out of it.
+    pub downloads: &'a Path,
     /// The archive is deleted afterwards anyway, so it may be consumed while extracting.
     pub in_place: bool,
     /// Hydra recorded starting an in-place extraction of this archive before.
@@ -52,6 +55,8 @@ pub fn extract_archive(
     on_progress: &dyn Fn(f64),
 ) -> Result<bool, String> {
     let passwords: Vec<String> = ARCHIVE_PASSWORDS.iter().map(|p| p.to_string()).collect();
+    #[cfg(target_os = "linux")]
+    let _held = contained::enter(&request)?;
     let seven_zip = || {
         seven_zip::extract(request.file, request.output, &passwords, &|p| {
             on_progress(p / 100.0)

@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hydra_sandbox::launch::{self, Output};
-use hydra_sandbox::links;
 use hydra_sandbox::profile::{Bind, Closed};
 use hydra_sandbox::registry::{self, Running};
+use hydra_sandbox::{links, paths};
 
 use crate::seven_zip::{binary, failure_message, password_error};
 
@@ -207,6 +207,34 @@ fn hold(folders: &[PathBuf]) -> Result<registry::Held, String> {
             folder.unwrap_or_default()
         )
     })
+}
+
+/// Refuses folders that a link of a game leads out of its own folder, and keeps
+/// every game out of the real ones.
+pub(crate) fn enter(request: &crate::Request) -> Result<registry::Held, String> {
+    let (file, output) = (absolute(request.file)?, absolute(request.output)?);
+    let downloads = request
+        .downloads
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", request.downloads.display()))?;
+    let folders = [file.parent().unwrap_or(Path::new("/")), &output];
+    let own = folders.iter().filter_map(|folder| {
+        let inside = folder.strip_prefix(request.downloads).ok()?;
+        Some(downloads.join(inside.components().next()?))
+    });
+    let limits: Vec<PathBuf> = own.chain([downloads.clone()]).collect();
+    let real = || -> Result<Vec<PathBuf>, String> {
+        let real = folders.map(|folder| paths::resolve(folder, &limits));
+        let real: Result<Vec<_>, _> = real.into_iter().collect();
+        real.map_err(|error| error.to_string())
+    };
+    let before = real()?;
+    // the folder of the archive can be the one of all downloads
+    let held = hold(&before[1..])?;
+    match real()? == before {
+        true => Ok(held),
+        false => Err(format!("{} changed", output.display())),
+    }
 }
 
 fn sweep(output: &Path) -> Result<(), String> {

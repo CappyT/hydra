@@ -233,10 +233,14 @@ impl Extraction {
     ) -> Result<bool, String> {
         let in_place = in_place && self.has_own_folder(file);
         let enabled = in_place && !resume && self.in_place_enabled();
+        let download = self.download();
+        let downloads = download.and_then(|download| text(&download, "downloadPath"));
+        let downloads = downloads.ok_or("The download has no folder")?;
         hydra_archive::extract_archive(
             hydra_archive::Request {
                 file,
                 output,
+                downloads: Path::new(&downloads),
                 in_place,
                 resume,
                 in_place_enabled: enabled,

@@ -16,6 +16,10 @@ After every extraction step, and before the next step writes, the destination SH
 - **WHEN** an outer archive plants a link to the home folder and a nested archive writes through it
 - **THEN** the link is gone before the nested archive is extracted
 
+#### Scenario: Destination is a link
+- **WHEN** a game left a link in the place of the destination of a later extraction
+- **THEN** the extraction is refused and nothing is written behind the link
+
 ### Requirement: Bounded listing
 Listing an archive SHALL stop at a fixed time and output size.
 

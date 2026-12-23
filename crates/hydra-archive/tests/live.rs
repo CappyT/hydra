@@ -99,6 +99,7 @@ fn in_place_extraction_uses_up_the_archive() {
     let request = hydra_archive::Request {
         file: &own.join("game.zip"),
         output: &own.join("game"),
+        downloads: &dir.0,
         in_place: true,
         resume: false,
         in_place_enabled: true,
@@ -116,6 +117,38 @@ fn in_place_extraction_uses_up_the_archive() {
     let left = own.join("game.zip").metadata().map_or(0, |meta| meta.len());
     assert!(left < 1 << 10, "the archive still has {left} bytes");
     assert!(!own.join("planted").is_symlink());
+}
+
+/// A game that ran before left a link in the place of the output.
+#[test]
+fn an_output_that_is_a_link_is_refused() {
+    let Some(dir) = setup("linked-output") else {
+        return;
+    };
+    let (make, own) = (dir.0.join("make"), dir.0.join("downloads/G"));
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(make.join("letter"), "of the archive").unwrap();
+    pack(&own.join("game.zip"), &make);
+    let user = dir.0.join("user");
+    std::fs::create_dir(&user).unwrap();
+    symlink(&user, own.join("game")).unwrap();
+    let extract = || {
+        let request = hydra_archive::Request {
+            file: &own.join("game.zip"),
+            output: &own.join("game"),
+            downloads: &dir.0.join("downloads"),
+            in_place: false,
+            resume: false,
+            in_place_enabled: false,
+        };
+        hydra_archive::extract_archive(request, &|| {}, &|| {}, &|_| {})
+    };
+    let error = extract().unwrap_err();
+    assert!(error.contains("a game can write"), "{error}");
+    assert_eq!(std::fs::read_dir(&user).unwrap().count(), 0);
+    std::fs::remove_file(own.join("game")).unwrap();
+    assert_eq!(extract(), Ok(true));
+    assert!(own.join("game/letter").is_file());
 }
 
 /// Puts a program in the place of 7-Zip and gives the old one back at the end.
