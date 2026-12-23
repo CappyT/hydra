@@ -79,6 +79,9 @@ pub struct Launch {
     /// The program runs in gamescope, which has its own X server.
     pub hide_x11: bool,
     pub output: Output,
+    /// Variables to set or remove when the user turned the sandbox off, where
+    /// the program inherits the environment of the launcher.
+    pub host_environment: Vec<(String, Option<OsString>)>,
 }
 
 /// The name of a folder or file of one game. The Electron fork uses the same
@@ -360,14 +363,13 @@ fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
         .stdout(stdout)
         .stderr(status_writer)
         .process_group(0);
+    let writable = registry::real(&prepared.writable);
+    let held = registry::starting(&writable).ok_or_else(|| {
+        SandboxError::refused("Hydra is changing the files of this program. Try again in a moment.")
+    })?;
     let child = spawner::spawn(command, fds).map_err(refused)?;
-    // The canonical form lets `registry::holds` compare paths.
-    let writable = prepared
-        .writable
-        .iter()
-        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
-        .collect();
     let running = registry::add(child, kind, id, true, writable);
+    drop(held);
 
     let loaded = match control {
         Some((socket, nft)) => egress_loader::serve(socket, running.pid(), nft),
@@ -443,6 +445,12 @@ fn spawn_on_host(launch: Launch) -> Result<Arc<Running>> {
         |error: io::Error| SandboxError::Start(format!("{}: {error}", launch.command.display()));
     let (stdout, stderr) = launch.output.split().map_err(failed)?;
     let mut command = Command::new(&launch.command);
+    for (name, value) in &launch.host_environment {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
     command
         .args(&launch.args)
         .envs(launch.variables.iter().map(|(name, value)| (name, value)))

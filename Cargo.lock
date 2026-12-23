@@ -3676,6 +3676,7 @@ name = "hydra-archive"
 version = "0.1.0"
 dependencies = [
  "hatchzip-core",
+ "hydra-sandbox",
  "log",
 ]
 
@@ -3763,6 +3764,7 @@ dependencies = [
  "flate2",
  "hydra-anim",
  "hydra-db",
+ "hydra-sandbox",
  "icu_collator",
  "icu_locale_core",
  "icu_properties",
@@ -3923,6 +3925,7 @@ dependencies = [
  "hydra-i18n",
  "hydra-launch",
  "hydra-media",
+ "hydra-sandbox",
  "hydra-store",
  "hydra-theme",
  "hydra-torrent",
@@ -3987,6 +3990,7 @@ dependencies = [
  "hydra-core",
  "hydra-db",
  "hydra-overlay-host",
+ "hydra-sandbox",
  "libc",
  "log",
  "reqwest",

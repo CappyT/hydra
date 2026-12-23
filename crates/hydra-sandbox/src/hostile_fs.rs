@@ -155,6 +155,16 @@ impl Root {
         Ok(rfs::fchmod(self.file(path)?, Mode::from_raw_mode(mode))?)
     }
 
+    /// Adds the owner execute bit to a regular file.
+    pub fn add_execute(&self, path: &Path) -> io::Result<()> {
+        let file = self.file(path)?;
+        let mode = rfs::fstat(&file)?.st_mode & 0o7777;
+        if mode & 0o100 == 0 {
+            rfs::fchmod(&file, Mode::from_raw_mode(mode | 0o100))?;
+        }
+        Ok(())
+    }
+
     /// Files, links and folders of `path`, without following a link.
     pub fn entries(&self, path: &Path) -> io::Result<Vec<Entry>> {
         let dir = self.dir(path)?;

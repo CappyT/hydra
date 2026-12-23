@@ -15,6 +15,7 @@ pub mod game_dir;
 pub mod hostile_fs;
 pub mod input;
 pub mod launch;
+pub mod links;
 #[cfg(feature = "selftest")]
 pub mod matrix;
 pub mod network;

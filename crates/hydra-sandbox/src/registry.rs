@@ -39,8 +39,90 @@ pub struct Running {
 
 static RUNNING: Mutex<Vec<Arc<Running>>> = Mutex::new(Vec::new());
 
+/// Folders that a starting sandbox or the launcher itself holds.
+struct Hold {
+    number: u64,
+    folders: Vec<PathBuf>,
+    by_launcher: bool,
+}
+
+static HOLDS: Mutex<(u64, Vec<Hold>)> = Mutex::new((0, Vec::new()));
+
+/// Ends the hold when it is dropped.
+#[derive(Debug)]
+pub struct Held(u64);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        lock(&HOLDS).1.retain(|hold| hold.number != self.0);
+    }
+}
+
+pub(crate) fn real(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect()
+}
+
+fn overlap(a: &[PathBuf], b: &[PathBuf]) -> bool {
+    a.iter()
+        .any(|a| b.iter().any(|b| a.starts_with(b) || b.starts_with(a)))
+}
+
+fn hold(folders: &[PathBuf], by_launcher: bool) -> Option<Held> {
+    let folders = real(folders);
+    let mut holds = lock(&HOLDS);
+    let (last, held) = &mut *holds;
+    // sandboxes can share a folder; the launcher shares with nobody
+    let taken = held
+        .iter()
+        .any(|hold| hold.by_launcher != by_launcher && overlap(&hold.folders, &folders));
+    if taken || (by_launcher && folders.iter().any(|folder| holds_running(folder))) {
+        return None;
+    }
+    *last += 1;
+    held.push(Hold {
+        number: *last,
+        folders,
+        by_launcher,
+    });
+    Some(Held(*last))
+}
+
+/// Keeps every sandbox out of these folders while the launcher writes there.
+/// `None` when a sandbox can write there now.
+pub fn quiet(folders: &[PathBuf]) -> Option<Held> {
+    hold(folders, true)
+}
+
+/// Taken before a sandbox starts, until the registry has its entry.
+pub(crate) fn starting(writable: &[PathBuf]) -> Option<Held> {
+    hold(writable, false)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn children(pid: u32) -> Vec<u32> {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|child| child.parse().ok())
+        .collect()
+}
+
+/// The program of a process and the script that it runs.
+fn programs(pid: u32) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let words = line.split(|byte| *byte == 0).take(2);
+    words
+        .map(|word| PathBuf::from(std::ffi::OsStr::from_bytes(word)))
+        .chain(std::fs::read_link(format!("/proc/{pid}/exe")))
+        .filter(|path| path.is_absolute())
+        .collect()
 }
 
 fn code(status: ExitStatus) -> i32 {
@@ -130,6 +212,34 @@ impl Running {
             .0
     }
 
+    /// Asks the programs from `folders` to end, so that they can save, and ends
+    /// the whole tree after `grace`. bwrap, the network wrapper and pasta get no
+    /// signal: the end of one of them kills the program at once.
+    pub fn terminate(self: &Arc<Self>, folders: Vec<PathBuf>, grace: Duration) {
+        let running = self.clone();
+        let end = move || {
+            let mut folders = folders;
+            folders.extend(real(&folders));
+            let mut pending = children(running.pid());
+            while let Some(pid) = pending.pop() {
+                pending.extend(children(pid));
+                if programs(pid)
+                    .iter()
+                    .any(|path| folders.iter().any(|folder| path.starts_with(folder)))
+                    && let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw)
+                {
+                    let _ = kill_process(pid, Signal::TERM);
+                }
+            }
+            if running.wait_timeout(grace).is_none() {
+                running.kill();
+            }
+        };
+        if std::thread::Builder::new().spawn(end).is_err() {
+            self.kill();
+        }
+    }
+
     /// Ends the whole tree. The first process of the pid namespace is a child of
     /// bwrap, and the kernel ends the namespace with it.
     pub fn kill(&self) {
@@ -139,9 +249,8 @@ impl Running {
         }
         let pid = self.pid();
         if self.sandboxed {
-            let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));
-            for child in children.unwrap_or_default().split_whitespace() {
-                if let Some(child) = child.parse().ok().and_then(Pid::from_raw) {
+            for child in children(pid) {
+                if let Some(child) = i32::try_from(child).ok().and_then(Pid::from_raw) {
                     let _ = kill_process(child, Signal::KILL);
                 }
             }
@@ -161,13 +270,33 @@ pub fn find(kind: Kind, id: &str) -> Option<Arc<Running>> {
         .find(|entry| entry.kind == kind && entry.id == id)
 }
 
+fn holds_running(real: &Path) -> bool {
+    let folder = [real.to_path_buf()];
+    all().iter().any(|entry| overlap(&entry.writable, &folder))
+}
+
 /// Whether a running sandbox can write in `path` or below it.
 pub fn holds(path: &Path) -> bool {
-    let real = path.canonicalize().unwrap_or_else(|_| path.into());
-    all().iter().any(|entry| {
-        entry
-            .writable
-            .iter()
-            .any(|bind| bind.starts_with(&real) || real.starts_with(bind))
-    })
+    holds_running(&path.canonicalize().unwrap_or_else(|_| path.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_launcher_and_a_sandbox_never_share_a_folder() {
+        let dir = |path: &str| vec![PathBuf::from(path)];
+        let port = starting(&dir("/hold/port")).unwrap();
+        assert!(quiet(&dir("/hold/port/sub")).is_none());
+        assert!(quiet(&dir("/hold")).is_none());
+        assert!(
+            starting(&dir("/hold/port")).is_some(),
+            "sandboxes can share"
+        );
+        let other = quiet(&dir("/hold/port2")).unwrap();
+        assert!(starting(&dir("/hold/port2/x")).is_none());
+        drop((port, other));
+        assert!(quiet(&dir("/hold/port/sub")).is_some());
+    }
 }

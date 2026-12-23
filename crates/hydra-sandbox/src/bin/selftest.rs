@@ -155,6 +155,7 @@ impl Bench {
             read_only: Vec::new(),
             home: None,
             hide_x11: true,
+            host_environment: Vec::new(),
             output,
         }
     }
