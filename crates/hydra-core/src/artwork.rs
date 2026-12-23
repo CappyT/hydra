@@ -524,7 +524,8 @@ pub fn copy_custom_asset(
         std::process::id() as u64 ^ (source.to_string_lossy().len() as u64)
     );
     let destination = dir.join(format!("{asset_type}-{unique}{extension}"));
-    std::fs::copy(source, &destination)?;
+    let mut picture = crate::achievement_formats::open(source)?;
+    std::io::copy(&mut picture, &mut std::fs::File::create(&destination)?)?;
     Ok(destination)
 }
 

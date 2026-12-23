@@ -280,7 +280,7 @@ fn listed_names(index: &Path) -> Vec<String> {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    let text = || match File::open(index) {
+    let text = || match hydra_sandbox::hostile_fs::open_path(index) {
         Ok(file) => {
             let mut bytes = Vec::new();
             let _ = file.take(1 << 20).read_to_end(&mut bytes);

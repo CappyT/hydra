@@ -615,7 +615,10 @@ fn read_silksong_log(path: &Path) -> Option<Vec<Unlock>> {
     };
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
-    file.take(length - start).read_to_end(&mut bytes).ok()?;
+    // a sparse file has any length
+    file.take((length - start).min(SILKSONG_MAX_LOG_BYTES))
+        .read_to_end(&mut bytes)
+        .ok()?;
     let complete = bytes
         .iter()
         .rposition(|byte| *byte == b'\n')

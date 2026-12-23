@@ -344,6 +344,26 @@ pub struct Marker {
     pub icon_url: Option<Option<String>>,
 }
 
+/// What the launcher shows for an installed port, from the API.
+#[derive(serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Details {
+    object_id: String,
+    name: String,
+    icon_url: Option<String>,
+}
+
+fn store_details(db: &Db, r: &Ref, name: &str, icon: Option<&str>) {
+    let details = Details {
+        object_id: r.object_id.clone(),
+        name: name.to_string(),
+        icon_url: icon.map(str::to_string),
+    };
+    if let Err(error) = db.put_in(keys::RECOMPILATION_DETAILS, &r.slug, &details) {
+        log::error!("cannot store the details of the port {}: {error}", r.slug);
+    }
+}
+
 pub fn read_marker(dir: &Path) -> Option<Marker> {
     serde_json::from_slice(&port::read_in(dir, INSTALL_MARKER_FILE)?).ok()
 }
@@ -1177,6 +1197,7 @@ pub fn install(ctx: &Ctx, r: &Ref, parent: Option<&str>) -> ActionResult {
                 },
             )
             .map_err(|e| InstallError(format!("install_failed: {e}")))?;
+            store_details(ctx.db, r, &name, icon.as_deref());
             let _ = ctx.db.put_in(
                 keys::RECOMPILATION_INSTALLS,
                 &r.slug,
@@ -1370,36 +1391,36 @@ pub fn reconcile_discs(db: &Db, api: &HydraApi) {
             }
             continue;
         };
-        let r = Ref {
-            object_id: marker.object_id.clone(),
-            slug: slug.clone(),
-        };
-        let (name, icon) = match &marker.name {
-            Some(name) => (name.clone(), marker.icon_url.clone().flatten()),
-            None => match api.get(&r.api_path(), &[], Options::public()) {
-                Ok(details) => {
-                    let name = details
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or(&slug)
-                        .to_string();
-                    let icon = details
-                        .get("iconUrl")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    let _quiet = registry::quiet(std::slice::from_ref(&dir));
-                    let _ = write_marker(
-                        &dir,
-                        &Marker {
-                            name: Some(name.clone()),
-                            icon_url: Some(icon.clone()),
-                            ..marker.clone()
-                        },
-                    );
-                    (name, icon)
+        // The port can change its marker: a name or an address from there would
+        // let it pick what the launcher downloads and which game it belongs to.
+        let stored = db.get_in::<Details>(keys::RECOMPILATION_DETAILS, &slug);
+        let (r, name, icon) = match stored {
+            Some(details) => {
+                let object_id = details.object_id;
+                let slug = slug.clone();
+                (Ref { object_id, slug }, details.name, details.icon_url)
+            }
+            None => {
+                let object_id = marker.object_id.clone();
+                if object_id.is_empty() || !object_id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                    log::warn!("the marker of the port {slug} has no valid game");
+                    continue;
                 }
-                Err(_) => (slug.clone(), None),
-            },
+                let r = Ref {
+                    object_id,
+                    slug: slug.clone(),
+                };
+                match api.get(&r.api_path(), &[], Options::public()) {
+                    Ok(details) => {
+                        let text = |key: &str| details.get(key).and_then(Value::as_str);
+                        let name = text("name").unwrap_or(&slug).to_string();
+                        let icon = text("iconUrl").map(str::to_string);
+                        store_details(db, &r, &name, icon.as_deref());
+                        (r, name, icon)
+                    }
+                    Err(_) => (r, slug.clone(), None),
+                }
+            }
         };
         add_disc(db, &r, &dir, &name, icon.as_deref());
         installed.insert(slug, r);
@@ -1807,7 +1828,9 @@ fn is_supported_rom_version(path: &str, meta: &RomMeta) -> bool {
     if m.len() > MAX_HASHED_ROM_BYTES {
         return true;
     }
-    let Ok(data) = fs::read(path) else {
+    // the ROM tool of the port can have written this file
+    let Ok(data) = hydra_sandbox::hostile_fs::read_path(Path::new(path), MAX_HASHED_ROM_BYTES)
+    else {
         return true;
     };
     if meta.sha1.contains(&sha1_hex(&data)) {

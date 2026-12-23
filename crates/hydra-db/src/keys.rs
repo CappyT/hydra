@@ -63,6 +63,9 @@ pub const RECOMPILATION_INSTALLS: &str = "recompilationInstalls";
 pub const GAME_ACHIEVEMENTS: &str = "gameAchievements";
 /// The collections of the user, by id. Upstream keeps them on the server.
 pub const GAME_COLLECTIONS: &str = "gameCollections";
+/// Game, name and icon of an installed port. The marker in its folder is not
+/// trusted, because the port can write it.
+pub const RECOMPILATION_DETAILS: &str = "recompilationDetails";
 /// The ROM choice of a port by its install folder. It is not in that folder,
 /// because the port could change which file the launcher gives it.
 pub const RECOMPILATION_ROM_CHOICES: &str = "recompilationRomChoices";

@@ -337,6 +337,19 @@ fn has_complete_images(steam_settings: &Path, existing: Option<&[Value]>) -> Opt
     })
 }
 
+/// Writes a file of the game folder. The game can run already, so the kernel
+/// keeps the path below `root`, and a link in its place is replaced.
+#[cfg(target_os = "linux")]
+fn write_inside(root: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let inside = file.strip_prefix(root).map_err(std::io::Error::other)?;
+    hydra_sandbox::hostile_fs::Root::open(root)?.write(inside, bytes)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn write_inside(_root: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(file, bytes)
+}
+
 /// Writes `achievements.json` through a newly created temporary file and a
 /// rename, only inside the containment root.
 fn write_achievements_file(
@@ -352,6 +365,9 @@ fn write_achievements_file(
         )
     })?;
     let file = resolved.join(ACHIEVEMENTS_FILE_NAME);
+    if cfg!(target_os = "linux") {
+        return write_inside(root, &file, contents.as_bytes()).map_err(|error| error.to_string());
+    }
     let temporary = PathBuf::from(format!("{}.{}.tmp", file.display(), uuid::Uuid::new_v4()));
     let write = || -> std::io::Result<()> {
         let mut out = std::fs::OpenOptions::new()
@@ -505,6 +521,11 @@ pub struct PendingIcon {
 /// Makes each segment under `root` (non-recursive mkdir, an existing one is
 /// fine), refusing any that leads out of it.
 fn create_contained_directory(root: &Path, relative: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let folder = hydra_sandbox::hostile_fs::Root::open(root).ok()?;
+        folder.create_dir(Path::new(relative)).ok()?;
+    }
     let mut current = root.to_path_buf();
     for segment in relative.split('/') {
         if segment.is_empty() || segment == "." {
@@ -514,7 +535,8 @@ fn create_contained_directory(root: &Path, relative: &str) -> Option<PathBuf> {
             return None;
         }
         current = current.join(segment);
-        if let Err(error) = std::fs::create_dir(&current)
+        if !cfg!(target_os = "linux")
+            && let Err(error) = std::fs::create_dir(&current)
             && error.kind() != std::io::ErrorKind::AlreadyExists
         {
             return None;
@@ -622,7 +644,8 @@ pub fn download_icons(
                 if aborted() {
                     return Err("aborted".into());
                 }
-                std::fs::write(&icon.file, bytes).map_err(|e| e.to_string())
+                write_inside(&export.containment_root, &icon.file, &bytes)
+                    .map_err(|e| e.to_string())
             });
             if let Err(error) = result {
                 if aborted() {

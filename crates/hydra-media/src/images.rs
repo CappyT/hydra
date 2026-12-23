@@ -177,8 +177,20 @@ fn open_avif(bytes: &[u8]) -> Option<DynamicImage> {
     })
 }
 
+/// More than any picture that the app shows.
+#[cfg(target_os = "linux")]
+const MAX_FILE_BYTES: u64 = 256 << 20;
+
+/// A picture can be in a folder of a game: no pipe, no endless file.
+fn read_file(path: &Path) -> Option<Vec<u8>> {
+    #[cfg(target_os = "linux")]
+    return hydra_sandbox::hostile_fs::read_path(path, MAX_FILE_BYTES).ok();
+    #[cfg(not(target_os = "linux"))]
+    std::fs::read(path).ok()
+}
+
 pub fn open_path(path: &Path) -> Option<DynamicImage> {
-    open_bytes(&std::fs::read(path).ok()?)
+    open_bytes(&read_file(path)?)
 }
 
 static CACHE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -277,10 +289,10 @@ pub fn store_cached(url: &str, source: &Path) -> bool {
 /// the disk cache when one is set.
 pub fn fetch(http: &reqwest::blocking::Client, source: &Source) -> Option<Vec<u8>> {
     match source {
-        Source::Path(path) => std::fs::read(path).ok(),
+        Source::Path(path) => read_file(path),
         Source::Url(url) => {
             if let Some(path) = url.strip_prefix("local:") {
-                return std::fs::read(path).ok();
+                return read_file(Path::new(path));
             }
             let cached = CACHE_DIR.get().map(|dir| dir.join(cache_key(url)));
             if let Some(path) = &cached
