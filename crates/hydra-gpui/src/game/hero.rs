@@ -24,6 +24,7 @@ use super::{GamePage, Recipe};
 use crate::assets::icon;
 use crate::gradients::paint_vertical;
 use crate::theme::{self, black, ease, hex, white};
+use hydra_core::fork::ACCOUNTLESS;
 
 const CLOUD_ACTION_HORIZONTAL_PADDING: f32 = 18.;
 
@@ -286,16 +287,17 @@ impl GamePage {
         // the slide-in: up from 56px below and opacity 0 -> 1, 0.3s
         let t = self.slide_in.value(now);
         let in_library = self.entry.is_some();
-        let cloud_widget = if in_library {
+        let cloud_widget = if in_library && !ACCOUNTLESS {
             crate::cloud_save::hero_widget(window)
         } else {
             None
         };
         // the "Cloud save" button of a classics game's emulation saves (it
-        // opens them in the options)
+        // opens them in the options), or of the save backups without an account
         let emulation_cloud = in_library
-            && crate::emulation_saves::game_platform(&self.route.shop, &self.route.object_id)
-                .is_some();
+            && (ACCOUNTLESS
+                || crate::emulation_saves::game_platform(&self.route.shop, &self.route.object_id)
+                    .is_some());
         let (route_shop, route_id) = (self.route.shop.clone(), self.route.object_id.clone());
         let edit = (loaded && in_library).then(|| {
             // the glass button: the tint lightens to .5 on hover and a press
@@ -1217,7 +1219,10 @@ fn emulation_cloud_content() -> gpui::AnyElement {
                         crate::custom_theme::slot::GAME_DETAILS_CLOUD_SYNC,
                     )
                 })
-                .child(crate::app::tr("game_details.cloud_save")),
+                .child(crate::app::tr(match ACCOUNTLESS {
+                    true => "settings.backup",
+                    false => "game_details.cloud_save",
+                })),
         )
         .into_any_element()
 }
@@ -1225,6 +1230,11 @@ fn emulation_cloud_content() -> gpui::AnyElement {
 /// The emulation saves button: signed out the sign-in, else the options on
 /// the emulation saves category.
 fn emulation_cloud_clicked(shop: &str, object_id: &str) {
+    if ACCOUNTLESS {
+        let backups = crate::game::PageModal::Options(super::options::LOCAL_SAVES_CATEGORY);
+        crate::game::request_modal(shop, object_id, backups);
+        return;
+    }
     if !crate::app::api().is_logged_in() {
         crate::ui_thread::invoke(|cx| crate::services::auth::sign_in(cx));
         return;

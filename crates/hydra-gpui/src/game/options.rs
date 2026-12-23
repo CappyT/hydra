@@ -25,6 +25,7 @@ use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::cloud_save_visibility::{
     self as visibility, AccessAction, CategoryAvailability, EMULATION_SAVES_CATEGORY,
 };
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_core::library_actions;
 use hydra_db::keys;
 use serde_json::{Map, Value, json};
@@ -39,6 +40,9 @@ use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, button, toast};
 use crate::theme::{self, ease, hex, white};
 use crate::{shell, ui_thread};
+
+/// The save backups without an account, in place of the Hydra Cloud categories.
+pub(super) const LOCAL_SAVES_CATEGORY: &str = "local_saves";
 
 pub struct OptionsModal {
     pub anim: ModalAnim,
@@ -111,8 +115,9 @@ fn cloud_availability(shop: &str, object_id: &str) -> CategoryAvailability {
         cloud_mock || hydra_cloud_save::ctx::try_ctx().is_some_and(|c| c.has_active_subscription());
     CategoryAvailability {
         access: visibility::access_action(cloud_mock || app::api().is_logged_in(), subscribed),
-        show_v2: visibility.show_v2,
-        show_emulation_saves: crate::emulation_saves::game_platform(shop, object_id).is_some(),
+        show_v2: !ACCOUNTLESS && visibility.show_v2,
+        show_emulation_saves: !ACCOUNTLESS
+            && crate::emulation_saves::game_platform(shop, object_id).is_some(),
         // Epic cloud settings for the page's Epic member
         show_epic_cloud: crate::game::epic_cloud_available(),
         show_downloads: shop != "custom",
@@ -163,6 +168,9 @@ fn categories(shop: &str, object_id: &str) -> Vec<(&'static str, &'static str, S
         "image",
         tr("game_details.settings_category_customization"),
     ));
+    if ACCOUNTLESS {
+        list.push((LOCAL_SAVES_CATEGORY, "history", tr("settings.backup")));
+    }
     // the cloud categories (both Hydra Cloud categories are labelled
     // "Hydra Cloud": a game never has both)
     for id in visibility::cloud_categories(cloud_availability(shop, object_id)) {
@@ -1350,6 +1358,9 @@ impl GamePage {
             }
             "compatibility" => {
                 super::compat::panel(&o.shop, &o.object_id, &o.prefix_text, window, cx)
+            }
+            LOCAL_SAVES_CATEGORY => {
+                super::local_saves_panel::panel(&key(&o.shop, &o.object_id), window, cx)
             }
             // Epic Games cloud saves
             "epic_cloud" => {

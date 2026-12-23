@@ -68,14 +68,14 @@ pub fn available() -> bool {
     cfg!(target_os = "linux") || std::env::var_os("HYDRA_DEV_SHOW_COMPATIBILITY").is_some()
 }
 
-fn record() -> Map<String, Value> {
+pub(super) fn record() -> Map<String, Value> {
     let (shop, object_id) = with(|s| (s.shop.clone(), s.object_id.clone()));
     app::db()
         .get_in(keys::GAMES, &keys::game(&shop, &object_id))
         .unwrap_or_default()
 }
 
-fn update(f: impl FnOnce(&mut Map<String, Value>), cx: &mut App) {
+pub(super) fn update(f: impl FnOnce(&mut Map<String, Value>), cx: &mut App) {
     let (shop, object_id) = with(|s| (s.shop.clone(), s.object_id.clone()));
     let _ = library_actions::update_game_record(&app::db(), &keys::game(&shop, &object_id), f);
     crate::shell::reload_library(cx);
@@ -334,9 +334,14 @@ pub(crate) fn bp_select_proton(path: String, cx: &mut App) {
 
 /// Sets the game's GameMode or MangoHud flag to `checked`.
 pub(crate) fn bp_set_flag(key: &'static str, checked: bool, cx: &mut App) {
+    bp_set_value(key, json!(checked), cx);
+}
+
+/// Stores a value of the game.
+pub(crate) fn bp_set_value(key: &'static str, value: Value, cx: &mut App) {
     update(
         |g| {
-            g.insert(key.into(), json!(checked));
+            g.insert(key.into(), value);
         },
         cx,
     );
@@ -417,7 +422,7 @@ fn prefix_changed(previous: Option<String>, next: Option<&str>) {
 }
 
 /// The section header: the title (21px bold) and its description.
-fn header(title: SharedString, description: Option<SharedString>) -> AnyElement {
+pub(super) fn header(title: SharedString, description: Option<SharedString>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -595,7 +600,7 @@ pub(crate) fn panel(
     shop: &str,
     object_id: &str,
     prefix_text: &SelectableText,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     if with(|s| s.shop != shop || s.object_id != object_id) {
@@ -781,6 +786,9 @@ pub(crate) fn panel(
                     |cx| toggle("autoRunMangohud", cx),
                 )),
         )
+        .children(super::containment_panel::sections(
+            shop, object_id, window, cx,
+        ))
         .child(
             div()
                 .flex()
