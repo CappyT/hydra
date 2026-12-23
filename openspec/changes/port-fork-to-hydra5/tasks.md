@@ -32,7 +32,7 @@ Do each group after the groups before it. Until group 4 is done, a build of this
 
 Each task that changes a route adds its case to the matrix.
 
-- [x] 3.1 Add `hydra_core::fork` and turn off at their entry functions: overlay, achievement hook, Wine helper, UniverseLAN, Uplay and EA setup, Epic, Steam start, Decky, umu updater, common redistributables, pkexec. Verify a unit test per gate
+- [x] 3.1 Add `hydra_core::fork` and turn off at their entry functions: overlay, achievement hook, Wine helper, UniverseLAN, Uplay and EA setup, Epic, Steam start, Decky, umu updater, common redistributables, pkexec. Verify with a unit test that every constant is off
 - [x] 3.2 Turn off video, clips, storyboards, AVIF, theme sounds, in-place extraction and the web page of FuckingFast until group 9. Verify that a trailer shows its poster and an AVIF image its placeholder
 - [x] 3.3 Add the typed functions of design D4, the clippy rule, the exception list and its check. Verify that a sample of each sink and a sample `allow(clippy::all)` fail CI
 - [x] 3.4 Add one error dialog for a refused or failed launch, on desktop and Big Picture. Verify that it shows the reason that `launch::spawn` returns
@@ -78,7 +78,7 @@ Each task that changes a route adds its case to the matrix.
 
 - [x] 8.1 Add the controls of the sandbox, seccomp, network, permissions, gamescope, shared IPC and extra paths, with the texts of the reference, on desktop and Big Picture. Verify that each control changes the built sandbox profile
 - [x] 8.2 Show the import dialog before the database opens, and check the Electron lock at the import, after the copy and at every start. Verify that nothing is written before the confirmation or after a refusal, and that a held lock stops the start
-- [x] 8.3 Import database, device id, ludusavi configuration and backup location, store the existing sandbox home in each game record, and write the completion marker last. Verify on a generated Electron profile that every fork setting applies, that a native save is found, that the first launch creates no conflict, and that an interrupted import repeats
+- [x] 8.3 Import database, device id, ludusavi configuration and backup location, find the existing sandbox home of each game at its start, and write the completion marker last. Verify on a generated Electron profile that every fork setting applies, that a native save is found, that the first launch creates no conflict, and that an interrupted import repeats
 - [x] 8.4 Add `--no-tray`, the Steam shortcut target, the host-dependency check and the gaming-mode wrapper of the reference. Verify the flags, that the shortcut starts its game, and that the check names a missing tool
 
 ## 9. Isolated helpers

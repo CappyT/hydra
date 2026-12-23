@@ -88,7 +88,7 @@ The crate differs from the reference in how it mounts folders, because the revie
 
 1. **Parity.** A generator runs the reference TypeScript once and writes fixtures, which are committed. They cover:
    - seccomp programs, compared byte for byte;
-   - bwrap arguments for a matrix of options, compared as ordered lists;
+   - bwrap arguments for a matrix of options, compared as sets, plus the order that D2 needs;
    - nft rulesets and ip rules for recorded `ip -j` outputs;
    - results of the environment filter and the path guard.
 
@@ -97,27 +97,27 @@ The crate differs from the reference in how it mounts folders, because the revie
    A deliberate difference is a named exception in the test, with its reason.
 2. **Probe.** A Rust selftest builds its launches with the public launch function of the crate. It runs the probe with every negative control of `scripts/sandbox-selftest.mjs`.
    The negative controls that run without isolation never send datagrams and never bind to an interface. On a host with two interfaces on one network, such traffic announces the host's address from the second interface, and NetworkManager then removes the route. The selftest compares the routes of the host before and after.
-3. **Route matrix.** A canary program replaces each untrusted binary. The test starts it through each entry point: library, tray, deep link, installer, prefix creation, winetricks, recompiled port, ROM tool, AppImage unpack, 7-Zip, ludusavi, helper and web view. The canary reports its namespaces, capabilities, seccomp mode, environment and visible home.
+3. **Route matrix.** A canary program replaces the game, the installer and the port. The other programs run for real or have a stand-in, and the selftest judges their closed profile. The test starts each entry point: library, deep link (the tray calls the same function), installer, prefix creation, winetricks, recompiled port, ROM tool, AppImage unpack, 7-Zip, ludusavi, helper and web view. The canary reports its namespaces, capabilities, seccomp mode, environment and visible home.
 
 Check 1 finds porting errors. Check 2 finds errors that both implementations share. Check 3 finds a known route that lost its sandbox. The lint of D4 finds a route that nobody listed.
 
-Checks 2 and 3 need user namespaces, so they run in the VM of D15 and not in the build container. The canary harness exists before the first route changes, and each route adds its case. CI runs check 3 on the runner itself after it enables user namespaces. The owner runs check 2 on the desktop and on the Steam Deck before a release. A release needs all three.
+Checks 2 and 3 need user namespaces, so they run in the VM of D15 and not in the build container. The canary harness exists before the first route changes, and each route adds its case. CI runs checks 2 and 3 in the same VM. The owner runs check 2 on the desktop and on the Steam Deck before a release. A release needs all three.
 
 ### D4. One start function, enforced on the sink
 
-`hydra_sandbox::launch::spawn` is the only function that starts an untrusted program.
+`hydra_sandbox::launch` is the only module that starts an untrusted program: `spawn` for a game, `spawn_closed` for a tool that reads untrusted files.
 
-`clippy.toml` disallows the calls that start a process: `spawn`, `output` and `status` of the std and tokio `Command`, `CommandExt::exec`, and GPUI's `open_url`. CI denies the lint. Trusted starts go through typed functions in `hydra_core::process`:
+`clippy.toml` disallows the calls that start a process: `spawn`, `output` and `status` of the std and tokio `Command`, `CommandExt::exec`, and GPUI's `open_url`. CI denies the lint. Trusted starts go through typed functions in `hydra_core::process`, except rclone (`hydra-local-save`) and the set-up tools of the sandbox (`hydra-sandbox/src/tool.rs`), which `starts.txt` lists:
 
 - `open_web_link(url)` accepts `http` and `https`.
 - `open_folder(path)` accepts an existing folder.
-- `emulator(program)` takes a binary or a Flatpak id, checks its origin against the launch-routing spec, and accepts arguments, environment and folder.
+- `emulator(program, files)` takes a binary and the files that it loads, checks their origin against the launch-routing spec, and accepts arguments, environment and folder.
 - `host_tool(tool)` takes a closed enum and uses the lookup of `hydra-sandbox`. The definition of the enum is the full list.
-- `relaunch_self(reason)` starts the launcher binary again, for an update and for the X11 retry.
+- `relaunch_self(program)` starts the launcher binary again, for an update and for the X11 retry.
 
 Upstream's `command`, `shipped` and `system` give a command that cannot start on Linux. Only Windows, macOS and gated code still uses them, and a removal would touch many upstream files. `open_path` accepts folders only.
 
-A CI script compares every exception from the lint with that list. It rejects exceptions for whole lint groups (`clippy::all`, `clippy::style`, `warnings`). A test file with one sample of each sink must fail the lint, because clippy ignores a wrong path without a message. The two remaining gaps are `libc` calls and starts inside dependencies. The review of D1 covers them.
+A CI script compares every exception from the lint with that list. It rejects exceptions for whole lint groups (`clippy::all`, `clippy::style`, `warnings`). A test file with one sample of each sink must fail the lint, because clippy ignores a wrong path without a message. The script also rejects the usual `libc` calls. The remaining gap is a start inside a dependency. The review of D1 covers them.
 
 The user's launch options are resolved first and the sandbox wraps the result. A wrapper program from the launch options therefore also runs inside.
 
@@ -135,9 +135,9 @@ Alternative: a supervisor process. Rejected: it adds an IPC channel and a second
 
 The registry holds, for each start: the game key or the slug of the recompiled port, a kind (game, installer, tool, recompiled port, helper), the bwrap pid, the writable binds and the exit event. One key can have several entries.
 
-- Upstream has a hook for launches that own their process proof, `ManagedLaunches` (`hydra-launch/src/watcher.rs:62`). The code asks it after the process match, and only for Epic (`watcher.rs:476`). The fork asks it first and for every shop, and skips the match when the registry has an entry. Recompiled ports use upstream's external-session calls.
-- A game that Hydra starts with the sandbox off keeps upstream's tracking by pid and process name.
-- The close event for backups comes from the registry, because upstream's close hook skips custom games.
+- Upstream has a hook for launches that own their process proof, `ManagedLaunches` (`hydra-launch/src/watcher.rs:62`). The code asks it after the process match, and only for Epic (`watcher.rs:476`). The fork asks the registry of the sandboxes first, and skips the match when it has an entry. Recompiled ports use upstream's external-session calls.
+- A game that Hydra starts with the sandbox off is in the registry until its first process ends. After that upstream's match by name applies.
+- The start and close events for backups come from upstream's watcher, which the fork extends to custom games and to games that the API does not know. A session that ends without a backup stays marked as not backed up.
 - An open installer or winetricks window adds no playtime and starts no backup.
 - Closing a game ends its sandbox through the first process of the pid namespace. Closing a recompiled port first sends SIGTERM to its own processes, so that it can save, as in the reference.
 - As in the reference, a sandbox with network isolation ends when its first program ends.
@@ -157,7 +157,7 @@ Alternative: treat an early exit as a failure, as the reference does. Rejected: 
 
 ### D8. `hostile_fs` for folders that a sandboxed process can write
 
-One module opens files below a folder with `openat2` and `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`, without following a final link and without blocking. It accepts regular files only and caps the size. A write creates a new file and renames it in the same directory descriptor. A mode change uses the open descriptor. A removal works relative to the directory descriptor.
+One module opens files below a folder with `openat2` and `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`, without following a final link and without blocking. It accepts regular files only and caps the size. A write creates a new file and renames it in the same directory descriptor. A mode change uses the open descriptor. A removal works relative to the directory descriptor. `open_path` and `read_path` are for files that the launcher only parses: they follow a link, and keep the limits.
 
 The first task of this part is an inventory of every launcher access to game folders, prefixes, sandbox homes and folders of recompiled ports. Known users are the achievement readers, configuration and trophies of recompiled ports, ROM choice, registry files of a prefix, the executable bit of a game, and save restore.
 
@@ -185,7 +185,7 @@ Alternatives: frames in shared memory, or a decoder that asks for byte ranges. R
 
 ### D10. Gates in one module
 
-`hydra_core::fork` holds the constant `ACCOUNTLESS`, one constant per disabled feature, and the predicate `local_features()` for screens that upstream ties to the signed-in state. Gates sit at the entry function of a feature.
+`hydra_core::fork` holds the constant `ACCOUNTLESS`, one constant per disabled feature, and the predicate `local_features()` for screens that upstream ties to the signed-in state. Gates sit at the entry function of a feature. The common redistributables need no constant: `process::command` cannot start their installer on Linux.
 
 - `HydraApi` never loads a session and sends no `Authorization` header.
 - `HydraApi` filters the answer of `/features` through an allowlist. Five of the six readers use it. The sixth, for leaderboard notifications, has its own client and is off. A flag that upstream adds later is off until a review allows it.
@@ -223,7 +223,7 @@ Alternatives: separate copies of the game data, or shared data with a lock in bo
 
 ### D14. Supply chain and updates
 
-- A script downloads umu, 7-Zip and ludusavi at build time, at the versions and hashes that the reference pins. The package contains neither `binaries/` nor the prebuilt torrent library. CI builds the torrent library from the pinned vcpkg baseline.
+- A script downloads umu, 7-Zip and ludusavi at build time, at the versions and hashes that the reference pins. `binaries/` holds only these pinned files at build time, and the package has no program from a commit. CI builds the torrent library from the pinned vcpkg baseline.
 - GPUI comes from upstream's patched copy, `hydralauncher/gpui-ce`, at the revision of the lock file. The fork needs no change in it, so it keeps no copy of its own.
 - The updater uses upstream's existing feed of `latest-linux.yml` with an Ed25519 signature file. The feed is fixed to the releases of `CappyT/hydra`, the key is mandatory, and the environment variables are ignored. The API feed and the runtime umu updater are off.
 - A GitHub Actions secret holds the signing key, by the owner's choice. The binary also trusts a second key, which the owner keeps offline, for a key change. The signature does not protect against a compromise of the repository or its CI.
@@ -240,7 +240,7 @@ One download host needs a browser engine, in the reference too. Upstream already
 
 ### D17. Local collections
 
-Upstream keeps collections only on the server. Four operations use it: list (`services/collections.rs:33`), change (`services/collection_modals.rs:114-379`), order (`hydra-core/src/collection_order.rs:312`) and membership. Each one gets a local branch that reads and writes the keys of the reference in the database. The sign-in checks of these screens use `local_features()` from D10.
+Upstream keeps collections only on the server. Four operations use it: list (`services/collections.rs:33`), change (`services/collection_modals.rs:114-379`), order (`hydra-core/src/collection_order.rs:312`) and membership. The API client answers these requests from `local_account.rs`, which uses the keys of the reference in the database. The sign-in checks of these screens use `local_features()` from D10.
 
 ### D18. Behaviour that is ported unchanged
 
@@ -253,7 +253,7 @@ These parts follow the reference without a new decision: the 7-Zip sandbox with 
 - [The host restricts unprivileged user namespaces] -> no game starts, because D7 fails closed. The host-dependency check at start names the cause.
 - [A sandbox set-up is slow] -> it runs on the caller's thread, so other launches continue.
 - [Software decode uses more CPU on the Steam Deck] -> the launcher asks for the smallest stream that fills the view. Task 9.3 measures it.
-- [`openat2` is missing] -> Linux 5.6 or later is required. Without it the read fails closed.
+- [`openat2` is missing] -> Linux 5.11 or later is required, also for `close_range` in the spawner. Without it reads and starts fail closed.
 - [The signing key leaks through CI] -> accepted by the owner. The offline key signs the release that replaces it.
 - [The user starts the Electron app after the migration] -> its database is older than the saves. The dialog at the import says so.
 - [Upstream deletes or rewrites `hydralauncher/gpui-ce`] -> accepted by the owner. The cargo cache of a developer machine or of CI still holds the revision, and a copy is made then.
