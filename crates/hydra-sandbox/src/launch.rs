@@ -6,9 +6,9 @@ use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, poll};
@@ -23,11 +23,15 @@ use crate::profile::{
 use crate::registry::{self, Kind, Running};
 use crate::seccomp::{self, Level, Mode};
 use crate::settings::Settings;
-use crate::{audio, egress_loader, env, input, network, paths, spawner, trusted_bin};
+use crate::{audio, egress_loader, env, input, network, paths, spawner, tool, trusted_bin};
 
 /// Longer than every bounded wait of the network wrapper together.
 const READY_LIMIT: Duration = Duration::from_secs(60);
 const MAX_REASON: usize = 4096;
+/// Descriptors of the folders in bwrap: above the fixed ones, below those of the
+/// spawner.
+const FIRST_FOLDER_FD: i32 = 10;
+const MAX_FOLDERS: usize = 100;
 
 /// Where the output of the program goes. Its input is always `/dev/null`.
 #[derive(Debug, Default)]
@@ -193,15 +197,17 @@ fn spawn_with(
     let mut read_write = launch.read_write.clone();
     read_write.extend(launch.prefix.clone());
     read_write.extend(settings.extra_paths.iter().map(PathBuf::from));
-    for path in read_write.iter().chain([&home]) {
-        paths::check(path, dirs)?;
+    let mut all = read_write.clone();
+    all.push(home.clone());
+    all.sort();
+    all.dedup();
+    if all.len() > MAX_FOLDERS {
+        return Err(SandboxError::refused("The game has too many added paths"));
     }
-    let all: Vec<PathBuf> = read_write.iter().chain([&home]).cloned().collect();
-    paths::check_nested(&all)?;
-    if let Some(prefix) = &launch.prefix {
-        prepare("the game prefix", fs::create_dir_all(prefix))?;
-    }
-    prepare("the game sandbox home", fs::create_dir_all(&home))?;
+    // a prefix or home that is new is created here
+    let opened = paths::open_writable(&all, &registry::writable(), dirs)?;
+    let numbers = FIRST_FOLDER_FD..;
+    let open = all.iter().cloned().zip(numbers.clone()).collect();
     let machine_id_file = state.join("machine-ids").join(&name);
     prepare(
         "the game sandbox identity",
@@ -250,6 +256,8 @@ fn spawn_with(
         session: session(dirs),
         read_write: read_write.clone(),
         read_only,
+        open,
+        resolver: network::host_resolver_file(),
         home: Some(home.clone()),
         machine_id: Some(machine_id_file),
         share_ipc: settings.share_ipc,
@@ -264,7 +272,10 @@ fn spawn_with(
         devices: !helper,
     };
     alter_profile(&mut profile);
-    read_write.push(home);
+    let writable = opened.iter().map(|folder| folder.real.clone()).collect();
+    let folders = numbers
+        .zip(opened.into_iter().map(|folder| folder.fd))
+        .collect();
     let mut prepared = Prepared {
         args: profile::interactive(&profile, &RealHost),
         filter: settings
@@ -274,7 +285,9 @@ fn spawn_with(
         input: launch.input,
         home: Some(dirs.home.clone()),
         working_dir: launch.working_dir,
-        writable: read_write,
+        writable,
+        folders,
+        by_launcher: false,
         output: launch.output,
     };
     alter_start(&mut prepared);
@@ -302,6 +315,14 @@ fn spawn_closed_from(
     input: Option<OwnedFd>,
     output: Output,
 ) -> Result<Arc<Running>> {
+    // the launcher makes these paths, partly from names of a server
+    let climbs = |path: &Path| path.components().any(|part| part == Component::ParentDir);
+    if let Some(bind) = profile.binds.iter().find(|bind| climbs(&bind.path)) {
+        return Err(SandboxError::refused(format!(
+            "Sandbox refuses a path with '..': {}",
+            bind.path.display()
+        )));
+    }
     let writable = profile
         .binds
         .iter()
@@ -317,6 +338,8 @@ fn spawn_closed_from(
             home: None,
             working_dir: "/".into(),
             writable,
+            folders: Vec::new(),
+            by_launcher: true,
             output,
         },
         Kind::Helper,
@@ -335,6 +358,10 @@ pub struct Prepared {
     home: Option<PathBuf>,
     working_dir: PathBuf,
     writable: Vec<PathBuf>,
+    /// The descriptors of `--bind-fd`.
+    folders: Vec<(i32, OwnedFd)>,
+    /// The launcher itself works in these folders, and can hold them.
+    by_launcher: bool,
     output: Output,
 }
 
@@ -353,16 +380,46 @@ fn filter_file(filter: &[u8]) -> io::Result<OwnedFd> {
     Ok(file.into())
 }
 
+/// Older versions follow a link in the place of a mount out of the sandbox.
+const MIN_BWRAP: (u32, u32) = (0, 12);
+
+/// "bubblewrap 0.12.0"
+fn version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.trim().strip_prefix("bubblewrap ")?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+fn bubblewrap() -> Result<PathBuf> {
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(found) = FOUND.get() {
+        return Ok(found.clone());
+    }
+    let mut old = None;
+    for candidate in trusted_bin::resolve_all("bwrap") {
+        let mut command = Command::new(&candidate);
+        command.arg("--version").stdin(Stdio::null());
+        let output = tool::run(command, None, Duration::from_secs(5));
+        let text = output.map(|output| output.stdout).unwrap_or_default();
+        if version(&text).is_some_and(|version| version >= MIN_BWRAP) {
+            return Ok(FOUND.get_or_init(|| candidate).clone());
+        }
+        old.get_or_insert(format!("{} ({})", candidate.display(), text.trim()));
+    }
+    Err(SandboxError::refused(match old {
+        Some(old) => format!(
+            "bubblewrap {}.{} or later is needed: {old} lets a game leave the sandbox. Update the system or put a newer bwrap in ~/.local/bin.",
+            MIN_BWRAP.0, MIN_BWRAP.1
+        ),
+        None => "bubblewrap (bwrap) is not available, but the sandbox is enabled. Install bubblewrap or disable the sandbox to launch this game.".into(),
+    }))
+}
+
 fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
-    let bwrap = trusted_bin::resolve("bwrap").ok_or_else(|| {
-        SandboxError::refused(
-            "bubblewrap (bwrap) is not available, but the sandbox is enabled. Install bubblewrap or disable the sandbox to launch this game.",
-        )
-    })?;
+    let bwrap = bubblewrap()?;
     let refused =
         |error: io::Error| SandboxError::refused(format!("The sandbox could not start: {error}"));
 
-    let mut fds: Vec<(i32, OwnedFd)> = Vec::new();
+    let mut fds = prepared.folders;
     if let Some(filter) = &prepared.filter {
         let file = prepare("the required seccomp filter", filter_file(filter))?;
         fds.push((SECCOMP_FD, file));
@@ -391,9 +448,14 @@ fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
         .stderr(status_writer)
         .process_group(0);
     let writable = registry::real(&prepared.writable);
-    let held = registry::starting(&writable).ok_or_else(|| {
-        SandboxError::refused("Hydra is changing the files of this program. Try again in a moment.")
-    })?;
+    let held = match prepared.by_launcher {
+        true => None,
+        false => Some(registry::starting(&writable).ok_or_else(|| {
+            SandboxError::refused(
+                "Hydra is changing the files of this program. Try again in a moment.",
+            )
+        })?),
+    };
     let child = spawner::spawn(command, fds).map_err(refused)?;
     let running = registry::add(child, kind, id, true, writable);
     drop(held);
@@ -525,6 +587,14 @@ mod tests {
         ] {
             assert!(status(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn versions_are_compared_by_number() {
+        assert_eq!(version("bubblewrap 0.12.0\n"), Some((0, 12)));
+        assert!(version("bubblewrap 0.9.0").unwrap() < MIN_BWRAP);
+        assert!(version("bubblewrap 1.0").unwrap() > MIN_BWRAP);
+        assert_eq!(version("0.13"), None);
     }
 
     #[test]

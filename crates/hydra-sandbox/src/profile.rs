@@ -109,6 +109,11 @@ pub struct Interactive {
     pub session: Session,
     pub read_write: Vec<PathBuf>,
     pub read_only: Vec<PathBuf>,
+    /// Descriptors of the checked folders, by their path. bwrap binds these and
+    /// does not resolve the names again.
+    pub open: Vec<(PathBuf, i32)>,
+    /// The resolver file of the host and its place, without an isolated network.
+    pub resolver: Option<(PathBuf, PathBuf)>,
     /// Bound over the home folder. Without it the home is an empty tmpfs.
     pub home: Option<PathBuf>,
     pub machine_id: Option<PathBuf>,
@@ -148,6 +153,16 @@ impl Args {
 
     fn bind(&mut self, kind: &str, source: &Path, target: &Path) {
         self.add([kind.as_ref(), source.as_os_str(), target.as_os_str()]);
+    }
+
+    fn bind_open(&mut self, open: &[(PathBuf, i32)], source: &Path, target: &Path) {
+        match open.iter().find(|(path, _)| path == source) {
+            Some((_, fd)) => {
+                let fd = fd.to_string();
+                self.add(["--bind-fd".as_ref(), fd.as_ref(), target.as_os_str()]);
+            }
+            None => self.bind("--bind", source, target),
+        }
     }
 
     fn set_env(&mut self, name: &str, value: impl AsRef<OsStr>) {
@@ -200,6 +215,17 @@ fn display_sockets(host: &dyn Host, runtime: &Path, session: &Session) -> Vec<St
         .collect()
 }
 
+/// Where a set-up tool outside `/usr` goes. Its folder can be below the home
+/// folder, which the program can write.
+const TOOLS: &str = "/run/hydra";
+
+fn tool_place(tool: &Path) -> PathBuf {
+    match tool.starts_with("/usr") || tool.starts_with("/bin") || tool.starts_with("/sbin") {
+        true => tool.into(),
+        false => Path::new(TOOLS).join(tool.file_name().unwrap_or_default()),
+    }
+}
+
 pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
     let session = &profile.session;
     let home = Some(session.home.as_path()).filter(|home| !home.as_os_str().is_empty());
@@ -224,7 +250,7 @@ pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
         // network namespace without capabilities, and a game could ptrace it.
         args.add(["--as-pid-1"]);
         args.add(["--cap-add", "CAP_NET_ADMIN", "--cap-add", "CAP_SYS_ADMIN"]);
-        args.set_env("HYDRA_PASTA_BIN", &network.pasta);
+        args.set_env("HYDRA_PASTA_BIN", tool_place(&network.pasta));
         if let Some(dns) = &network.dns {
             args.set_env("HYDRA_PASTA_DNS_FORWARD", &dns.forward);
             args.set_env("HYDRA_PASTA_DNS_HOST", &dns.host_resolver);
@@ -234,13 +260,31 @@ pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
             Egress::Nft => args.set_env("HYDRA_EGRESS_CONTROL_FD", CONTROL_FD.to_string()),
             Egress::IpRules(commands) => {
                 let lines: Vec<String> = commands.iter().map(|words| words.join(" ")).collect();
-                args.set_env("HYDRA_EGRESS_IP_BIN", &network.ip);
+                args.set_env("HYDRA_EGRESS_IP_BIN", tool_place(&network.ip));
                 args.set_env("HYDRA_EGRESS_IP_RULES", lines.join("\n"));
             }
         }
     }
     if profile.seccomp {
         args.add(["--seccomp", &SECCOMP_FD.to_string()]);
+    }
+
+    // What the program names or can write comes first. bwrap follows a link that
+    // the program left in its home, so such a bind can land on any path of the
+    // sandbox. Every mount of the system comes later and covers it.
+    args.add(["--tmpfs", "/tmp", "--tmpfs", "/home"]);
+    if let Some(home) = home {
+        match profile.home.as_deref().filter(|own| present(own)) {
+            Some(own) => args.bind_open(&profile.open, own, home),
+            None => args.add(["--dir".as_ref(), home.as_os_str()]),
+        }
+    }
+    args.add(["--tmpfs", "/run"]);
+    for path in profile.read_write.iter().filter(|path| present(path)) {
+        args.bind_open(&profile.open, path, path);
+    }
+    for path in profile.read_only.iter().filter(|path| present(path)) {
+        args.bind("--ro-bind", path, path);
     }
 
     args.system_tree();
@@ -253,7 +297,7 @@ pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
         "--dev",
         "/dev",
     ]);
-    args.add(["--tmpfs", "/tmp", "--tmpfs", "/dev/shm"]);
+    args.add(["--tmpfs", "/dev/shm"]);
     if let Some(file) = profile.machine_id.as_deref().filter(|file| present(file)) {
         args.bind("--ro-bind", file, Path::new("/etc/machine-id"));
     }
@@ -281,29 +325,17 @@ pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
         args.add(["--ro-bind", "/sys", "/sys"]);
     }
 
-    args.add(["--tmpfs", "/home"]);
-    if let Some(home) = home {
-        match profile.home.as_deref().filter(|own| present(own)) {
-            Some(own) => args.bind("--bind", own, home),
-            None => args.add(["--dir".as_ref(), home.as_os_str()]),
-        }
-    }
-    args.add(["--tmpfs", "/run"]);
     if let Some(runtime) = runtime {
         args.add(["--dir".as_ref(), runtime.as_os_str()]);
     }
-    // /etc/resolv.conf is a link into one of these
-    for resolver in ["/run/systemd/resolve", "/run/NetworkManager"].map(Path::new) {
-        if present(resolver) {
-            args.bind("--ro-bind", resolver, resolver);
-        }
-    }
-    // The host's resolver is not reachable from the isolated network. This bind
-    // comes last, so it wins over the two above.
-    if let Some(dns) = profile.network.as_ref().and_then(|net| net.dns.as_ref())
-        && present(&dns.resolv_conf)
-    {
-        args.bind("--ro-bind", &dns.resolv_conf, &dns.resolv_conf_target);
+    // /etc/resolv.conf can be a link into /run. Only the file goes in: the folder
+    // of systemd-resolved also holds the socket of that daemon.
+    let resolver = match profile.network.as_ref().and_then(|net| net.dns.as_ref()) {
+        Some(dns) => Some((&dns.resolv_conf, &dns.resolv_conf_target)),
+        None => profile.resolver.as_ref().map(|(file, place)| (file, place)),
+    };
+    if let Some((file, place)) = resolver.filter(|(file, _)| present(file)) {
+        args.bind("--ro-bind", file, place);
     }
     // pressure-vessel fails when the advertised session bus does not exist. The
     // real bus would be a way out, for example through systemd-run.
@@ -311,13 +343,15 @@ pub fn interactive(profile: &Interactive, host: &dyn Host) -> Vec<OsString> {
         args.bind("--ro-bind", Path::new("/dev/null"), &runtime.join("bus"));
     }
 
-    for path in profile.read_write.iter().filter(|path| present(path)) {
-        args.bind("--bind", path, path);
-    }
-
-    let mut read_only: Vec<PathBuf> = profile.read_only.clone();
+    let mut read_only: Vec<PathBuf> = Vec::new();
     if let Some(network) = &profile.network {
-        read_only.extend([network.pasta.clone(), network.ip.clone()]);
+        let tools = [&network.pasta, &network.ip];
+        if tools.iter().any(|tool| tool_place(tool) != **tool) {
+            args.add(["--tmpfs", TOOLS]);
+        }
+        for tool in tools.into_iter().filter(|tool| present(tool)) {
+            args.bind("--ro-bind", tool, &tool_place(tool));
+        }
     }
     if !profile.hide_x11 {
         read_only.extend(session.xauthority.clone());
@@ -373,12 +407,14 @@ pub fn closed(profile: &Closed) -> Vec<OsString> {
     let mut args = Args(Vec::new());
     args.add(["--unshare-all", "--die-with-parent", "--new-session"]);
     args.add(["--seccomp", &SECCOMP_FD.to_string()]);
-    args.system_tree();
-    args.add(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]);
+    // as in `interactive`: the system covers what the binds bring
+    args.add(["--tmpfs", "/tmp"]);
     for bind in order(&profile.binds) {
         let kind = if bind.writable { "--bind" } else { "--ro-bind" };
         args.bind(kind, &bind.path, &bind.path);
     }
+    args.system_tree();
+    args.add(["--proc", "/proc", "--dev", "/dev"]);
     // The program can live in the AppImage mount below /tmp.
     if let Some(program) = profile.payload.first().map(Path::new) {
         args.bind("--ro-bind", program, program);

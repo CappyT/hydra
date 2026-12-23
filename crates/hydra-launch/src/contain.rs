@@ -154,10 +154,14 @@ impl Contained {
         }
         let mut command = run.command;
         let mut hide_x11 = false;
-        if self.kind == Kind::Game
-            && gamescope::wanted(self.use_gamescope)
-            && let Some(wrapper) = gamescope::wrapper()
-        {
+        // An installer is as hostile as the game, and has no switch of its own:
+        // with gamescope it does not see the X server of the session.
+        let nested = match self.kind {
+            Kind::Game => gamescope::wanted(self.use_gamescope),
+            Kind::Installer => gamescope::wayland_session() && gamescope::wanted(None),
+            _ => false,
+        };
+        if nested && let Some(wrapper) = gamescope::wrapper() {
             command = gamescope::wrap(wrapper, command);
             hide_x11 = gamescope::wayland_session();
         }

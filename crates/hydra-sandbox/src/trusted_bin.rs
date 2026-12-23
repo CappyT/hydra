@@ -32,20 +32,26 @@ fn is_trusted(candidate: &Path, root: &Path, owner: u32) -> bool {
         })
 }
 
-fn resolve_in(name: &str, roots: &[(PathBuf, u32)]) -> Option<PathBuf> {
+fn resolve_in(name: &str, roots: &[(PathBuf, u32)]) -> Vec<PathBuf> {
     if name.is_empty() || name.contains(['/', '\0']) {
-        return None;
+        return Vec::new();
     }
     roots
         .iter()
         .map(|(root, owner)| (root.join(name), root, *owner))
-        .find(|(candidate, root, owner)| is_trusted(candidate, root, *owner))
+        .filter(|(candidate, root, owner)| is_trusted(candidate, root, *owner))
         .map(|(candidate, ..)| candidate)
+        .collect()
 }
 
 /// The host program `name`. System folders win. `~/.local/bin` is last, for
 /// SteamOS, whose system image is read-only.
 pub fn resolve(name: &str) -> Option<PathBuf> {
+    resolve_all(name).into_iter().next()
+}
+
+/// Every trusted program with this name, in the same order.
+pub fn resolve_all(name: &str) -> Vec<PathBuf> {
     let mut roots: Vec<(PathBuf, u32)> = SYSTEM_DIRS.map(|dir| (dir.into(), 0)).into();
     if let Some(home) = std::env::var_os("HOME") {
         let own = rustix::process::getuid().as_raw();

@@ -473,7 +473,7 @@ pub fn compatibility_context(
         .and_then(|roots| {
             wine::effective_prefix(&roots, prefs, text(game, "winePrefixPath"), Some(object_id))
         })
-        .map(|p| wine::resolve_prefix_path(&p.to_string_lossy(), &wine::home()));
+        .map(|p| wine::named_prefix_path(&p.to_string_lossy(), &wine::home()));
     Compatibility {
         proton_path,
         wine_prefix,
@@ -536,7 +536,7 @@ fn cleanup_stale_compatibility_processes(
     let Some(prefix) = prefix else { return };
     let default = wine::Roots::current()
         .and_then(|roots| wine::default_prefix_for_game(&roots, prefs, object_id))
-        .map(|p| wine::resolve_prefix_path(&p.to_string_lossy(), &wine::home()));
+        .map(|p| wine::named_prefix_path(&p.to_string_lossy(), &wine::home()));
     if default.as_deref() != Some(prefix) {
         return;
     }
@@ -987,7 +987,7 @@ fn expected_game_prefix(db: &Db, game: &Value, object_id: &str) -> Option<String
             )
         })
         .map(|prefix| {
-            wine::resolve_prefix_path(&prefix.to_string_lossy(), &wine::home())
+            wine::named_prefix_path(&prefix.to_string_lossy(), &wine::home())
                 .to_string_lossy()
                 .into_owned()
         })

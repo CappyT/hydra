@@ -271,3 +271,46 @@ fn a_sandboxed_process_is_no_evidence() {
     assert!(running.wait_timeout(Duration::from_secs(5)).is_some());
     assert!(registry::find(Kind::Game, "custom:forged").is_none());
 }
+
+/// The first session plants links in its own home, so that the second one mounts
+/// the game folder over the tools of the set-up.
+#[test]
+fn a_planted_home_does_not_run_code_in_the_set_up() {
+    let Some(bench) = Bench::new() else { return };
+    for (id, link) in [("usr", "/usr"), ("run", "/run"), ("root", "/")] {
+        let folder = bench.folder(&format!("{id}/Foo/bin"));
+        std::fs::copy(beside("hydra-sandbox-canary"), folder.join("canary")).unwrap();
+        // the canary in the place of the shell of the set-up
+        std::fs::copy(beside("hydra-sandbox-canary"), folder.join("bash")).unwrap();
+        let parent = folder.parent().unwrap();
+        program(
+            &folder.join("run.sh"),
+            &format!(
+                "#!/bin/bash\nif [ ! -e ~/planted ]; then touch ~/planted; cd ~; mv '{0}' moved; \
+                 mkdir -p '{1}'; ln -s {link} '{0}'; else ./canary > /dev/null; fi",
+                parent.display(),
+                parent.parent().unwrap().display(),
+            ),
+        );
+        bench.game(id, json!({}));
+        bench.launch(id, &folder.join("run.sh")).unwrap();
+        let running = registry::find(Kind::Game, &format!("custom:{id}"));
+        running.map(|running| running.wait());
+        let home = bench.root.join(format!("sandbox-homes/custom_{id}"));
+        assert!(
+            home.join("planted").exists(),
+            "{id}: the first session did not run"
+        );
+        // refused, or the program is not found, or it runs contained
+        let second = bench.launch(id, &folder.join("run.sh"));
+        std::thread::sleep(Duration::from_secs(2));
+        for report in reports(&folder) {
+            let found = violations(&report, Policy::Game);
+            assert!(found.is_empty(), "{id}: {found:?}");
+        }
+        println!(
+            "measure: planted {id}: {}",
+            if second.is_ok() { "started" } else { "refused" }
+        );
+    }
+}

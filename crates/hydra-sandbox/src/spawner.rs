@@ -43,7 +43,7 @@ fn on_thread<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> io:
 }
 
 /// First descriptor above every number that a child gets.
-const FREE_FDS: RawFd = 32;
+const FREE_FDS: RawFd = 128;
 
 fn above_targets(fd: OwnedFd) -> io::Result<OwnedFd> {
     // SAFETY: the call takes an open descriptor and returns a new one.

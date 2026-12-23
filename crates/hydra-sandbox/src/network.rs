@@ -47,6 +47,13 @@ fn resolv_conf_target() -> PathBuf {
     }
 }
 
+/// The file behind `/etc/resolv.conf` and its place, when it is outside `/etc`.
+pub(crate) fn host_resolver_file() -> Option<(PathBuf, PathBuf)> {
+    let place = resolv_conf_target();
+    let file = place.canonicalize().ok()?;
+    (!place.starts_with("/etc")).then_some((file, place))
+}
+
 fn ip_json(ip: &Path, args: &[&str]) -> Option<String> {
     let mut command = Command::new(ip);
     command.arg("-j").args(args).stdin(Stdio::null());

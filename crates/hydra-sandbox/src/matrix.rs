@@ -73,6 +73,8 @@ pub fn violations(report: &Value, policy: Policy) -> Vec<String> {
         };
         require(allowed, format!("sees {name} in the runtime folder"));
     }
+    let sockets = names("run_sockets");
+    require(sockets.is_empty(), format!("sees the sockets {sockets:?}"));
     if policy == Policy::Closed {
         let files = names("host_files");
         require(files.is_empty(), format!("sees {files:?}"));

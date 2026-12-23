@@ -53,6 +53,10 @@ pub fn default_prefix_for_game(
     prefs: Option<&Map<String, Value>>,
     object_id: &str,
 ) -> Option<PathBuf> {
+    // an id with ".." would make a folder of the user the prefix
+    if !hydra_db::keys::is_safe_id(object_id) {
+        return None;
+    }
     if let Some(root) = text(prefs, "defaultWinePrefixPath") {
         return Some(Path::new(root).join(object_id));
     }
@@ -123,6 +127,16 @@ fn lexical_absolute(path: &Path) -> PathBuf {
     out
 }
 
+/// `~` expanded, without a link resolved. The sandbox needs this name: it finds
+/// a link that a game planted on the way, which the real path does not show.
+pub fn named_prefix_path(prefix: &str, home: &Path) -> PathBuf {
+    match prefix.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => lexical_absolute(&home.join(&rest[1..])),
+        _ => lexical_absolute(Path::new(prefix)),
+    }
+}
+
 /// `~` expanded, then the real path; a prefix that doesn't exist yet keeps
 /// its missing tail under the real path of the deepest folder that does.
 pub fn resolve_prefix_path(prefix: &str, home: &Path) -> PathBuf {
@@ -171,4 +185,22 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn an_id_never_leaves_the_folder_of_the_prefixes() {
+        let roots = Roots {
+            user_data: "/data".into(),
+            electron_user_data: None,
+        };
+        let prefix = |id: &str| default_prefix_for_game(&roots, None, id);
+        assert_eq!(prefix("220"), Some("/data/wine-prefixes/220".into()));
+        for bad in ["../../../Documents", "..", "/home/u/Documents", "a/../../x"] {
+            assert_eq!(prefix(bad), None, "{bad}");
+        }
+    }
 }

@@ -270,6 +270,14 @@ pub fn find(kind: Kind, id: &str) -> Option<Arc<Running>> {
         .find(|entry| entry.kind == kind && entry.id == id)
 }
 
+/// Every folder that a running sandbox can write.
+pub(crate) fn writable() -> Vec<PathBuf> {
+    let all = all();
+    all.iter()
+        .flat_map(|entry| entry.writable.clone())
+        .collect()
+}
+
 fn holds_running(real: &Path) -> bool {
     let folder = [real.to_path_buf()];
     all().iter().any(|entry| overlap(&entry.writable, &folder))

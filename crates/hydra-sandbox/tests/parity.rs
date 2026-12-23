@@ -161,6 +161,18 @@ fn split(args: &[OsString]) -> (&[OsString], &[OsString]) {
     (&args[..end], &args[end + 1..])
 }
 
+/// Splits an argument list into its options with their values.
+fn operations(args: &[OsString]) -> Vec<Vec<OsString>> {
+    let mut operations: Vec<Vec<OsString>> = Vec::new();
+    for word in args {
+        match operations.last_mut() {
+            Some(last) if !word.as_encoded_bytes().starts_with(b"--") => last.push(word.clone()),
+            _ => operations.push(vec![word.clone()]),
+        }
+    }
+    operations
+}
+
 fn script<'a>(script: &'a str, label: &'a str) -> [&'a OsStr; 6] {
     ["/usr/bin/bash", "--norc", "-p", "-c", script, label].map(OsStr::new)
 }
@@ -194,6 +206,8 @@ fn interactive_profiles_are_identical() {
                     .into_iter()
                     .chain(paths_of(&options["extraRoBinds"]))
                     .collect(),
+                open: Vec::new(),
+                resolver: None,
                 home: path(&options["homePersistDir"]),
                 machine_id: path(&options["machineIdFile"]),
                 share_ipc: options["shareIpc"] == true,
@@ -213,7 +227,46 @@ fn interactive_profiles_are_identical() {
 
         let expected = os(&texts(&case["args"]));
         let ((built, payload), (expected, reference)) = (split(&built), split(&expected));
-        assert_eq!(built, expected, "{name}");
+        // EXCEPTION resolver folders: only the generated file goes in, because
+        // the folder of systemd-resolved holds the socket of that daemon.
+        let mut expected = operations(expected);
+        expected.retain(|operation| {
+            !["/run/systemd/resolve", "/run/NetworkManager"]
+                .iter()
+                .any(|folder| operation.get(1).is_some_and(|source| *source == *folder))
+        });
+        // EXCEPTION order: everything that the program names or can write is
+        // mounted before the system, which then covers it. The order inside
+        // both groups is the same.
+        let named: Vec<OsString> = [&options["protonDir"], &options["homePersistDir"]]
+            .into_iter()
+            .chain([&options["gameDir"], &options["winePrefix"]])
+            .filter_map(Value::as_str)
+            .map(OsString::from)
+            .chain(os(&texts(&options["extraBinds"])))
+            .chain(os(&texts(&options["extraRoBinds"])))
+            .collect();
+        let early = |operation: &Vec<OsString>| match operation[0].to_str().unwrap() {
+            "--tmpfs" => ["/tmp", "/home", "/run"]
+                .iter()
+                .any(|dir| operation[1] == *dir),
+            "--bind" | "--ro-bind" => named.contains(&operation[1]),
+            "--dir" => operation[1] == env["HOME"].as_str().unwrap(),
+            _ => false,
+        };
+        let built = operations(built);
+        let system = built
+            .iter()
+            .position(|o| o.last().unwrap() == "/usr")
+            .unwrap();
+        assert!(
+            built[system..].iter().all(|o| !early(o)),
+            "{name}: a late bind"
+        );
+        let (first, rest): (Vec<_>, Vec<_>) = expected.into_iter().partition(early);
+        let (own_first, own_rest): (Vec<_>, Vec<_>) = built.into_iter().partition(early);
+        assert_eq!(own_first, first, "{name}");
+        assert_eq!(own_rest, rest, "{name}");
 
         // EXCEPTION status channel: the start script reports `ready` and then
         // becomes the program, with and without network isolation.
@@ -291,7 +344,23 @@ fn closed_profiles_are_identical() {
         let ((built, payload), (expected, reference)) = (split(&built), split(&expected));
         // EXCEPTION extraction filter: the reference has no seccomp filter here.
         assert_eq!(built[3..5], ["--seccomp", "3"]);
-        assert_eq!([&built[..3], &built[5..]].concat(), expected);
+        // EXCEPTION order: as in the interactive profile. The program itself is
+        // the last bind in both.
+        let mut own = operations(&[&built[..3], &built[5..]].concat());
+        let mut reference_order = operations(expected);
+        let system = own
+            .iter()
+            .position(|o| o.last().unwrap() == "/usr")
+            .unwrap();
+        for bind in list(&case["binds"]) {
+            let place = own
+                .iter()
+                .position(|o| o.last().unwrap() == text(&bind["path"]));
+            assert!(place.is_none_or(|place| place < system));
+        }
+        own.sort();
+        reference_order.sort();
+        assert_eq!(own, reference_order);
         // EXCEPTION status channel.
         assert_eq!(payload[..6], script(START_SCRIPT, "hydra-start"));
         assert_eq!(&payload[6..], reference);

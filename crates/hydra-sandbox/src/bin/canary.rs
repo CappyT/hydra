@@ -5,6 +5,23 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+/// Sockets below `dir`, without those of the session.
+fn sockets(dir: &Path, session: &Path, depth: u32) -> Vec<String> {
+    use std::os::unix::fs::FileTypeExt;
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (path, kind) = (entry.path(), entry.file_type());
+        match kind {
+            Ok(kind) if kind.is_dir() && depth < 6 && path != session => {
+                found.extend(sockets(&path, session, depth + 1));
+            }
+            Ok(kind) if kind.is_socket() => found.push(path.display().to_string()),
+            _ => {}
+        }
+    }
+    found
+}
+
 fn main() {
     let namespace =
         |name: &str| fs::metadata(format!("/proc/self/ns/{name}")).map_or(0, |m| m.ino());
@@ -50,6 +67,7 @@ fn main() {
         "session": names(&runtime),
         "devices": names(Path::new("/dev")),
         "host_files": host_files,
+        "run_sockets": sockets(Path::new("/run"), &runtime, 0),
     });
     let text = report.to_string();
     println!("{text}");
