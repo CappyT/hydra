@@ -65,7 +65,10 @@ fn can_execute(path: &Path) -> bool {
     path.is_file()
 }
 
-#[allow(clippy::disallowed_methods, reason = "macOS code: the command cannot start on Linux")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "macOS code: the command cannot start on Linux"
+)]
 pub fn resolve_mac_app_bundle_executable(target: &str) -> Option<String> {
     let root = find_mac_app_bundle_root(target)?;
     let macos = Path::new(&root).join("Contents").join("MacOS");

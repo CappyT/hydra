@@ -66,8 +66,12 @@ jobs:
           cache-bin: false
           save-if: ${{ github.event_name == 'push' }}
 
+      - name: Exceptions from the lint on program starts
+        run: tools/lint/starts.sh
+
+      # upstream has warnings of its own; a start outside the sandbox is an error
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets
+        run: cargo clippy --locked --workspace --all-targets -- -D clippy::disallowed_methods -D unfulfilled_lint_expectations
 
       - name: Tests
         run: cargo test --locked --workspace

@@ -4,6 +4,7 @@
 //!
 //!   HYDRA_LIVE_TEST=1 ./archive-live --test-threads=1
 
+#![allow(clippy::disallowed_methods, reason = "a test, never in the launcher")]
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::{symlink, PermissionsExt};

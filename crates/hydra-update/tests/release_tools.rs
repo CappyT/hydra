@@ -1,5 +1,6 @@
 //! The scripts in tools/release write what the updater reads.
 #![cfg(target_os = "linux")]
+#![allow(clippy::disallowed_methods, reason = "a test, never in the launcher")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

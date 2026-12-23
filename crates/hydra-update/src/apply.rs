@@ -450,6 +450,10 @@ pub fn install_on_start(
 }
 
 /// Starts `command` on its own, outliving this process.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "not on Linux: relaunch_self starts the new build"
+)]
 pub fn spawn_detached(command: &mut Command) -> std::io::Result<()> {
     command
         .stdin(std::process::Stdio::null())
@@ -487,6 +491,9 @@ pub fn relaunch(program: &Path, pid: u32) -> std::io::Result<()> {
 /// [`relaunch`] with more arguments for the new start (`--hidden`, the
 /// arguments this start got).
 pub fn relaunch_with(program: &Path, pid: u32, args: &[String]) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let mut command = hydra_core::process::relaunch_self(program);
+    #[cfg(not(target_os = "linux"))]
     let mut command = hydra_core::process::command(program);
     command.arg(UPDATED_FROM).arg(pid.to_string()).args(args);
     if let Some(dir) = program.parent() {
@@ -497,6 +504,15 @@ pub fn relaunch_with(program: &Path, pid: u32, args: &[String]) -> std::io::Resu
     for var in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
         command.env_remove(var);
     }
+    #[cfg(target_os = "linux")]
+    return command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .own_session()
+        .spawn()
+        .map(drop);
+    #[cfg(not(target_os = "linux"))]
     spawn_detached(&mut command)
 }
 

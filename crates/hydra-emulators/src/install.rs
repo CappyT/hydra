@@ -683,7 +683,10 @@ pub fn install_directory(downloads: &Path, binary: &str) -> Option<PathBuf> {
 /// shell, which also takes the installers that ask for elevation
 /// (CreateProcess refuses those). Some(true) when it was opened through the
 /// shell, so the download stays until the shell has started it.
-#[allow(clippy::disallowed_methods, reason = "Windows installers: the command cannot start on Linux")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Windows installers: the command cannot start on Linux"
+)]
 fn run_installer(path: &Path) -> Option<bool> {
     if hydra_core::test_mode::block("emulator installer") {
         let _ = path;

@@ -1,3 +1,4 @@
+crates/hydra-archive/tests/live.rs  impl Drop
 crates/hydra-core/src/process.rs  impl Trusted
 crates/hydra-core/src/process.rs  fn an_unreviewed_command_cannot_start
 crates/hydra-emulators/src/detect.rs  fn resolve_mac_app_bundle_executable
@@ -13,6 +14,11 @@ crates/hydra-gpui/src/services/steam_page_helper.rs  fn open_attempt
 crates/hydra-gpui/src/services/steam_page_helper.rs  fn read_attempt
 crates/hydra-launch/src/processes.rs  fn kill
 crates/hydra-launch/src/universelan.rs  fn start_server
+crates/hydra-launch/tests/live.rs  fn beside
+crates/hydra-local-save/src/engine.rs  mod tests
 crates/hydra-local-save/src/rclone.rs  fn run
+crates/hydra-sandbox/src/bin/selftest.rs  fn skip
 crates/hydra-sandbox/src/spawner.rs  fn spawn
 crates/hydra-sandbox/src/tool.rs  fn run
+crates/hydra-update/src/apply.rs  fn spawn_detached
+crates/hydra-update/tests/release_tools.rs  fn tool
