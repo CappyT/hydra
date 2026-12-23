@@ -44,6 +44,7 @@ pub mod param_sfo;
 pub mod paths;
 pub mod process_tree;
 pub mod ps4_pkg;
+pub mod ra_account;
 pub mod ra_credentials;
 pub mod ra_sync;
 pub mod realtime_unlocks;

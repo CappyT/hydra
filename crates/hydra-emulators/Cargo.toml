@@ -54,6 +54,10 @@ unicode-normalization = "0.1"
 # a log file's identity (stats.ino) for the port trophy watcher
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
+[dev-dependencies]
+# a test client needs the TLS provider that the launcher installs
+rustls.workspace = true
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # the judge of the route matrix
 hydra-sandbox = { path = "../hydra-sandbox", features = ["selftest"] }

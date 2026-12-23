@@ -18,6 +18,7 @@ use gpui::{
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::api::{ApiError, Options};
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_core::integrations::{
     RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT, RaStatus, ra_error_field, ra_error_key,
 };
@@ -254,6 +255,8 @@ impl RaWindow {
     fn filled(&self, cx: &App) -> bool {
         [Field::Username, Field::Password, Field::WebApiKey]
             .iter()
+            // the password only signs in the emulators
+            .filter(|f| !ACCOUNTLESS || **f != Field::Password)
             .all(|f| !self.text(*f, cx).trim().is_empty())
     }
 
@@ -331,6 +334,13 @@ impl RaWindow {
         ui_thread::spawn(
             "ra-connect",
             move || {
+                if ACCOUNTLESS {
+                    use hydra_emulators::ra_account::{RA_API, client, connect, integration};
+                    let result = connect(&client(), RA_API, &username, &web_api_key)
+                        .map(|stored| integration(&stored))
+                        .map_err(|code| Some(code.to_string()));
+                    return (result, username, web_api_key, password);
+                }
                 let result = api.post(
                     &format!("{RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT}/connect"),
                     &json!({
@@ -341,6 +351,7 @@ impl RaWindow {
                     }),
                     Options::default(),
                 );
+                let result = result.map_err(|error| api_message(&error));
                 (result, username, web_api_key, password)
             },
             move |(result, username, web_api_key, password), cx| match result {
@@ -363,6 +374,9 @@ impl RaWindow {
                     // password only in the request)
                     let db = app::db();
                     std::thread::spawn(move || {
+                        if password.is_empty() {
+                            return;
+                        }
                         let http = hydra_emulators::emulation_saves::transfer_client();
                         hydra_emulators::ra_credentials::link(
                             &db,
@@ -376,8 +390,7 @@ impl RaWindow {
                     crate::pages::settings::integrations::on_retroachievements_connected(cx);
                     close(cx);
                 }
-                Err(error) => {
-                    let message = api_message(&error);
+                Err(message) => {
                     let text = t(ra_error_key(message.as_deref()));
                     let _ = weak.update(cx, |w, cx| {
                         match ra_error_field(message.as_deref()) {

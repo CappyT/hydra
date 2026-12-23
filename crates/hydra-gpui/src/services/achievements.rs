@@ -399,7 +399,9 @@ pub fn retro_achievements(
 /// The game page and the achievements page use RetroAchievements' list
 /// (signed in, a LaunchBox game, a Web API key saved).
 pub fn uses_retro_achievements(api: &HydraApi, shop: &str) -> bool {
-    shop == "launchbox" && api.is_logged_in() && crate::components::ra_connect::connected()
+    shop == "launchbox"
+        && hydra_core::fork::local_features(api.is_logged_in())
+        && crate::components::ra_connect::connected()
 }
 
 /// A library scan's follow-ups (blocking: the scan's worker): each game
