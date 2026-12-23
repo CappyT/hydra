@@ -220,7 +220,7 @@ fn fixed(value: f64, digits: usize) -> String {
 }
 
 fn raster(svg: &str, w: u32, h: u32, scale: f32) -> Option<Arc<RenderImage>> {
-    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_str(svg, &crate::images::svg_options()).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w.max(1), h.max(1))?;
     let size = tree.size();
     let k = (w as f32 / size.width())

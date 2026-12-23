@@ -18,7 +18,9 @@ use hydra_local_save::{
 use hydra_sandbox::registry::{self, Kind};
 use serde_json::{Map, Value, json};
 
-/// The save locations of all games, from ludusavi's project.
+/// The save locations of all games: ludusavi's list with Hydra's additions, from
+/// the server that the Electron fork uses too. It decides only what a backup
+/// scans, and the scan sees only the save folders of the game.
 const MANIFEST_URL: &str = "https://cdn.losbroxas.org/manifest.yaml";
 const MANIFEST_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MANIFEST_LIMIT: u64 = 128 << 20;

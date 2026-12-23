@@ -795,13 +795,12 @@ pub fn image_sources(blocks: &[Block]) -> Vec<String> {
 #[derive(Clone)]
 pub enum Loaded {
     Raster(Arc<RenderImage>, f32, f32),
-    Svg(Arc<gpui::Image>, f32, f32),
 }
 
 impl Loaded {
     fn size(&self) -> (f32, f32) {
         match self {
-            Loaded::Raster(_, w, h) | Loaded::Svg(_, w, h) => (*w, *h),
+            Loaded::Raster(_, w, h) => (*w, *h),
         }
     }
 }
@@ -837,14 +836,13 @@ fn read_image(http: &reqwest::blocking::Client, url: &str) -> Option<Loaded> {
     // with its icon), which isn't the picture.
     let raster = image::guess_format(&bytes).is_ok();
     let loaded = if !raster && head.contains("<svg") {
-        let options = resvg::usvg::Options::default();
-        let tree = resvg::usvg::Tree::from_data(&bytes, &options).ok()?;
-        let size = tree.size();
-        Loaded::Svg(
-            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, bytes)),
-            size.width(),
-            size.height(),
-        )
+        let tree = resvg::usvg::Tree::from_data(&bytes, &crate::images::svg_options()).ok()?;
+        let (w, h) = (tree.size().width(), tree.size().height());
+        // GPUI's own renderer reads the files that an SVG names. Twice the size
+        // keeps the picture sharp on a dense screen.
+        let side = (w.max(h) * 2.0).clamp(1.0, 2048.0) as u32;
+        let drawn = crate::images::rasterize_svg_fit(&bytes, side)?;
+        Loaded::Raster(crate::images::render_image(drawn), w, h)
     } else {
         let image = hydra_media::images::open_bytes(&bytes)?;
         let (w, h) = (image.width() as f32, image.height() as f32);
@@ -1244,7 +1242,6 @@ fn image_element(item: &Item, width: f32, ctx: &mut Ctx) -> AnyElement {
     let h = w * natural_h / natural_w.max(1.);
     let picture = match loaded {
         Loaded::Raster(image, ..) => img(image.clone()).w(px(w)).h(px(h)).into_any_element(),
-        Loaded::Svg(image, ..) => img(image.clone()).w(px(w)).h(px(h)).into_any_element(),
     };
     let mut wrap = div().id(ctx.id("img")).flex_none().child(picture);
     if let Some(href) = href.clone() {

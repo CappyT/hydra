@@ -172,7 +172,10 @@ impl Shared {
         let mut queue = lock(&self.sound);
         queue.drop_late(now, self.rate);
         let length = queue.samples.len() as f64 / 2.0 / f64::from(self.rate.max(1));
-        !queue.samples.is_empty() && queue.front + length - now >= SOUND_AHEAD_SECONDS
+        // whatever times the decoder gives, the memory has a limit
+        let limit = (SOUND_AHEAD_SECONDS * 3.0 * f64::from(self.rate.max(1))) as usize * 2;
+        queue.samples.len() >= limit
+            || !queue.samples.is_empty() && queue.front + length - now >= SOUND_AHEAD_SECONDS
     }
 }
 

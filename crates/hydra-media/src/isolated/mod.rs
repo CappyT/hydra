@@ -25,6 +25,10 @@ use wire::{FAILURE, FRAME, HEADER, Header, IMAGE, INFO, PROFILE, SOUND};
 const MAX_SOUND: u32 = 1 << 18;
 const MAX_PROFILE: u32 = 4 << 20;
 const MAX_TEXT: u32 = 4096;
+/// Seconds. A repeated clip counts on for days.
+const MAX_TIME: f64 = 1e7;
+/// A sound or a strip of the interface takes less.
+pub(crate) const ASSET_LIMIT: Duration = Duration::from_secs(60);
 /// An AVIF picture that takes longer is not shown.
 const IMAGE_LIMIT: Duration = Duration::from_secs(10);
 /// A new process after this many pictures, so that a compromised one ends.
@@ -94,7 +98,9 @@ fn check(header: &Header, limits: Limits) -> io::Result<()> {
         FAILURE => len <= MAX_TEXT,
         _ => false,
     };
-    match valid && header.time.is_finite() && header.rate.is_finite() {
+    // also false for NaN
+    let plausible = (0.0..=MAX_TIME).contains(&header.time) && (0.0..=1e6).contains(&header.rate);
+    match valid && plausible {
         true => Ok(()),
         false => Err(invalid("a record outside the limits")),
     }
@@ -189,7 +195,11 @@ impl Helper {
 }
 
 /// Runs `work` and ends the helper when it takes too long.
-fn with_deadline<T>(helper: &Arc<Running>, limit: Duration, work: impl FnOnce() -> T) -> T {
+pub(crate) fn with_deadline<T>(
+    helper: &Arc<Running>,
+    limit: Duration,
+    work: impl FnOnce() -> T,
+) -> T {
     let (done, waiting) = channel::<()>();
     let helper = helper.clone();
     std::thread::spawn(move || {
@@ -330,6 +340,10 @@ mod tests {
             Header {
                 kind: 99,
                 ..Header::default()
+            },
+            Header {
+                time: -1.92e14,
+                ..frame(2, 2, 16)
             },
             Header {
                 time: f64::NAN,

@@ -138,30 +138,40 @@ pub fn load(path: &Path) -> Result<Sound, String> {
     let file = hydra_sandbox::hostile_fs::open_path(path).map_err(|e| e.to_string())?;
     let (mut helper, _) = start_sound(Input::File(file), rate, 0.0).map_err(|e| e.to_string())?;
     let mut samples = Vec::new();
-    while let Some((header, data)) = helper.next(STILL).map_err(|e| e.to_string())? {
-        if header.kind != SOUND {
-            continue;
-        }
-        for frame in data.chunks_exact(8) {
-            let sample = |at: usize| {
-                let value =
-                    f32::from_le_bytes([frame[at], frame[at + 1], frame[at + 2], frame[at + 3]]);
-                if value.is_finite() {
-                    value.clamp(-1.0, 1.0)
-                } else {
-                    0.0
+    let handle = helper.handle();
+    crate::isolated::with_deadline(&handle, crate::isolated::ASSET_LIMIT, || {
+        while let Some((header, data)) = helper.next(STILL).map_err(|e| e.to_string())? {
+            if header.kind != SOUND {
+                continue;
+            }
+            for frame in data.chunks_exact(8) {
+                let sample = |at: usize| {
+                    let value = f32::from_le_bytes([
+                        frame[at],
+                        frame[at + 1],
+                        frame[at + 2],
+                        frame[at + 3],
+                    ]);
+                    if value.is_finite() {
+                        value.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                };
+                let (left, right) = (sample(0), sample(4));
+                match channels {
+                    1 => samples.push((left + right) / 2.0),
+                    _ => {
+                        samples.extend((0..channels).map(|c| if c % 2 == 0 { left } else { right }))
+                    }
                 }
-            };
-            let (left, right) = (sample(0), sample(4));
-            match channels {
-                1 => samples.push((left + right) / 2.0),
-                _ => samples.extend((0..channels).map(|c| if c % 2 == 0 { left } else { right })),
+            }
+            if samples.len() > MAX_FRAMES * usize::from(channels) {
+                return Err("the sound is too long".into());
             }
         }
-        if samples.len() > MAX_FRAMES * usize::from(channels) {
-            return Err("the sound is too long".into());
-        }
-    }
+        Ok::<(), String>(())
+    })?;
     if samples.is_empty() {
         return Err("the sound has no samples".into());
     }

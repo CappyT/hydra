@@ -137,7 +137,7 @@ fn svg_raster(bytes: &[u8]) -> Option<RgbaImage> {
     if !svg {
         return None;
     }
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(bytes, &crate::images::svg_options()).ok()?;
     let size = tree.size();
     let k = SVG_SIZE / size.width().max(size.height()).max(1.0);
     let (w, h) = (

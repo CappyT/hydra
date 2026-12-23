@@ -1437,7 +1437,7 @@ fn render_premultiplied(rgba: &[u8], size: u32) -> Arc<RenderImage> {
 impl Art {
     fn render(scale: f32) -> Option<Art> {
         let size = (LOGO * scale).round().max(1.0) as u32;
-        let tree = resvg::usvg::Tree::from_data(LOGO_SVG, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_data(LOGO_SVG, &crate::images::svg_options()).ok()?;
         let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
         let k = size as f32 / LOGO;
         resvg::render(

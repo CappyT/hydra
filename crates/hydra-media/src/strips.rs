@@ -123,32 +123,36 @@ pub fn decode_each(
     let file = hydra_sandbox::hostile_fs::open_path(path).map_err(|e| e.to_string())?;
     let (mut helper, _) = start_video(Input::File(file), options).map_err(|e| e.to_string())?;
     let mut count = 0;
-    while let Some((header, data)) = helper.next(limits).map_err(|e| e.to_string())? {
-        if header.kind != FRAME {
-            continue;
+    let handle = helper.handle();
+    crate::isolated::with_deadline(&handle, crate::isolated::ASSET_LIMIT, || {
+        while let Some((header, data)) = helper.next(limits).map_err(|e| e.to_string())? {
+            if header.kind != FRAME {
+                continue;
+            }
+            let (width, height) = (header.width as usize, header.height as usize);
+            let mut rgb = Vec::with_capacity(width * height * 3);
+            for pixel in data.chunks_exact(4) {
+                rgb.extend([pixel[2], pixel[1], pixel[0]]);
+            }
+            let specs = specs_for(header.width, header.height);
+            if let Some(spec) = specs
+                .iter()
+                .find(|spec| spec.row_start < 0.0 || spec.row_end > height as f32)
+            {
+                return Err(format!(
+                    "strip rows {spec:?} outside a {width}x{height} video"
+                ));
+            }
+            count += 1;
+            let strips = specs
+                .iter()
+                .map(|spec| sample(&rgb, width * 3, width, spec));
+            if !on_frame(header.rate, strips.collect()) {
+                break;
+            }
         }
-        let (width, height) = (header.width as usize, header.height as usize);
-        let mut rgb = Vec::with_capacity(width * height * 3);
-        for pixel in data.chunks_exact(4) {
-            rgb.extend([pixel[2], pixel[1], pixel[0]]);
-        }
-        let specs = specs_for(header.width, header.height);
-        if let Some(spec) = specs
-            .iter()
-            .find(|spec| spec.row_start < 0.0 || spec.row_end > height as f32)
-        {
-            return Err(format!(
-                "strip rows {spec:?} outside a {width}x{height} video"
-            ));
-        }
-        count += 1;
-        let strips = specs
-            .iter()
-            .map(|spec| sample(&rgb, width * 3, width, spec));
-        if !on_frame(header.rate, strips.collect()) {
-            break;
-        }
-    }
+        Ok::<(), String>(())
+    })?;
     match count {
         0 => Err("no frames decoded".into()),
         count => Ok(count),

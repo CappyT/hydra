@@ -76,7 +76,7 @@ fn background(size: u32, scale: f32) -> Arc<RenderImage> {
 }
 
 fn overlay(size: u32) -> Option<Arc<RenderImage>> {
-    let tree = resvg::usvg::Tree::from_str(OVERLAY_SVG, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_str(OVERLAY_SVG, &crate::images::svg_options()).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
     let k = size as f32 / 36.0;
     resvg::render(

@@ -981,11 +981,10 @@ fn request_image(o: &mut Open, url: String, cx: &mut Context<WhatsNew>) {
     });
 }
 
-/// A loaded picture (decoded, or an SVG) and its natural size.
+/// A loaded picture and its natural size.
 fn picture(loaded: Option<&Loaded>) -> Option<(gpui::ImageSource, f32, f32)> {
     Some(match loaded? {
         Loaded::Raster(image, w, h) => (image.clone().into(), *w, *h),
-        Loaded::Svg(image, w, h) => (image.clone().into(), *w, *h),
     })
 }
 

@@ -717,16 +717,21 @@ fn decode_map(file: &mut File, header: &Header) -> Option<Vec<MapEntry>> {
     )
 }
 
-fn inflate_raw(src: &[u8]) -> Option<Vec<u8>> {
+/// A hunk is a few hundred KiB. A small block can expand to any size.
+const MAX_HUNK: u64 = 32 << 20;
+
+fn read_hunk(from: impl Read) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    flate2::read::DeflateDecoder::new(src)
-        .read_to_end(&mut out)
-        .ok()?;
-    Some(out)
+    from.take(MAX_HUNK + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= MAX_HUNK).then_some(out)
+}
+
+fn inflate_raw(src: &[u8]) -> Option<Vec<u8>> {
+    read_hunk(flate2::read::DeflateDecoder::new(src))
 }
 
 fn zstd_decode(src: &[u8]) -> Option<Vec<u8>> {
-    zstd::stream::decode_all(src).ok()
+    read_hunk(zstd::stream::read::Decoder::new(src).ok()?)
 }
 
 /// A CD hunk: the base codec's sector data (ECC flags, then the base

@@ -243,8 +243,9 @@ pub fn host_tool(tool: Tool) -> std::io::Result<Trusted> {
 }
 
 /// An emulator, or a wrapper such as `gamemoderun` in front of it. Emulators are
-/// the exemption of the sandbox, because their origin is known: a file in a
-/// folder that a sandboxed program can write is refused.
+/// the exemption of the sandbox, because their origin is known: Hydra installed
+/// it, a system folder has it, or the user chose the file. A file in a game
+/// folder of the launcher is refused.
 #[cfg(target_os = "linux")]
 pub fn emulator(program: impl AsRef<OsStr>) -> std::io::Result<Trusted> {
     let program = Path::new(program.as_ref());

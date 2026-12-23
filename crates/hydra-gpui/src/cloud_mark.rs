@@ -104,7 +104,7 @@ struct Raster {
 fn raster(scale: f32) -> Option<Raster> {
     let w = ((MARK_W + 2.0 * PAD) * scale).ceil() as u32;
     let h = ((MARK_H + 2.0 * PAD) * scale).ceil() as u32;
-    let tree = resvg::usvg::Tree::from_data(LOGO, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(LOGO, &crate::images::svg_options()).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
     let k = MARK_W * scale / tree.size().width();
     let pad = PAD * scale;

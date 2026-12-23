@@ -329,6 +329,9 @@ const RETRY_DELAYS: [std::time::Duration; 2] = [
     std::time::Duration::from_millis(1200),
 ];
 
+/// Animated banners are the largest pictures of the app.
+const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
+
 /// GET `url`'s body. A transient failure (a timeout, a dropped or refused
 /// connection, a body cut short, 408 / 425 / 429 / 5xx) is tried again
 /// twice: a cover, icon or banner that failed once would stay blank for the
@@ -341,16 +344,29 @@ fn download(http: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
             .get(url)
             .header(reqwest::header::ACCEPT, CHROMIUM_IMAGE_ACCEPT)
             .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes());
-        let error = match result {
-            Ok(bytes) => return Some(bytes.to_vec()),
-            Err(error) => error,
-        };
-        let transient = match error.status() {
-            Some(status) => status.is_server_error() || matches!(status.as_u16(), 408 | 425 | 429),
-            None => {
-                error.is_timeout() || error.is_connect() || error.is_request() || error.is_body()
+            .and_then(|r| r.error_for_status());
+        let (error, transient) = match result {
+            Ok(response) => {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                match response
+                    .take(MAX_DOWNLOAD_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                {
+                    Ok(_) if bytes.len() as u64 <= MAX_DOWNLOAD_BYTES => return Some(bytes),
+                    Ok(_) => ("the picture is too large".to_string(), false),
+                    // the body was cut short
+                    Err(error) => (error.to_string(), true),
+                }
+            }
+            Err(error) => {
+                let transient = match error.status() {
+                    Some(status) => {
+                        status.is_server_error() || matches!(status.as_u16(), 408 | 425 | 429)
+                    }
+                    None => error.is_timeout() || error.is_connect() || error.is_request(),
+                };
+                (error.to_string(), transient)
             }
         };
         match RETRY_DELAYS.get(attempt).filter(|_| transient) {
@@ -397,6 +413,9 @@ fn decode_srgb<R: std::io::BufRead + std::io::Seek>(
 ) -> Option<DynamicImage> {
     use image::ImageDecoder;
     let mut decoder = reader.into_decoder().ok()?;
+    // `ImageReader::decode` checks the size of the picture, this way does not
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes()).ok()?;
     let icc = decoder.icc_profile().ok().flatten();
     let image = DynamicImage::from_decoder(decoder).ok()?;
     Some(match icc {

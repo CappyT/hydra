@@ -303,7 +303,7 @@ fn trophy(tint: Tint, scale: f32) -> Option<Arc<RenderImage>> {
         return Some(image);
     }
     let svg = crate::assets::bytes("icons/notification-trophy.svg")?;
-    let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(svg, &crate::images::svg_options()).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
     let k = size as f32 / 36.0;
     resvg::render(

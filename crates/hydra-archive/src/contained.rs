@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use hydra_sandbox::launch::{self, Output};
 use hydra_sandbox::links;
 use hydra_sandbox::profile::{Bind, Closed};
-use hydra_sandbox::registry::Running;
+use hydra_sandbox::registry::{self, Running};
 
 use crate::seven_zip::{binary, failure_message, password_error};
 
@@ -197,6 +197,18 @@ pub fn create_zip(source: &Path, destination: &Path) -> Result<(), String> {
     }
 }
 
+/// Keeps programs of the user's games out of these folders: one could put a link
+/// in the way between a sweep and the next step.
+fn hold(folders: &[PathBuf]) -> Result<registry::Held, String> {
+    registry::quiet(folders).ok_or_else(|| {
+        let folder = folders.first().map(|folder| folder.display().to_string());
+        format!(
+            "A program uses {}. Close it first.",
+            folder.unwrap_or_default()
+        )
+    })
+}
+
 fn sweep(output: &Path) -> Result<(), String> {
     links::remove_escaping(output)
         .map(drop)
@@ -214,6 +226,7 @@ pub fn extract(
 ) -> Result<bool, String> {
     let (file, output) = (absolute(file)?, absolute(output)?);
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
+    let _held = hold(std::slice::from_ref(&output))?;
     let empty = [String::new()];
     let attempts = if passwords.is_empty() {
         &empty[..]
@@ -312,6 +325,7 @@ pub fn extract_in_place(
     let (file, output) = (absolute(request.file)?, absolute(request.output)?);
     let folder = file.parent().ok_or("the archive has no folder")?;
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
+    let _held = hold(&[output.clone(), folder.to_path_buf()])?;
     sweep(folder)?;
     sweep(&output)?;
     let binds = [folder, &output].map(|path| Bind {

@@ -185,7 +185,7 @@ fn prepare_linux_compatibility(ctx: &Ctx, id: &GameId, executable: &str) -> Prep
             )
         },
         |prefix| {
-            hydra_launch::wine::resolve_prefix_path(prefix, &hydra_launch::wine::home())
+            hydra_launch::wine::named_prefix_path(prefix, &hydra_launch::wine::home())
                 .to_string_lossy()
                 .into_owned()
         },

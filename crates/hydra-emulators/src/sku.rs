@@ -231,9 +231,15 @@ fn resolve_case_insensitive(dir: &Path, name: &str) -> Option<PathBuf> {
         .find_map(|e| (e.file_name().to_string_lossy().to_lowercase() == wanted).then(|| e.path()))
 }
 
+/// A cue sheet or a PARAM.SFO of a downloaded game.
+fn read_small(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    hydra_sandbox::hostile_fs::read_path(path.as_ref(), 16 << 20)
+}
+
 /// FILE "name" TYPE lines, resolved next to the cue.
 pub fn cue_referenced_files(cue: &Path) -> Vec<PathBuf> {
-    let Ok(content) = fs::read_to_string(cue) else {
+    let Ok(content) = read_small(cue).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    else {
         return Vec::new();
     };
     let dir = cue.parent().unwrap_or(Path::new(""));
@@ -735,7 +741,7 @@ fn ps3_title_id(primary: &Path) -> Option<String> {
             primary.join("PS3_GAME").join("PARAM.SFO"),
             primary.join("sce_sys").join("param.sfo"),
         ] {
-            if let Ok(data) = fs::read(&sfo)
+            if let Ok(data) = read_small(&sfo)
                 && let Some(id) = param_sfo_title_id(&data)
             {
                 return Some(id);
@@ -799,7 +805,7 @@ pub fn verified_ps3_title_id(primary: &Path) -> Option<String> {
         }
     };
     candidates.iter().find_map(|sfo| {
-        fs::read(sfo)
+        read_small(sfo)
             .ok()
             .and_then(|data| param_sfo_title_id(&data))
     })
@@ -836,7 +842,7 @@ fn psp_disc_id(primary: &Path) -> Option<String> {
         ]
         .iter()
         .find_map(|p| {
-            fs::read(p)
+            read_small(p)
                 .ok()
                 .and_then(|d| param_sfo_value(&d, "DISC_ID"))
         });

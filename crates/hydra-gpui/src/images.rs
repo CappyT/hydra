@@ -337,8 +337,21 @@ impl ImageCache {
     }
 }
 
-fn rasterize_svg_fit(bytes: &[u8], max: u32) -> Option<RgbaImage> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+/// Options for an SVG from anywhere: an image that it names by a path or an
+/// address is left out. usvg reads such a path from the disk, also `/dev/zero`.
+pub fn svg_options() -> resvg::usvg::Options<'static> {
+    use resvg::usvg::ImageHrefResolver;
+    resvg::usvg::Options {
+        image_href_resolver: ImageHrefResolver {
+            resolve_data: ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn rasterize_svg_fit(bytes: &[u8], max: u32) -> Option<RgbaImage> {
+    let tree = resvg::usvg::Tree::from_data(bytes, &crate::images::svg_options()).ok()?;
     let s = tree.size();
     let k = (max as f32 / s.width()).min(max as f32 / s.height());
     let w = ((s.width() * k).round() as u32).max(1);
@@ -833,4 +846,29 @@ pub fn load_processed_animated_or(
         };
         crate::ui_thread::invoke(move |cx| done(picture, cx));
     });
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn an_svg_reads_no_file() {
+        let dir = std::env::temp_dir().join(format!("hydra-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = dir.join("red.png");
+        RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
+            .save(&picture)
+            .unwrap();
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image width="8" height="8" href="{}"/></svg>"#,
+            picture.display()
+        );
+        let drawn = rasterize_svg_fit(svg.as_bytes(), 8).unwrap();
+        assert!(
+            drawn.pixels().all(|pixel| pixel.0[3] == 0),
+            "the file was drawn"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
