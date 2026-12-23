@@ -16,9 +16,20 @@ fn text(download: &Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `name` below `base`, or `None` for a name that could leave it. A torrent or a
+/// server gives the names, and files below the result are written and deleted.
+pub fn inside(base: &Path, name: &Path) -> Option<PathBuf> {
+    let mut parts = name.components().peekable();
+    parts.peek()?;
+    parts
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        .then(|| base.join(name))
+}
+
 pub fn folder_path(download: &Map<String, Value>) -> Option<PathBuf> {
     let folder = text(download, "folderName")?;
-    Some(Path::new(&text(download, "downloadPath").unwrap_or_default()).join(folder))
+    let base = text(download, "downloadPath").unwrap_or_default();
+    inside(Path::new(&base), Path::new(&folder))
 }
 
 /// `sourceArchiveName` inside the download path, never the folder itself or
@@ -244,4 +255,55 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+    use crate::filename::sanitize_filename;
+    use serde_json::json;
+
+    #[test]
+    fn a_name_never_reaches_the_folder_above() {
+        for bad in ["..", "../x", "/etc", "", "a/../../b", "."] {
+            assert_eq!(inside(Path::new("/d"), Path::new(bad)), None, "{bad}");
+        }
+        assert_eq!(
+            inside(Path::new("/d"), Path::new("a/b")),
+            Some("/d/a/b".into())
+        );
+        for name in [
+            "...zip",
+            "..zip",
+            "..",
+            " ...zip",
+            "\u{1}...zip",
+            "../../x.zip",
+        ] {
+            let name = sanitize_filename(name);
+            let folder = Path::new(&name).with_extension("");
+            assert!(inside(Path::new("/d"), &folder).is_some(), "{name:?}");
+        }
+        assert_eq!(sanitize_filename("game v1.2.zip"), "game v1.2.zip");
+        assert_eq!(sanitize_filename(""), "");
+    }
+
+    #[test]
+    fn a_removal_never_deletes_the_folder_above() {
+        let dir = std::env::temp_dir().join(format!("hydra-removal-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Downloads")).unwrap();
+        std::fs::create_dir_all(dir.join("saves")).unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        for folder in ["..", "../saves", "."] {
+            let record = json!({"downloadPath": dir.join("Downloads"), "folderName": folder});
+            db.put_in(keys::DOWNLOADS, "steam:1", &record).unwrap();
+            delete_game_folder(&db, "steam:1", true).unwrap();
+            assert!(
+                dir.join("saves").is_dir() && dir.join("Downloads").is_dir(),
+                "{folder}"
+            );
+        }
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

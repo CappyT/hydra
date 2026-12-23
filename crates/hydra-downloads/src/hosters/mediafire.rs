@@ -66,7 +66,7 @@ pub async fn download_url(url: &str) -> DlResult<String> {
         if !response.status().is_success() {
             return Err(DlError::msg("Failed to fetch Mediafire page"));
         }
-        let html = response.text().await?;
+        let html = super::page_text(response).await?;
         extract_direct_url(&html)
     }
     .await;

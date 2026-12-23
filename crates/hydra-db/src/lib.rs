@@ -185,6 +185,15 @@ pub struct Db {
     path: PathBuf,
 }
 
+/// No game with an id that leaves a folder is ever in the library, so nothing
+/// that starts from a record can use such an id.
+fn check_key(sublevel: &str, key: &str) -> Result<()> {
+    match sublevel != keys::GAMES || keys::is_safe_game_key(key) {
+        true => Ok(()),
+        false => Err(Error(format!("refused a game with the key {key:?}"))),
+    }
+}
+
 impl Db {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
@@ -263,6 +272,7 @@ impl Db {
     }
 
     pub fn put_in<T: Serialize>(&self, sublevel: &str, key: &str, value: &T) -> Result<()> {
+        check_key(sublevel, key)?;
         self.put(&sublevel_key(sublevel, key), value)
     }
 
@@ -383,6 +393,7 @@ pub struct Batch {
 
 impl Batch {
     pub fn put_in<T: Serialize>(&mut self, sublevel: &str, key: &str, value: &T) -> Result<()> {
+        check_key(sublevel, key)?;
         let bytes = serde_json::to_vec(value)?;
         self.inner
             .put(sublevel_key(sublevel, key).as_bytes(), &bytes);
@@ -566,5 +577,40 @@ mod tests {
         }
         drop(db);
         assert_eq!(assert_usable_after_reopen(&dir, true), 2_399);
+    }
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn a_hostile_id_is_never_in_the_library() {
+        let dir = std::env::temp_dir().join(format!("hydra-ids-{}", std::process::id()));
+        let db = Db::open(dir.join("db")).unwrap();
+        for bad in [
+            "steam:../../../../Documents",
+            "steam:..",
+            "steam:",
+            "../x",
+            "",
+            "a/b:1",
+            "steam:x\nExec=evil",
+            "steam:a\\b",
+        ] {
+            assert!(db.put_in(keys::GAMES, bad, &1).is_err(), "{bad:?}");
+        }
+        for good in [
+            "steam:220",
+            "launchbox:0a-f",
+            "custom:4f1c-22",
+            "epic:a:b",
+            "custom:My game 2",
+        ] {
+            assert!(db.put_in(keys::GAMES, good, &1).is_ok(), "{good:?}");
+        }
+        assert!(db.put_in("other", "a/b", &1).is_ok());
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

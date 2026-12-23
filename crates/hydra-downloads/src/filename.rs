@@ -19,17 +19,22 @@ pub fn decode_uri_component(value: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Characters Windows refuses become "_".
+/// Characters Windows refuses become "_". A name from a server never starts with
+/// a dot: `..` is the folder above, and `...zip` without its extension is too.
 pub fn sanitize_filename(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                '_'
-            } else {
-                c
-            }
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
         })
-        .collect()
+        .collect();
+    let safe = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    match safe.is_empty() && !name.trim().is_empty() {
+        true => "download".into(),
+        false => safe.into(),
+    }
 }
 
 fn basename(name: &str) -> &str {

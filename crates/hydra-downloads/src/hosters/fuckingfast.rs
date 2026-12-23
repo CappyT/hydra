@@ -275,7 +275,7 @@ async fn legacy_direct_link(url: &str) -> DlResult<String> {
         s if s >= 400 => return Err(DlError::msg(format!("Network error: {s}"))),
         _ => {}
     }
-    let html = response.text().await?;
+    let html = super::page_text(response).await?;
     if html.to_lowercase().contains("rate limit") {
         log::error!("[FuckingFast] Rate limit detected");
         return Err(DlError::msg(RATE_LIMITED));

@@ -261,11 +261,18 @@ impl Extraction {
             return false;
         };
         let base = PathBuf::from(text(&download, "downloadPath").unwrap_or_default());
-        let file = base.join(&folder);
         let folder_path = Path::new(&folder);
         let extracted_name = folder_path.with_extension("");
         let extracted_folder = extracted_name.to_string_lossy().into_owned();
-        let output = base.join(&extracted_name);
+        let inside = |name| crate::removal::inside(&base, name);
+        let (Some(file), Some(output)) = (inside(folder_path), inside(&extracted_name)) else {
+            self.fail(
+                &format!("The download has the unsafe name {folder:?}"),
+                None,
+                Failure::Other,
+            );
+            return false;
+        };
         let resume =
             Self::in_place_archives(&download).contains(&file.to_string_lossy().into_owned());
         if !resume && !file.exists() {
@@ -592,7 +599,14 @@ impl Extraction {
             );
             return;
         };
-        let path = Path::new(&text(&download, "downloadPath").unwrap_or_default()).join(&folder);
+        let Some(path) = crate::removal::folder_path(&download) else {
+            self.fail(
+                &format!("The download has the unsafe name {folder:?}"),
+                None,
+                Failure::Other,
+            );
+            return;
+        };
         let Ok(meta) = std::fs::metadata(&path) else {
             self.fail(
                 "No downloaded file was found to extract",

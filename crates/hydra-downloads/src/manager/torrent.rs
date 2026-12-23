@@ -197,7 +197,7 @@ pub fn should_seed(download: &Download, seed_after_download_complete: bool) -> b
 pub(super) fn target_path(download: &Download, folder: Option<&str>) -> Option<std::path::PathBuf> {
     let base = download.get("downloadPath").and_then(Value::as_str)?;
     let folder = folder.or_else(|| download.get("folderName").and_then(Value::as_str))?;
-    (!folder.is_empty()).then(|| Path::new(base).join(folder))
+    crate::removal::inside(Path::new(base), Path::new(folder))
 }
 
 /// The folder is gone or smaller than the download. Returns the progress

@@ -106,7 +106,7 @@ async fn read_json_payload(response: reqwest::Response, request: &str) -> DlResu
         .filter(|v| !v.is_empty())
         .unwrap_or("no content-type")
         .to_string();
-    let body = response.text().await?;
+    let body = super::page_text(response).await?;
     match serde_json::from_str::<Value>(&body) {
         // A `null` body is JSON null, which the callers treat as no payload.
         Ok(Value::Null) => Ok(None),
@@ -192,7 +192,7 @@ async fn discover_script_url() -> Option<String> {
         .header("Accept", "text/html,application/xhtml+xml");
     match fetch(request, "GET", WEBSITE_URL, TIMEOUT).await {
         Ok(response) if response.status().is_success() => {
-            website_token_script_url(&response.text().await.ok()?)
+            website_token_script_url(&super::page_text(response).await.ok()?)
         }
         Ok(_) => None,
         Err(error) => {
@@ -218,7 +218,7 @@ async fn fetch_script(url: &str) -> DlResult<String> {
             response.status().as_u16()
         )));
     }
-    let script = response.text().await?;
+    let script = super::page_text(response).await?;
     if script.trim_start().starts_with('<') {
         return Err(DlError::msg(format!(
             "Gofile WT script URL returned markup: {url}"

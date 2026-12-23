@@ -70,7 +70,7 @@ pub async fn download_url(uri: &str) -> DlResult<String> {
         if status >= 400 {
             return Err(DlError::Http { status, body: None });
         }
-        let token = extract_page_token(&page.text().await?)?;
+        let token = extract_page_token(&super::page_text(page).await?)?;
         let response = super::client()
             .get(&api_url)
             .header("User-Agent", user_agent::browser())
@@ -80,7 +80,11 @@ pub async fn download_url(uri: &str) -> DlResult<String> {
             .send()
             .await?;
         let status = response.status().as_u16();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
+        let body: Value = super::page_text(response)
+            .await
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
         if status >= 400 {
             return Err(DlError::Http {
                 status,

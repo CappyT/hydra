@@ -30,7 +30,11 @@ async fn check_availability(id: &str) -> DlResult<()> {
     if status == 404 {
         return Err(DlError::msg(key::HOSTER_UNLOCK_FILE_NOT_FOUND));
     }
-    let body: Value = response.json().await.unwrap_or(Value::Null);
+    let body: Value = super::page_text(response)
+        .await
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
     let availability = body
         .get("availability")
         .and_then(Value::as_str)

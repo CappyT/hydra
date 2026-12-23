@@ -80,7 +80,7 @@ async fn request(
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         let Some(location) = location else {
-            let body = response.text().await.ok();
+            let body = super::page_text(response).await.ok();
             return Ok(Page {
                 status,
                 body,

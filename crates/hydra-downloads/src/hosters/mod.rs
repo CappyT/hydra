@@ -135,3 +135,16 @@ pub async fn assert_multipart_enabled(ctx: &Context) -> DlResult<()> {
         Err(DlError::msg("Multi-part hoster downloads are turned off."))
     }
 }
+
+/// The text of a page or an answer of a host, with a limit.
+async fn page_text(mut response: reqwest::Response) -> DlResult<String> {
+    const MAX_PAGE: usize = 16 << 20;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > MAX_PAGE {
+            return Err(DlError::msg("the page is too large"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}

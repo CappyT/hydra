@@ -111,7 +111,7 @@ pub fn create(
     let name = {
         let cleaned = remove_symbols(&title).trim().to_string();
         if cleaned.is_empty() {
-            object_id.to_string()
+            hydra_sandbox::launch::file_name(object_id)
         } else {
             cleaned
         }
@@ -189,6 +189,20 @@ fn write_shortcut(
     }
 
     if cfg!(target_os = "linux") {
+        // The desktop runs this file later, outside every sandbox: no part of it
+        // may start a new line, and the name may not leave the folder.
+        let icon = icon.map(|icon| icon.display().to_string());
+        let parts = [Some(deep_link), icon.as_deref(), executable.to_str()];
+        if !hydra_db::keys::is_safe_id(name)
+            || executable.to_str().is_none()
+            || parts
+                .iter()
+                .flatten()
+                .any(|part| part.chars().any(char::is_control))
+        {
+            log::error!("refused a shortcut with the name {name:?}");
+            return Err(());
+        }
         let file = output.join(format!("{name}.desktop"));
         let quote = |v: &str| format!("\"{}\"", v.replace('"', "\\\""));
         let mut content = format!(
@@ -197,7 +211,7 @@ fn write_shortcut(
             quote(deep_link)
         );
         if let Some(icon) = icon {
-            content.push_str(&format!("Icon={}\n", icon.display()));
+            content.push_str(&format!("Icon={icon}\n"));
         }
         std::fs::write(&file, content).map_err(|_| ())?;
         #[cfg(unix)]
@@ -231,7 +245,7 @@ pub fn create_bound_shortcuts(
     let name = {
         let cleaned = remove_symbols(title).trim().to_string();
         if cleaned.is_empty() {
-            object_id.to_string()
+            hydra_sandbox::launch::file_name(object_id)
         } else {
             cleaned
         }
@@ -549,4 +563,39 @@ pub fn create_all_with_toast(
             on_done(cx);
         },
     );
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_from_a_server_adds_no_line_and_leaves_no_folder() {
+        let dir = std::env::temp_dir().join(format!("hydra-shortcut-{}", std::process::id()));
+        let desktop = dir.join("Desktop");
+        std::fs::create_dir_all(dir.join("autostart")).unwrap();
+        std::fs::create_dir_all(&desktop).unwrap();
+        let program = Path::new("/opt/hydra");
+        let write = |name: &str, link: &str| write_shortcut(&desktop, name, link, None, program);
+        for bad in ["../autostart/x", "x\nExec=evil", "..", ""] {
+            assert!(write(bad, "hydralauncher://run").is_err(), "{bad:?}");
+        }
+        assert!(write("x", "a\nExec=evil").is_err());
+        let hostile = "../autostart/x\nExec=evil";
+        let file = write(
+            &hydra_sandbox::launch::file_name(hostile),
+            "hydralauncher://run",
+        )
+        .unwrap();
+        assert_eq!(file.parent(), Some(desktop.as_path()));
+        let text = std::fs::read_to_string(file).unwrap();
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("Exec="))
+                .count(),
+            1
+        );
+        assert_eq!(std::fs::read_dir(dir.join("autostart")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

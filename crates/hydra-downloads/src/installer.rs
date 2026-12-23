@@ -29,8 +29,7 @@ fn text<'a>(download: &'a Download, key: &str) -> Option<&'a str> {
 
 /// `<downloadPath>/<folderName>`.
 pub fn download_folder_path(download: &Download) -> Option<PathBuf> {
-    let folder = text(download, "folderName")?;
-    Some(Path::new(text(download, "downloadPath").unwrap_or_default()).join(folder))
+    crate::removal::folder_path(download)
 }
 
 /// `^setup\.exe$` first, then `^(setup|install).*\.exe$`.

@@ -79,6 +79,26 @@ pub const LOCAL_STORAGE: &str = "localStorage";
 pub const DATABASE_COMPACTED_SIZE: &str = "neoDatabaseCompactedSize";
 
 /// A game's key: `<shop>:<objectId>`.
+/// Whether an id can be one part of a path or of a line in a file. The ids come
+/// from a server, and prefixes, icons and shortcuts are named after them.
+pub fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id != "."
+        && id != ".."
+        && !id
+            .chars()
+            .any(|c| matches!(c, '/' | '\\') || c.is_control())
+}
+
+/// Whether a record with this key may be in the library.
+pub(crate) fn is_safe_game_key(key: &str) -> bool {
+    match key.split_once(':') {
+        Some((shop, id)) => is_safe_id(shop) && is_safe_id(id),
+        None => is_safe_id(key),
+    }
+}
+
 pub fn game(shop: &str, object_id: &str) -> String {
     format!("{shop}:{object_id}")
 }
