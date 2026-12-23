@@ -194,7 +194,6 @@ fn on_lifecycle(event: Lifecycle, key: &str, _game: &serde_json::Map<String, Val
         {
             automatic::run_post_exit(&ctx, &id);
         }
-        super::save_stats::after_exit(&id);
     });
 }
 
