@@ -4156,6 +4156,7 @@
     "later": "Maybe later"
   },
   "fork": {
+    "automatic_backup": "Back up saves automatically",
     "launch_refused_title": "Not started",
     "steamgriddb_key_required": "Add your SteamGridDB API key in Settings, Integrations, to search for artwork.",
     "classic_needs_save_folder": "Choose the save folder of this game first.",

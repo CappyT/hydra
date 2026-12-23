@@ -2602,6 +2602,7 @@
     "later": "Più tardi"
   },
   "fork": {
+    "automatic_backup": "Backup automatico dei salvataggi",
     "launch_refused_title": "Avvio non riuscito",
     "steamgriddb_key_required": "Aggiungi la tua chiave API di SteamGridDB in Impostazioni, Integrazioni, per cercare le immagini.",
     "classic_needs_save_folder": "Scegli prima la cartella dei salvataggi di questo gioco.",

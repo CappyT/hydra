@@ -1769,7 +1769,7 @@ impl SettingsPage {
             ),
             ("persistFiltersAndSorting", "persist_filters_and_sorting"),
         ]);
-        let library = [
+        let mut library = vec![
             ("hideLibraryGameBadges", "hide_library_game_badges"),
             (
                 "hideLibraryReadySizeBadges",
@@ -1784,6 +1784,12 @@ impl SettingsPage {
             ),
             ("autoplayAnimatedArtwork", "autoplay_animated_artwork"),
         ];
+        // both libraries need an account or a feature that is off
+        library.retain(|(key, _)| match *key {
+            "hideSteamLibraryBadges" => !hydra_core::fork::ACCOUNTLESS,
+            "hideEpicLibraryBadges" => hydra_core::fork::EPIC,
+            _ => true,
+        });
         let classics = [
             ("hideClassicsBookmark", "hide_classics_bookmark"),
             ("classicsUseHeroLayout", "classics_use_hero_layout"),
@@ -1895,13 +1901,15 @@ impl SettingsPage {
             .child(
                 group(tr("settings.gameplay_metadata"))
                     .child(metadata)
-                    .child(self.check(
-                        "enableGogAchievements",
-                        tr("settings.enable_gog_achievements"),
-                        pref_bool(&p, "enableGogAchievements"),
-                        true,
-                        cx,
-                    ))
+                    .when(hydra_core::fork::UNIVERSELAN, |d| {
+                        d.child(self.check(
+                            "enableGogAchievements",
+                            tr("settings.enable_gog_achievements"),
+                            pref_bool(&p, "enableGogAchievements"),
+                            true,
+                            cx,
+                        ))
+                    })
                     // souvenirs go to the profile of an account
                     .when(!hydra_core::fork::ACCOUNTLESS, |d| {
                         d.child(souvenirs_row).child(

@@ -131,6 +131,9 @@ pub fn render(subscribed: bool, window: &mut Window) -> AnyElement {
             true,
         ),
     ];
+    if !hydra_core::fork::UNIVERSELAN {
+        items.retain(|item| item.id != "enable-gog-achievements");
+    }
     if !crate::services::features::enabled("SCREENSHOTS") {
         items.retain(|item| item.id != "show-sensitive-screenshots");
     }

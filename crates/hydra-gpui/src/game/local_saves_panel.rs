@@ -297,7 +297,7 @@ impl Render for LocalSaves {
                 checkbox(
                     "local-save-automatic",
                     automatic,
-                    tr("game_details.enable_automatic_cloud_sync"),
+                    tr("fork.automatic_backup"),
                     !can_toggle,
                 )
                 .on_click(move |_, _, cx| {

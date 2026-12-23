@@ -182,7 +182,7 @@ impl LocalSavesState {
         let busy = shown.busy.is_some();
         let toggled = key.to_string();
         let automatic = Checkbox::new(PRIMARY_CONTROL_ID, values.automatic)
-            .label(t("game_details.enable_automatic_cloud_sync"))
+            .label(t("fork.automatic_backup"))
             .block(true)
             .disabled(!values.can_automatic)
             .on_change(move |checked, _, cx| {
