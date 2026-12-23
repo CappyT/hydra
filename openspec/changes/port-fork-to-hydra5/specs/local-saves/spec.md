@@ -35,14 +35,14 @@ When this device has unsynced play and another device has a newer backup, the lo
 - **THEN** both versions exist after the next launch and the user is told
 
 ### Requirement: Retention
-After each automatic backup the launcher SHALL keep the newest N unprotected backups and all protected backups. N is 10 unless the user sets it globally or per game.
+After each backup the launcher SHALL keep the newest N unprotected backups and all protected backups. N is 10 unless the user sets it globally or per game.
 
 #### Scenario: Protected backup
 - **WHEN** retention runs
 - **THEN** no protected backup is deleted
 
 ### Requirement: Contained scan and restore
-A backup SHALL NOT include files reached through a link out of the save location. A restore SHALL write only into the prefix or the sandbox home of the game, whatever the backup metadata says. For a classic it SHALL write only into the save folders that the launcher knows for its emulator.
+A backup SHALL NOT include files reached through a link out of the save location. A restore SHALL write only into the prefix or the sandbox home of the game, whatever the backup metadata says. For a classic it SHALL write only into the save folder that the user chose for that game, and without one it SHALL make no automatic backup and tell the user.
 
 #### Scenario: Linked secret
 - **WHEN** a game replaces a save file with a link to `~/.ssh/id_ed25519`

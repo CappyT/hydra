@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Safe access to hostile folders
-When the launcher reads or writes a folder that a sandboxed process can write, it SHALL NOT follow a link out of that folder, SHALL NOT block on a special file and SHALL read a bounded amount.
+When the launcher reads or writes a folder that a sandboxed process can write, it SHALL NOT follow a link out of that folder, SHALL NOT block on a special file and SHALL read a bounded amount. A file that the launcher only parses, such as an achievement file, MAY be read through a link: its content reaches no other program.
 
 #### Scenario: Pipe as achievement file
 - **WHEN** a game replaces an achievement file with a named pipe
@@ -18,7 +18,7 @@ The launcher SHALL NOT write into the folders of a recompiled port while a proce
 
 #### Scenario: Trophy reset during play
 - **WHEN** the user resets trophies while the port runs
-- **THEN** the launcher reports the port as busy
+- **THEN** the launcher writes nothing in the port folder until the port ends, and resets the trophies then
 
 ### Requirement: Process data never selects what runs
 The launcher SHALL NOT store an executable path, a prefix or a launch option taken from a process that is in another process namespace, and SHALL NOT take a prefix from any process.

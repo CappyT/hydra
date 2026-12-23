@@ -198,7 +198,7 @@ New crate `hydra-local-save`: sync planner, local and rclone backends, ludusavi 
 
 - Ludusavi runs in the scan profile. It sees the save locations read-only, so a link to another place finds nothing. The launcher downloads the manifest of ludusavi and binds it.
 - The restore worker, which is embedded Python in the reference, becomes Rust on `hostile_fs`.
-- Classics run in an unsandboxed emulator, so their saves are on host paths. A restore of a classic writes only into the save folders that the launcher knows for that emulator.
+- Classics run in an unsandboxed emulator, so their saves are on host paths. A restore of a classic writes only into the folder that the user chose for that game. The automatic backup runs at the start and the end of the emulator session.
 - The planner tests of the reference are ported case by case.
 
 ### D12. Achievements keep upstream's detector

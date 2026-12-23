@@ -10,7 +10,7 @@ Signed out, the launcher SHALL load achievement definitions, detect unlocks from
 - **THEN** the achievement shows as unlocked with its time
 
 ### Requirement: Reset
-The user SHALL be able to reset the achievements of a game, and the reset SHALL NOT delete files outside the prefix and the game folder.
+The user SHALL be able to reset the achievements of a game, and the reset SHALL NOT delete files outside the prefix, the game folder and, for a classic, the trophy files of its emulator.
 
 #### Scenario: Linked achievement folder
 - **WHEN** the achievement folder is a link to another folder of the home

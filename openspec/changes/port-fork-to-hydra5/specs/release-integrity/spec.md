@@ -3,14 +3,14 @@
 ## ADDED Requirements
 
 ### Requirement: Origin of bundled binaries
-Every third-party binary in a release SHALL come from a pinned official release with a verified SHA-256, or SHALL be built from pinned source by the fork's CI. No release SHALL contain a binary that upstream committed.
+Every third-party binary in a release SHALL come from a pinned official release with a verified SHA-256, or SHALL be built from pinned source by the fork's CI. A shared library MAY come from the signed packages of the distribution of the build image, which bring its security updates; `libdav1d` runs only in the closed sandbox. No release SHALL contain a binary that upstream committed.
 
 #### Scenario: Torrent library
 - **WHEN** CI builds a release
 - **THEN** the torrent library in it was compiled in that CI from the pinned source
 
 ### Requirement: No unpinned runtime binaries
-The launcher SHALL NOT download and run its own tools at run time without a hash pinned in the release. Emulators and recompiled ports that the user installs are the exception: a port runs in the sandbox.
+The launcher SHALL NOT download and run its own tools at run time without a hash pinned in the release. Emulators and recompiled ports that the user installs are the exception: a port runs in the sandbox. A runtime that a program downloads inside the sandbox, such as the Proton of umu, is untrusted like a game.
 
 #### Scenario: New umu release
 - **WHEN** umu publishes a new version

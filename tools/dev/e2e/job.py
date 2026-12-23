@@ -198,7 +198,12 @@ try:
     tree = children(app.pid)
     app.send_signal(signal.SIGKILL)
     app.wait()
-    alive = lambda: [p for p in tree if os.path.exists(f"/proc/{p}") and " Z " not in open(f"/proc/{p}/stat").read()]
+    def running(pid):
+        try:
+            return " Z " not in open(f"/proc/{pid}/stat").read()
+        except OSError:
+            return False
+    alive = lambda: [p for p in tree if running(p)]
     end = time.time() + 5
     while alive() and time.time() < end:
         time.sleep(0.1)

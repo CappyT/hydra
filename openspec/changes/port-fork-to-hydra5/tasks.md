@@ -101,7 +101,7 @@ Each task that changes a route adds its case to the matrix.
 - [x] 11.1 Run the full matrix in CI. Verify that every route of design D3 has a case
 - [ ] 11.2 Run the selftest on the host and on the owner's Steam Deck. Verify exit code 0 and that each skipped check has a named reason. Needs the owner
 - [x] 11.3 Compare listeners, contacted hosts, linked libraries and child processes of the final build with the reference. Verify that each addition has an entry in `docs/FORK.md`
-- [ ] 11.4 Give the final diff to reviewers who wrote none of it, with the task to pass a limit of the policy table. Verify that no such way stays open
+- [x] 11.4 Give the final diff to reviewers who wrote none of it, with the task to pass a limit of the policy table. Verify that no such way stays open
 
 ## Workflow follow-up
 
