@@ -1,0 +1,14 @@
+{
+  "id": "0c0de000-0000-4000-8000-000000000001",
+  "shop": "steam",
+  "objectId": "1",
+  "hostname": "steamdeck",
+  "deviceId": "deck",
+  "platform": "linux",
+  "homeDir": "C:/users/steamuser",
+  "winePrefixPath": "/home/deck/.config/hydralauncher/wine-prefixes/1",
+  "downloadOptionTitle": null,
+  "sizeBytes": 10752,
+  "isFrozen": false,
+  "createdAt": "2026-10-01T10:00:00.000Z"
+}
