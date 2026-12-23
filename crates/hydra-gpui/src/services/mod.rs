@@ -48,7 +48,8 @@ pub mod game_transfer;
 pub mod games;
 pub mod gamification;
 pub mod help;
-#[cfg(feature = "webview")]
+// Linux: the page runs in hydra-webview, so it needs no engine here
+#[cfg(any(target_os = "linux", feature = "webview"))]
 #[cfg_attr(target_os = "linux", path = "hoster_browser/linux.rs")]
 pub mod hoster_browser;
 pub mod installer;
@@ -95,8 +96,9 @@ pub mod webview_host;
 #[cfg(windows)]
 pub mod webview_runtime;
 
+#[cfg(all(not(feature = "webview"), not(target_os = "linux")))]
+pub use no_webview::hoster_browser;
 #[cfg(not(feature = "webview"))]
 pub use no_webview::{
-    auth_window, epic_auth_window, hoster_browser, hydra_cloud_page, steam_openid,
-    steam_page_helper,
+    auth_window, epic_auth_window, hydra_cloud_page, steam_openid, steam_page_helper,
 };

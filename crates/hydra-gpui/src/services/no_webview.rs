@@ -62,6 +62,7 @@ pub mod epic_auth_window {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub mod hoster_browser {
     use gpui::App;
 
