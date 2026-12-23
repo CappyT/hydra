@@ -72,7 +72,7 @@ Alternative: track `main`. Rejected: it changes too often to review each commit.
 
 ### D2. New crate `hydra-sandbox`
 
-It holds the sandbox profiles, seccomp assembler, egress policy, audio endpoint, path guard, the only trusted-binary lookup, environment filter, spawner and registry. It depends on `libc`, `rustix`, `serde_json`, `sha2` and `log`, which are in the lock file already. It does not depend on GPUI or `hydra-core`. It builds and tests on the host without the container, and a reviewer can read it alone.
+It holds the sandbox profiles, seccomp assembler, egress policy, audio endpoint, path guard, the only trusted-binary lookup, environment filter, spawner and registry. It depends on `libc`, `rustix`, `serde_json`, `sha2` and `log`, which are in the lock file already. It does not depend on GPUI or `hydra-core`. Its tests run in seconds, and a reviewer can read it alone.
 
 Alternative: run the TypeScript code of the reference. Rejected: every launch then needs a Node runtime.
 
@@ -88,6 +88,7 @@ Alternative: run the TypeScript code of the reference. Rejected: every launch th
 
    A deliberate difference is a named exception in the test, with its reason.
 2. **Probe.** A Rust selftest builds its launches with the public launch function of the crate. It runs the probe with every negative control of `scripts/sandbox-selftest.mjs`.
+   The negative controls that run without isolation never send datagrams and never bind to an interface. On a host with two interfaces on one network, such traffic announces the host's address from the second interface, and NetworkManager then removes the route. The selftest compares the routes of the host before and after.
 3. **Route matrix.** A canary program replaces each untrusted binary. The test starts it through each entry point: library, tray, deep link, installer, prefix creation, winetricks, recompiled port, ROM tool, AppImage unpack, 7-Zip, ludusavi, helper and web view. The canary reports its namespaces, capabilities, seccomp mode, environment and visible home.
 
 Check 1 finds porting errors. Check 2 finds errors that both implementations share. Check 3 finds a known route that lost its sandbox. The lint of D4 finds a route that nobody listed.
@@ -220,7 +221,7 @@ Alternatives: separate copies of the game data, or shared data with a lock in bo
 
 ### D15. Build environment
 
-`tools/dev/Containerfile` holds the Ubuntu 24.04 packages of upstream's CI, FFmpeg from its pinned source and Rust 1.100.1. `tools/dev/run.sh` runs a command in it. The selftest runs on the host, because nested user namespaces do not work in this container.
+`tools/dev/Containerfile` holds the Ubuntu 24.04 packages of upstream's CI, FFmpeg from its pinned source and Rust 1.100.1. `tools/dev/run.sh` runs a command in it. The selftest is built there and runs on the host, because nested user namespaces do not work in this container.
 
 ### D16. The FuckingFast page in its own binary
 

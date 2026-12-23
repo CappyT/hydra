@@ -15,17 +15,17 @@ Do each group after the groups before it. Until group 4 is done, a build of this
 
 ## 2. Sandbox crate
 
-- [ ] 2.1 Write `crates/hydra-sandbox/tests/golden/generate.mjs`. It runs the modules of a reference checkout, given by path, with recorded host facts, and writes the fixtures of design D3. Verify that a run on the host and a run in the container give identical files
-- [ ] 2.2 Port `sandbox-seccomp.ts` to `seccomp`. Verify byte equality for all levels in normal and audit mode, and the syscall numbers against the kernel headers
-- [ ] 2.3 Port `sandbox-egress.ts` and `sandbox-network.ts`. Verify ruleset and ip-rule equality on the recorded inputs
-- [ ] 2.4 Port `sandbox-paths.ts`, `sandbox-env.ts`, `sandbox-game-dir.ts`, `sandbox-permissions.ts`, `sandbox-input.ts` and `resolve-system-binary.ts`. Verify the fixtures and the ported reference tests
+- [x] 2.1 Write `crates/hydra-sandbox/tests/golden/generate.mjs`. It runs the modules of a reference checkout, given by path, with recorded host facts, and writes the fixtures of design D3. Verify that a run on the host and a run in the container give identical files
+- [x] 2.2 Port `sandbox-seccomp.ts` to `seccomp`. Verify byte equality for all levels in normal and audit mode, and the syscall numbers against the kernel headers
+- [x] 2.3 Port `sandbox-egress.ts` and `sandbox-network.ts`. Verify ruleset and ip-rule equality on the recorded inputs
+- [x] 2.4 Port `sandbox-paths.ts`, `sandbox-env.ts`, `sandbox-game-dir.ts`, `sandbox-permissions.ts`, `sandbox-input.ts` and `resolve-system-binary.ts`. Verify the fixtures and the ported reference tests
 - [ ] 2.5 Port `sandbox-command-builder.ts` and `extraction-sandbox.ts` to `profile`, and add the helper, scan and webview profiles. Verify argument equality for the option matrix of the game and extraction profiles, with the seccomp filter of extraction as a named exception. Verify the other profiles against the policy table
-- [ ] 2.6 Write the spawner thread, the status channel, the registry and `launch::spawn`. Verify that a sandbox outlives the calling thread and ends with the process, that a panic in a request leaves running sandboxes alive, that the child has only the listed descriptors, and that a bwrap error returns its reason
-- [ ] 2.7 Port the network wrapper with the status channel as a named exception, and `sandbox-egress-loader.ts`. Verify the ported loader tests, and that a pasta that exits after its start returns an error with the reason, with nft and with ip rules
-- [ ] 2.8 Port `sandbox-audio.ts`. Verify on the host that the endpoint plays, refuses to record and outlives the calling thread
+- [x] 2.6 Write the spawner thread, the status channel, the registry and `launch::spawn`. Verify that a sandbox outlives the calling thread and ends with the process, that a panic in a request leaves running sandboxes alive, that the child has only the listed descriptors, and that a bwrap error returns its reason
+- [x] 2.7 Port the network wrapper with the status channel as a named exception, and `sandbox-egress-loader.ts`. Verify the ported loader tests, and that a pasta that exits after its start returns an error with the reason, with nft and with ip rules
+- [x] 2.8 Port `sandbox-audio.ts`. Verify on the host that the endpoint plays, refuses to record and outlives the calling thread
 - [ ] 2.9 Port `sandbox-launch.ts`, `sandbox-stdio.ts`, `sandbox.ts` and `resolve-launch-command.ts` to `launch`: bind checks, homes, machine id, egress plan, audio choice, refusals. Verify the ported reference tests
-- [ ] 2.10 Write `hostile_fs`. Verify tests for link, parent link, FIFO, device, oversized file, a swap during a write, and a removal through a link
-- [ ] 2.11 Write the binary `hydra-sandbox-selftest`. Verify that its list of checks and negative controls equals the reference `scripts/sandbox-selftest.mjs`, that it prints every skipped check, and that it exits 0 on the host with the unchanged probe and no skipped check
+- [x] 2.10 Write `hostile_fs`. Verify tests for link, parent link, FIFO, device, oversized file, a swap during a write, and a removal through a link
+- [x] 2.11 Write the binary `hydra-sandbox-selftest`. Verify that its list of checks and negative controls equals the reference `scripts/sandbox-selftest.mjs`, that it prints every skipped check, and that it exits 0 on the host with the unchanged probe and no skipped check
 - [ ] 2.12 Write the canary program and the matrix harness, and a CI job for it on the runner. Verify that a canary started outside the sandbox fails the job
 
 ## 3. Routes
