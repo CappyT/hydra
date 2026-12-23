@@ -105,11 +105,13 @@ pub fn install_panic_hook() {
                 && let Ok(exe) = std::env::current_exe()
             {
                 eprintln!("wayland: {message}; trying X11 (XWayland) instead");
-                let status = hydra_core::process::command(exe)
+                let mut retry = hydra_core::process::command(exe);
+                retry
                     .args(std::env::args_os().skip(1))
                     .env_remove("WAYLAND_DISPLAY")
-                    .env("HYDRA_X11_RETRY", "1")
-                    .status();
+                    .env("HYDRA_X11_RETRY", "1");
+                crate::services::instance::pass_to(&mut retry);
+                let status = retry.status();
                 std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
             }
             // a page panicked after the app was up: the app again, on the

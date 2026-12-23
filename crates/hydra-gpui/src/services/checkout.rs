@@ -101,23 +101,13 @@ pub fn open_external_checked(url: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        let mut child = hydra_core::process::command(opener)
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Failed to open: {e}"))?;
+        let mut child =
+            hydra_core::process::open_web_link(url).map_err(|e| format!("Failed to open: {e}"))?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => return Ok(()),
-                Ok(Some(status)) => return Err(format!("Failed to open: {opener} {status}")),
+                Ok(Some(status)) => return Err(format!("Failed to open: {status}")),
                 Ok(None) if std::time::Instant::now() < deadline => {
                     std::thread::sleep(std::time::Duration::from_millis(100))
                 }
@@ -145,5 +135,8 @@ pub fn open_external(url: &str) {
     #[cfg(target_os = "macos")]
     let _ = hydra_core::process::command("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = hydra_core::process::command("xdg-open").arg(url).spawn();
+    match hydra_core::process::open_web_link(url) {
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(error) => log::warn!("cannot open {url}: {error}"),
+    }
 }

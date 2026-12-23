@@ -15,7 +15,8 @@ use serde_json::Value;
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct RecentGame {
     label: String,
-    executable: String,
+    /// "shop:objectId"
+    key: String,
     /// `customIconUrl`, else `iconUrl`.
     #[cfg_attr(not(windows), allow(dead_code))]
     icon_url: Option<String>,
@@ -59,7 +60,7 @@ fn recent_games(db: &Db) -> Vec<RecentGame> {
                 .find(|url| !url.is_empty());
             RecentGame {
                 label: label(&text("title")),
-                executable: text("executablePath"),
+                key: format!("{}:{}", text("shop"), text("objectId")),
                 icon_url,
             }
         })
@@ -95,15 +96,11 @@ pub(crate) fn run(action: Action, cx: &mut gpui::App) {
     match action {
         // the main window shows (or a new one opens)
         Action::Open => crate::services::deeplink::show_main_window(cx),
-        // the game's executable opens
-        Action::Game(executable) => {
-            let _ = std::thread::Builder::new()
-                .name("tray-open-game".into())
-                .spawn(move || {
-                    if !hydra_launch::open_path(&executable) {
-                        log::error!("Failed to open {executable}");
-                    }
-                });
+        // as from the library, so in the sandbox
+        Action::Game(key) => {
+            if let Some((shop, object_id)) = key.split_once(':') {
+                super::games::play(shop, object_id, cx);
+            }
         }
         Action::Quit => {
             super::main_window::quit(cx);
@@ -269,7 +266,7 @@ mod imp {
                             .and_then(|url| RENDERED.with(|r| r.borrow().get(url).cloned()));
                         let entry = MenuGame {
                             label: game.label.into(),
-                            executable: game.executable,
+                            key: game.key,
                             icon,
                         };
                         (entry, game.icon_url)
@@ -304,17 +301,17 @@ mod imp {
             crate::ui_thread::invoke(move |cx| {
                 let icon = crate::images::render_image(icon);
                 RENDERED.with(|r| r.borrow_mut().insert(url.clone(), icon.clone()));
-                let mut executables = Vec::new();
+                let mut keys = Vec::new();
                 GAMES.with(|g| {
                     for (game, game_url) in g.borrow_mut().iter_mut() {
                         if game_url.as_deref() == Some(url.as_str()) {
                             game.icon = Some(icon.clone());
-                            executables.push(game.executable.clone());
+                            keys.push(game.key.clone());
                         }
                     }
                 });
                 // an open menu shows it too
-                tray_menu::set_icon(&executables, icon, cx);
+                tray_menu::set_icon(&keys, icon, cx);
             });
         });
     }
@@ -439,8 +436,8 @@ mod imp {
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             let mut menu = vec![item(&self.open, || Action::Open), ksni::MenuItem::Separator];
             for game in &self.games {
-                let executable = game.executable.clone();
-                menu.push(item(&game.label, move || Action::Game(executable.clone())));
+                let key = game.key.clone();
+                menu.push(item(&game.label, move || Action::Game(key.clone())));
             }
             menu.push(ksni::MenuItem::Separator);
             menu.push(item(&self.quit, || Action::Quit));

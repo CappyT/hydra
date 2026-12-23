@@ -162,8 +162,15 @@ fn prepare_linux_compatibility(ctx: &Ctx, id: &GameId, executable: &str) -> Prep
         ctx,
         prefix.as_deref(),
         |prefix| {
+            let prefix = std::path::Path::new(prefix);
             hydra_launch::umu::prepare_prefix(
-                std::path::Path::new(prefix),
+                &hydra_launch::contain::Contained::new(
+                    &db,
+                    hydra_sandbox::registry::Kind::Tool,
+                    &status_key,
+                    prefix,
+                ),
+                prefix,
                 compat.proton_path.as_deref(),
                 Some(&id.object_id),
                 Some(&status_key),

@@ -4034,5 +4034,8 @@
     "share_description": "Story, Feed and Wide versions, ready for social media.",
     "cta": "See your Recap",
     "later": "Maybe later"
+  },
+  "fork": {
+    "launch_refused_title": "Not started"
   }
 }

@@ -409,7 +409,11 @@ fn open_path_and_check(path: &Path) -> bool {
             .spawn()
             .is_ok()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        hydra_launch::open_path(&path.to_string_lossy())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let mut command = hydra_core::process::command(if cfg!(target_os = "macos") {
             "open"
@@ -489,6 +493,7 @@ fn tracked_launch(path: &Path, method: &str) -> LaunchResult {
     (true, true)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn open_untracked(path: &Path) -> LaunchResult {
     let launched = open_path_and_check(path);
     if launched {
@@ -500,6 +505,7 @@ fn open_untracked(path: &Path) -> LaunchResult {
 }
 
 /// Spawn `command`; `on_exit` runs once the process closes.
+#[cfg(windows)]
 fn spawn_tracked(
     mut command: Command,
     on_exit: impl FnOnce(Option<i32>) + Send + 'static,
@@ -606,10 +612,18 @@ fn execute_installer(path: &Path, run: &Arc<Run>, proton_path: Option<PathBuf>) 
         game_id: Some(run.object_id.clone()),
         ..Default::default()
     };
+    let contained = hydra_launch::contain::Contained::new(
+        &run.handles.db,
+        hydra_sandbox::registry::Kind::Installer,
+        &run.key,
+        path,
+    );
     let exit_run = run.clone();
     let on_exit: hydra_launch::umu::OnExit = Box::new(move |code| exit_run.on_exit(code));
-    match hydra_launch::umu::launch_executable_observed(
-        &path.to_string_lossy(),
+    let program = path.to_string_lossy();
+    let failure = match hydra_launch::umu::launch_executable_observed(
+        &contained,
+        &program,
         &options,
         Some(on_exit),
     ) {
@@ -622,27 +636,24 @@ fn execute_installer(path: &Path, run: &Arc<Run>, proton_path: Option<PathBuf>) 
             run.on_exit(early.code);
             return tracked_launch(path, "with umu-run");
         }
-        Err(error) => {
-            log::error!(
-                "Failed to execute game installer with umu-run: {}",
-                error.message
-            )
+        Err(error) if error.refused => {
+            super::launch_error::report(error.message);
+            return (false, false);
         }
-    }
-    let mut wine = hydra_core::process::command("wine");
-    wine.arg(path);
-    if let Some(dir) = path.parent() {
-        wine.current_dir(dir);
-    }
-    if let Some(prefix) = &run.wine_prefix {
-        wine.env("WINEPREFIX", prefix);
-    }
-    let exit_run = run.clone();
-    match spawn_tracked(wine, move |code| exit_run.on_exit(code)) {
-        Ok(()) => tracked_launch(path, "with wine"),
+        Err(error) => error.message,
+    };
+    log::error!("Failed to execute game installer with umu-run: {failure}");
+    let prefix = run.wine_prefix.as_deref();
+    match hydra_launch::launch_with_wine(&contained, &program, None, &[], prefix) {
+        Ok(running) => {
+            let exit_run = run.clone();
+            std::thread::spawn(move || exit_run.on_exit(Some(running.wait())));
+            tracked_launch(path, "with wine")
+        }
+        // The desktop's handler for a .exe would run it outside the sandbox.
         Err(error) => {
-            log::error!("Failed to execute game installer with wine: {error}");
-            open_untracked(path)
+            super::launch_error::report(format!("{failure}. {error}"));
+            (false, false)
         }
     }
 }

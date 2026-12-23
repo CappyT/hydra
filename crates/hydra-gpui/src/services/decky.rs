@@ -157,6 +157,9 @@ pub fn entity(cx: &App) -> Option<Entity<Decky>> {
 /// Linux only (or with HYDRA_DECKY_HOME): the startup update, then the
 /// sidebar's info.
 pub fn install(cx: &mut App) {
+    if !hydra_core::fork::DECKY_PLUGIN {
+        return;
+    }
     if !cfg!(target_os = "linux") && std::env::var_os("HYDRA_DECKY_HOME").is_none() {
         return;
     }

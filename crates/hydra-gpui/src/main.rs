@@ -249,6 +249,11 @@ fn main() {
         eprintln!("hydra: already running; handed the launch over");
         return;
     }
+    #[cfg(target_os = "linux")]
+    if let services::instance::Lock::Refused(reason) = &lock {
+        startup::fatal(reason);
+        return;
+    }
     startup::set_logs(user_data.join(hydra_core::logger::logs_dir_name()));
     startup::install_panic_hook();
     // <userData>/logs, before anything else logs
@@ -588,8 +593,10 @@ fn main() {
                 // before the library's sync, which stops when the account Epic
                 // reads here changes while it runs
                 // the Epic integration (and its startup sync)
-                services::epic::init(&epic_data);
-                services::epic_launch::init();
+                if hydra_core::fork::EPIC {
+                    services::epic::init(&epic_data);
+                    services::epic_launch::init();
+                }
                 // the library's account sync (upload + merge, the sources)
                 services::library_sync::init(cx);
                 // the Steam library watch (installs and uninstalls Steam makes)

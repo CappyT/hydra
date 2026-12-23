@@ -295,7 +295,8 @@ pub fn play_member(
     let db = app::db();
     let key = keys::game(shop, object_id);
     let game: Option<Value> = db.get_in(keys::GAMES, &key);
-    let managed_epic = shop == "epic"
+    let managed_epic = hydra_core::fork::EPIC
+        && shop == "epic"
         && game
             .as_ref()
             .and_then(|g| g.get("epicInstallation"))
@@ -376,7 +377,7 @@ pub fn play_member(
             Some(Ok(hydra_launch::Launch::Started(_))) => refresh_running(),
             Some(Err(error)) => {
                 crate::game_launcher::close(cx);
-                log::error!("Failed to start game: {error}");
+                super::launch_error::show(&error, cx);
             }
         },
     );

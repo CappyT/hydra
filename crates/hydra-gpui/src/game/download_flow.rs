@@ -1898,7 +1898,9 @@ impl GamePage {
                                 div()
                                     .id("debrid-create-account")
                                     .cursor_pointer()
-                                    .on_click(|_, _, cx| cx.open_url(&real_debrid_url()))
+                                    .on_click(|_, _, _| {
+                                        crate::services::checkout::open_external(&real_debrid_url())
+                                    })
                                     .underline()
                                     .child(tr("settings.create_real_debrid_account")),
                             ),

@@ -1575,5 +1575,8 @@
     "share_description": "Versioni Story, Feed e Wide, pronte per i social.",
     "cta": "Vedi il mio Recap",
     "later": "Più tardi"
+  },
+  "fork": {
+    "launch_refused_title": "Avvio non riuscito"
   }
 }

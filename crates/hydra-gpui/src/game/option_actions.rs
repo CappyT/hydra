@@ -556,7 +556,7 @@ fn open_save_folder() {
     #[cfg(target_os = "macos")]
     let _ = hydra_core::process::command("open").arg(&path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = hydra_core::process::command("xdg-open").arg(&path).spawn();
+    hydra_launch::open_path(&path);
 }
 
 /// A text field that can't be edited (the tracking paths).

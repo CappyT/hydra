@@ -418,8 +418,9 @@ fn render_provider(
                             .id(SharedString::from(format!("{}-token-link", provider.id)))
                             .underline()
                             .when(nav::pointer_events(), |d| {
-                                d.cursor_pointer()
-                                    .on_click(move |_, _, cx| cx.open_url(url))
+                                d.cursor_pointer().on_click(move |_, _, _| {
+                                    crate::services::checkout::open_external(url)
+                                })
                             })
                             .child("here"),
                     )

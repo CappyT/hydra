@@ -1756,6 +1756,6 @@ pub fn reveal(path: &Path) {
         } else {
             path
         };
-        let _ = hydra_core::process::command("xdg-open").arg(target).spawn();
+        hydra_launch::open_path(&target.to_string_lossy());
     }
 }

@@ -39,7 +39,8 @@ use crate::theme;
 #[derive(Clone)]
 pub struct MenuGame {
     pub label: SharedString,
-    pub executable: String,
+    /// "shop:objectId"
+    pub key: String,
     pub icon: Option<Arc<RenderImage>>,
 }
 
@@ -138,14 +139,14 @@ pub fn show(at: (f64, f64), games: Vec<MenuGame>, cx: &mut App) {
 }
 
 /// A game icon that loaded after the menu opened: the games running
-/// `executables` show it.
-pub fn set_icon(executables: &[String], icon: Arc<RenderImage>, cx: &mut App) {
+/// `keys` show it.
+pub fn set_icon(keys: &[String], icon: Arc<RenderImage>, cx: &mut App) {
     let Some(open) = OPEN.with(|o| *o.borrow()) else {
         return;
     };
     let _ = open.update(cx, |menu, _, cx| {
         for game in &mut menu.games {
-            if executables.contains(&game.executable) {
+            if keys.contains(&game.key) {
                 game.icon = Some(icon.clone());
             }
         }
@@ -381,7 +382,7 @@ impl TrayMenu {
             return;
         }
         let action = match self.games.get(index) {
-            Some(game) => Action::Game(game.executable.clone()),
+            Some(game) => Action::Game(game.key.clone()),
             None if index == self.games.len() => Action::Open,
             None => Action::Quit,
         };

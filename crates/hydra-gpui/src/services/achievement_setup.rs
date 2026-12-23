@@ -93,7 +93,7 @@ pub fn prepare_for_launch(db: &Db, key: &str) {
     let Some(executable) = super::achievement_export::executable_path(&game, object_id) else {
         return;
     };
-    if shop == "steam" {
+    if shop == "steam" && hydra_core::fork::STORE_EMULATOR_SETUP {
         configure_uplay(object_id, &executable, &game);
         hydra_core::ea_setup::configure(&executable, object_id, || fetch_definitions(object_id));
     }
@@ -101,7 +101,9 @@ pub fn prepare_for_launch(db: &Db, key: &str) {
         .get::<serde_json::Map<String, Value>>(keys::USER_PREFERENCES)
         .and_then(|p| p.get("enableGogAchievements").and_then(Value::as_bool))
         .unwrap_or(true);
-    if let Some(cache) = hydra_db::paths::native_user_data().map(|d: PathBuf| d.join("universelan"))
+    if hydra_core::fork::UNIVERSELAN
+        && let Some(cache) =
+            hydra_db::paths::native_user_data().map(|d: PathBuf| d.join("universelan"))
     {
         let prefix = (!cfg!(windows))
             .then(|| wine_prefix(&game, object_id))

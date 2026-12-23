@@ -797,9 +797,7 @@ pub fn open_screenshots_folder() {
             .arg(&directory)
             .spawn();
         #[cfg(not(windows))]
-        let opened = hydra_core::process::command("xdg-open")
-            .arg(&directory)
-            .spawn();
+        let opened = hydra_core::process::open_folder(&directory);
         if let Err(error) = opened {
             log::error!(
                 "Failed to open the screenshots folder {}: {error}",

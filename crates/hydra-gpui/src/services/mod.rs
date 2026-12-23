@@ -48,6 +48,7 @@ pub mod help;
 pub mod hoster_browser;
 pub mod installer;
 pub mod instance;
+pub mod launch_error;
 pub mod leaderboard_notifications;
 pub mod leaderboards;
 pub mod library_sync;

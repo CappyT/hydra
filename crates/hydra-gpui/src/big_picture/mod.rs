@@ -326,6 +326,21 @@ pub fn executable_not_found(cx: &mut App) {
     );
 }
 
+/// The reason of a refused start, when Big Picture is open.
+pub fn launch_refused(title: gpui::SharedString, reason: &str, cx: &mut App) {
+    if !is_open() {
+        return;
+    }
+    components::toast::show_error(
+        title,
+        hydra_bp_data::toast::ToastOptions {
+            message: Some(reason.to_string()),
+            ..Default::default()
+        },
+        cx,
+    );
+}
+
 /// Closes the Big Picture window.
 pub fn close(cx: &mut App) {
     let Some(window) = window() else {
