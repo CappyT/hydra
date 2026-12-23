@@ -59,7 +59,7 @@ fn library_section(flag: &dyn Fn(&str, bool) -> bool) -> AnyElement {
         key,
         after: None,
     };
-    let items = vec![
+    let mut items = vec![
         check(
             DOWNLOAD_NOTIFICATIONS,
             "Enable download notifications",
@@ -85,6 +85,9 @@ fn library_section(flag: &dyn Fn(&str, bool) -> bool) -> AnyElement {
             true,
         ),
     ];
+    if hydra_core::fork::ACCOUNTLESS {
+        items.truncate(2);
+    }
     settings_section(
         "Library",
         text("Choose which library activity notifications Hydra should show."),

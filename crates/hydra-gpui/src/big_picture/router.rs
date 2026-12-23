@@ -245,5 +245,21 @@ fn split(path: &str) -> (String, String) {
         Some((p, s)) => (p, format!("?{s}")),
         None => (path, String::new()),
     };
-    (normalize(pathname), search)
+    let pathname = normalize(pathname);
+    // the profile needs an account
+    if hydra_core::fork::ACCOUNTLESS && matches!(Route::parse(&pathname), Route::Profile { .. }) {
+        return ("/".into(), String::new());
+    }
+    (pathname, search)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_profile_goes_to_home() {
+        assert_eq!(split("/big-picture/profile/abc?tab=x"), split("/"));
+        assert_eq!(split("/library").0, "/library");
+    }
 }

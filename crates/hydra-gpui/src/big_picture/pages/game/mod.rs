@@ -549,7 +549,7 @@ impl GamePage {
         load_my_screenshots(shop.clone(), id.clone(), generation, 0, Vec::new());
 
         // the reviews' first page
-        {
+        if !hydra_core::fork::ACCOUNTLESS {
             let (shop, id) = (shop.clone(), id.clone());
             crate::ui_thread::spawn(
                 "bp-game-reviews",
@@ -757,6 +757,7 @@ impl GamePage {
                         let similar_games = data.similar.as_deref();
                         let similar_ready = similar_games.is_some_and(|g| !g.is_empty());
                         let has_comments = shop != "custom"
+                            && !hydra_core::fork::ACCOUNTLESS
                             && data
                                 .reviews
                                 .as_ref()
@@ -876,7 +877,7 @@ impl GamePage {
                                 ))
                                 .child(similar)
                             })
-                            .when(shop != "custom", |d| {
+                            .when(shop != "custom" && !hydra_core::fork::ACCOUNTLESS, |d| {
                                 let (list, total) = data
                                     .reviews
                                     .as_ref()

@@ -646,6 +646,12 @@ impl SidebarState {
     }
 }
 
+/// The topmost item: the profile, or without an account the bell.
+const SIDEBAR_TOP_FOCUS_ID: &str = match hydra_core::fork::ACCOUNTLESS {
+    true => ids::BIG_PICTURE_SIDEBAR_NOTIFICATIONS_ID,
+    false => ids::BIG_PICTURE_SIDEBAR_PROFILE_ID,
+};
+
 impl BigPicture {
     pub(in crate::big_picture) fn sidebar_search_effects(
         &mut self,
@@ -1165,15 +1171,19 @@ impl BigPicture {
                 has_image: avatar_url.is_some(),
                 name,
                 friend_code,
+                hide_profile: hydra_core::fork::ACCOUNTLESS,
                 profile_focus_id: ids::BIG_PICTURE_SIDEBAR_PROFILE_ID,
                 notifications_focus_id: ids::BIG_PICTURE_SIDEBAR_NOTIFICATIONS_ID,
-                notifications_focusable: expanded,
+                notifications_focusable: expanded || hydra_core::fork::ACCOUNTLESS,
                 profile_overrides,
                 notifications_overrides: FocusOverrides::new()
                     .with(FocusDirection::Up, FocusOverrideTarget::Block)
                     .with(
                         FocusDirection::Left,
-                        get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID),
+                        match hydra_core::fork::ACCOUNTLESS {
+                            true => FocusOverrideTarget::Block,
+                            false => get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID),
+                        },
                     )
                     .with(FocusDirection::Right, content_entry.clone())
                     .with(
@@ -1200,7 +1210,7 @@ impl BigPicture {
                 .map(|(index, &(item_id, label, path, glyph))| {
                     let up = match index.checked_sub(1).and_then(|i| routes.get(i)) {
                         Some(previous) => get_item_focus_target(previous.0),
-                        None => get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID),
+                        None => get_item_focus_target(SIDEBAR_TOP_FOCUS_ID),
                     };
                     let down = match routes.get(index + 1) {
                         Some(next) => get_item_focus_target(next.0),

@@ -619,6 +619,7 @@ impl ComponentLab {
             has_image: true,
             name: "UserProfile".into(),
             friend_code: "HYDRA-2026".into(),
+            hide_profile: false,
             profile_focus_id: "component-lab-user-profile",
             notifications_focus_id: "component-lab-user-profile-notifications",
             notifications_focusable: true,

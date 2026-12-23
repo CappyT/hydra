@@ -285,7 +285,9 @@ impl DangerState {
                         settings_section(
                             tr("big_picture.reset_achievements"),
                             tr_with(
-                                if game.shop() == "steam" {
+                                if hydra_core::fork::ACCOUNTLESS {
+                                    "big_picture.reset_achievements_local_description"
+                                } else if game.shop() == "steam" {
                                     "big_picture.reset_achievements_steam_description"
                                 } else {
                                     "big_picture.reset_achievements_description"
@@ -457,7 +459,9 @@ impl DangerState {
             Action::ResetAchievements => (
                 tr("big_picture.reset_achievements"),
                 with_game(
-                    if game.shop() == "steam" {
+                    if hydra_core::fork::ACCOUNTLESS {
+                        "big_picture.reset_achievements_local_description"
+                    } else if game.shop() == "steam" {
                         "big_picture.reset_achievements_steam_description"
                     } else {
                         "big_picture.reset_achievements_souvenirs_description"

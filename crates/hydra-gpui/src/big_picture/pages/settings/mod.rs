@@ -158,7 +158,11 @@ impl SettingsPage {
         ALL_TABS
             .iter()
             .copied()
-            .filter(|(id, _)| *id != "account-privacy" || signed_in)
+            .filter(|(id, _)| match *id {
+                "account-privacy" => signed_in && !hydra_core::fork::ACCOUNTLESS,
+                "screenshots" => crate::services::features::enabled("SCREENSHOTS"),
+                _ => true,
+            })
             .collect()
     }
 

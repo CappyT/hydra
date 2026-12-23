@@ -22,6 +22,8 @@ pub struct UserProfile {
     pub has_image: bool,
     pub name: SharedString,
     pub friend_code: SharedString,
+    /// No account: the bell alone, also in the collapsed sidebar.
+    pub hide_profile: bool,
     pub profile_focus_id: &'static str,
     pub notifications_focus_id: &'static str,
     pub notifications_focusable: bool,
@@ -280,7 +282,7 @@ impl UserProfile {
                 )
             });
         // collapsed: `display: none`, but the focus item stays mounted
-        let bell = if collapsed {
+        let bell = if collapsed && !self.hide_profile {
             div()
                 .id("user-profile-notification")
                 .absolute()
@@ -318,7 +320,7 @@ impl UserProfile {
                     .w_full()
                     .gap(px(theme::spacing(2.)))
                     .when(collapsed, |d| d.justify_center())
-                    .child(content)
+                    .when(!self.hide_profile, |d| d.child(content))
                     .child(bell),
             )
             .into_any_element()

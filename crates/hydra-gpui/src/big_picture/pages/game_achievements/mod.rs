@@ -1228,31 +1228,33 @@ fn summary(unlocked: usize, total: usize, bar_width: f32, has_navigated: bool) -
                 .p(px(16.))
                 .rounded(px(12.))
                 .bg(theme::secondary())
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(80.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(white(0.1))
-                        .bg(theme::background())
-                        .overflow_hidden()
-                        .map(|d| match picture.as_ref().and_then(|p| p.image()) {
-                            Some(image) => d.child(
-                                img(ImageSource::Render(image))
-                                    .size_full()
-                                    .rounded(px(7.))
-                                    .object_fit(ObjectFit::Fill),
-                            ),
-                            None if picture.is_none() => {
-                                d.child(icon("user", 32., theme::text_secondary()))
-                            }
-                            None => d,
-                        }),
-                )
+                .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(80.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(white(0.1))
+                            .bg(theme::background())
+                            .overflow_hidden()
+                            .map(|d| match picture.as_ref().and_then(|p| p.image()) {
+                                Some(image) => d.child(
+                                    img(ImageSource::Render(image))
+                                        .size_full()
+                                        .rounded(px(7.))
+                                        .object_fit(ObjectFit::Fill),
+                                ),
+                                None if picture.is_none() => {
+                                    d.child(icon("user", 32., theme::text_secondary()))
+                                }
+                                None => d,
+                            }),
+                    )
+                })
                 .child(
                     div()
                         .flex()
@@ -1272,14 +1274,18 @@ fn summary(unlocked: usize, total: usize, bar_width: f32, has_navigated: bool) -
                                         .flex_col()
                                         .gap(px(4.))
                                         .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_size(px(16.))
-                                                .line_height(px(19.2))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(theme::text())
-                                                .child(name.unwrap_or_else(|| "Anonymous".into())),
-                                        )
+                                        .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                                            d.child(
+                                                div()
+                                                    .text_size(px(16.))
+                                                    .line_height(px(19.2))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(theme::text())
+                                                    .child(
+                                                        name.unwrap_or_else(|| "Anonymous".into()),
+                                                    ),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .flex()
@@ -1457,36 +1463,39 @@ fn toolbar(
             .child(div().w(px(480.)).max_w_full().child(field))
             .child(status_select)
             .child(sort_select)
-            .child(
-                // pushed right; 16px / 600, the label 400 secondary
-                div()
-                    .ml_auto()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(16.))
-                    .line_height(theme::normal_line_height(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .whitespace_nowrap()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme::text_secondary())
-                            .child(exact(&crate::app::tr("achievement.earned_points"))),
-                    )
-                    .child(icon("medal-fill", 18., theme::text()))
-                    .child(if subscribed {
-                        div()
-                            .child(format!("{} / {}", number(earned), number(total)))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .text_color(theme::alert())
-                            .child("??? / ???")
-                            .into_any_element()
-                    }),
-            )
+            // the points come with a subscription
+            .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                d.child(
+                    // pushed right; 16px / 600, the label 400 secondary
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(16.))
+                        .line_height(theme::normal_line_height(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .whitespace_nowrap()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(theme::text_secondary())
+                                .child(exact(&crate::app::tr("achievement.earned_points"))),
+                        )
+                        .child(icon("medal-fill", 18., theme::text()))
+                        .child(if subscribed {
+                            div()
+                                .child(format!("{} / {}", number(earned), number(total)))
+                                .into_any_element()
+                        } else {
+                            div()
+                                .text_color(theme::alert())
+                                .child("??? / ???")
+                                .into_any_element()
+                        }),
+                )
+            })
             .into_any_element()
     })
 }

@@ -100,7 +100,6 @@ pub fn render(subscribed: bool, window: &mut Window) -> AnyElement {
             "disableNsfwAlert",
             false,
         ),
-        // the Screenshots feature (always on: Hydra has no feature list yet)
         item(
             "show-sensitive-screenshots",
             "screenshots_show_sensitive",
@@ -132,6 +131,9 @@ pub fn render(subscribed: bool, window: &mut Window) -> AnyElement {
             true,
         ),
     ];
+    if !crate::services::features::enabled("SCREENSHOTS") {
+        items.retain(|item| item.id != "show-sensitive-screenshots");
+    }
     if supports_souvenirs {
         items.push(Item {
             id: "enable-achievement-souvenirs",
