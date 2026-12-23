@@ -9,8 +9,8 @@ TO-DO.md
 .claude/
 .cache/
 
-# Build-time configuration (see .env.example)
-.env
+# Build-time configuration (see .env.example); the fork's `.env` holds only
+# public endpoints
 .env.local
 .env.*.local
 
@@ -27,3 +27,9 @@ TO-DO.md
 # Node dependencies and package output
 node_modules/
 /dist/
+
+# Third-party programs, from tools/fetch-binaries.sh
+/binaries/7zzs
+/binaries/umu/
+/binaries/ludusavi/
+/binaries/.fetch.*
