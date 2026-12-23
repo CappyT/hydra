@@ -58,8 +58,8 @@ Each task that changes a route adds its case to the matrix.
 - [x] 5.1 Force the signed-out state in `HydraApi`, stored user details and subscription checks. Verify that an imported session sends no token
 - [x] 5.2 Filter `/features` in `HydraApi`. Verify that, with every known flag served as on, only the allowlisted flags are on
 - [x] 5.3 Turn off analytics, update health reports, Recap, support chat and account web windows, and put WebKitGTK behind a cargo feature. Verify that `ldd` shows no WebKitGTK, and that a start with the analytics variables set contacts only hosts listed in `docs/FORK.md`
-- [ ] 5.4 Hide account elements on desktop screens. Verify that a screenshot of each screen, in English and Italian, shows no element that the accountless-mode spec forbids
-- [ ] 5.5 Hide account elements on Big Picture screens. Verify as in 5.4
+- [x] 5.4 Hide account elements on desktop screens. Verify that a screenshot of each screen, in English and Italian, shows no element that the accountless-mode spec forbids
+- [x] 5.5 Hide account elements on Big Picture screens. Verify as in 5.4
 - [x] 5.6 Add the local branch of collections (design D17), and make pins, favourites, download sources and SteamGridDB work signed out. Verify that the first four survive a restart and that an artwork search returns images
 
 ## 6. Achievements
