@@ -2,6 +2,8 @@
 # Checks what a release holds before it is signed.
 # Usage: tools/release/check-appimage.sh <AppImage> <its AppDir>
 set -euo pipefail
+# readelf translates its labels
+export LC_ALL=C
 appimage=${1:?usage: check-appimage.sh <AppImage> <AppDir>}
 appdir=${2:?usage: check-appimage.sh <AppImage> <AppDir>}
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
