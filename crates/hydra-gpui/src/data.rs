@@ -182,6 +182,10 @@ pub fn available_sources(groups: &[Rc<Presentation>]) -> (Vec<&'static str>, boo
 }
 
 fn available_sources_rc(groups: &[Rc<Presentation>]) -> (Vec<&'static str>, bool) {
+    // no linked Steam or Epic account to tell apart
+    if hydra_core::fork::ACCOUNTLESS {
+        return (vec!["hydra"], false);
+    }
     let mut set = HashSet::from(["hydra"]);
     let mut imported = false;
     for group in groups {

@@ -1184,6 +1184,10 @@ pub fn filter_games<'a>(
 
 /// The sources the library has, and whether any game is an import.
 pub fn available_sources(games: &[Presentation]) -> (Vec<&'static str>, bool) {
+    // no linked Steam or Epic account to tell apart
+    if crate::fork::ACCOUNTLESS {
+        return (vec!["hydra"], false);
+    }
     let mut set = HashSet::from(["hydra"]);
     let mut imported = false;
     for group in games {

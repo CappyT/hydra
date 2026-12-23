@@ -126,6 +126,8 @@ pub fn downloader_availability_options(
     let mut options: Vec<DownloaderAvailability> = Downloader::ALL
         .into_iter()
         .filter(|d| *d != Downloader::Epic && *d != Downloader::Hydra)
+        // upstream serves this host only to subscribers
+        .filter(|d| *d != Downloader::VikingFile || !hydra_core::fork::ACCOUNTLESS)
         .filter(|d| feature_enabled(*d, enabled_features))
         .map(|downloader| {
             let status = seen.iter().find(|(d, _, _)| *d == downloader);

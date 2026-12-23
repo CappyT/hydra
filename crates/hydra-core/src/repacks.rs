@@ -418,6 +418,8 @@ pub fn download_options(repack: &Map<String, Value>, ctx: &OptionsContext) -> Ve
     let mut options: Vec<DownloadOption> = Downloader::ALL
         .into_iter()
         .filter(|d| *d != Downloader::Epic && *d != Downloader::Hydra)
+        // upstream serves this host only to subscribers
+        .filter(|d| *d != Downloader::VikingFile || !crate::fork::ACCOUNTLESS)
         .filter_map(|downloader| {
             let (_, has_available, _) = *found.iter().find(|(d, _, _)| *d == downloader)?;
             if (downloader == Downloader::Premiumize && !ctx.premiumize_feature)
