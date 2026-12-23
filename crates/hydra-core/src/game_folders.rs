@@ -46,6 +46,31 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
     folders
 }
 
+/// What the download records name: the first folder or the file of each.
+pub fn downloaded(db: &Db) -> Vec<PathBuf> {
+    let downloads = db.entries::<Value>(keys::DOWNLOADS).unwrap_or_default();
+    let top = |(_, download): &(String, Value)| {
+        let (root, name) = folder(download)?;
+        match Path::new(name).components().next()? {
+            std::path::Component::Normal(first) => Some(root.join(first)),
+            _ => None,
+        }
+    };
+    downloads.iter().filter_map(top).collect()
+}
+
+/// The prefix that a start of the game uses, also the default one.
+pub fn prefix(preferences: &Value, key: &str, game: &Value) -> Option<PathBuf> {
+    let id = text(game, "objectId").or_else(|| Some(key.split_once(':')?.1));
+    let own = text(game, "winePrefixPath");
+    let roots = crate::wine::Roots::current()?;
+    let prefix = crate::wine::effective_prefix(&roots, preferences.as_object(), own, id)?;
+    Some(crate::wine::named_prefix_path(
+        &prefix.to_string_lossy(),
+        &crate::wine::home(),
+    ))
+}
+
 /// The folder of the program of a game.
 fn install(game: &Value, download: Option<&Value>) -> Option<PathBuf> {
     let program = Path::new(text(game, "executablePath")?);
@@ -66,7 +91,10 @@ pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
 pub fn conflict(db: &Db, key: &str, folder: &Path, around: bool) -> Option<String> {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     let own = real(folder);
-    let home = crate::wine::home();
+    #[cfg(target_os = "linux")]
+    if hydra_sandbox::grants::of_the_system(&own) {
+        return None;
+    }
     let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
     let added = preferences.get("downloadDirectories");
     let added = added.and_then(Value::as_array).into_iter().flatten();
@@ -107,18 +135,10 @@ pub fn conflict(db: &Db, key: &str, folder: &Path, around: bool) -> Option<Strin
     let program = |game: &Value| text(game, "executablePath").map(|path| real(path.as_ref()));
     let this = games.iter().find(|(id, _)| id == key);
     let this = this.and_then(|(_, game)| program(game));
-    // A folder with several games, such as the home or a disk: a program there
-    // does not load the files of the others.
+    // A program in the home, in a downloads folder or at the top of a disk does
+    // not load the games below it.
     let library = |top: &Path| {
-        let part = |path: &Path| Some(path.strip_prefix(top).ok()?.iter().next()?.to_owned());
-        top == real(&home)
-            || roots.iter().any(|root| root == top)
-            || is_mount(top)
-            || games.iter().any(|(id, game)| {
-                let folder = install(game, downloads.get(id)).map(|folder| real(&folder));
-                let other = folder.and_then(|folder| part(&folder));
-                id != key && other.is_some() && other != part(&own)
-            })
+        top == real(&crate::wine::home()) || roots.iter().any(|root| root == top) || is_mount(top)
     };
     let conflicts = |id: &String, game: &Value| {
         // two entries can be one program
@@ -128,8 +148,7 @@ pub fn conflict(db: &Db, key: &str, folder: &Path, around: bool) -> Option<Strin
             // the game could make a missing program there
             below(&path) || (path == own && other())
         };
-        let prefix = text(game, "winePrefixPath");
-        let prefix = prefix.map(|prefix| crate::wine::named_prefix_path(prefix, &home));
+        let prefix = prefix(&preferences, id, game);
         let folder = install(game, downloads.get(id));
         let loads = |path: &PathBuf| {
             let path = real(path);
@@ -243,13 +262,34 @@ mod tests {
         let prefix = dir.join("pfx");
         let free = json!({ "winePrefixPath": prefix, "sandboxDisabled": true, "title": "Free" });
         db.put_in(keys::GAMES, "custom:prefix", &free).unwrap();
+        // one of the two has the default prefix
+        let none = json!({ "objectId": "2" });
+        let default = super::prefix(&Value::Null, "steam:2", &none);
+        assert_eq!(
+            default,
+            super::prefix(&Value::Null, "steam:2", &Value::Null)
+        );
+        if let Some(default) = default {
+            let named = json!({ "winePrefixPath": default, "sandboxDisabled": true });
+            db.put_in(keys::GAMES, "custom:named", &named).unwrap();
+            assert!(conflict(&db, "steam:2", &default, true).is_some());
+            let named = json!({ "winePrefixPath": default });
+            db.put_in(keys::GAMES, "custom:named", &named).unwrap();
+            let free = json!({ "sandboxDisabled": true, "objectId": "2" });
+            db.put_in(keys::GAMES, "steam:2", &free).unwrap();
+            assert!(conflict(&db, "custom:named", &default, true).is_some());
+            db.delete_in(keys::GAMES, "steam:2").unwrap();
+            db.delete_in(keys::GAMES, "custom:named").unwrap();
+        }
         assert!(
             conflict(&db, "steam:2", &prefix, true)
                 .unwrap()
                 .contains("Free")
         );
         db.delete_in(keys::GAMES, "custom:prefix").unwrap();
-        // a loose program in the folder of all games
+        // a loose program in the downloads folder does not load all games
+        db.put(keys::USER_PREFERENCES, &json!({ "downloadsPath": dir }))
+            .unwrap();
         for (id, folder) in [("custom:c", "C"), ("custom:d", "D")] {
             let game = json!({ "executablePath": dir.join(folder).join("g.exe") });
             db.put_in(keys::GAMES, id, &game).unwrap();
@@ -258,6 +298,9 @@ mod tests {
         let loose = json!({ "executablePath": dir.join("loose.exe"), "sandboxDisabled": true });
         db.put_in(keys::GAMES, "custom:loose", &loose).unwrap();
         assert!(!shared("custom:c", &dir.join("C")) && shared("custom:d", &dir));
+        // elsewhere it can be the launcher of what is below it
+        db.put(keys::USER_PREFERENCES, &json!({})).unwrap();
+        assert!(shared("custom:c", &dir.join("C")));
         db.delete_in(keys::GAMES, "custom:loose").unwrap();
         db.delete_in(keys::GAMES, "custom:launcher").unwrap();
         game(true);

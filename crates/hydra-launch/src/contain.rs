@@ -35,6 +35,16 @@ pub fn remember_library(db: &Db) -> Result<(), SandboxError> {
     for state in &dirs.user_data {
         folders.extend(paths::LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)));
     }
+    // everything in these folders is from a download or a game too
+    let states = dirs.user_data.iter();
+    let own = states.flat_map(|state| paths::LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)));
+    let made: Vec<PathBuf> = own
+        .chain(hydra_core::game_folders::downloaded(db))
+        .collect();
+    let stored = |error| SandboxError::Refused(format!("Cannot store the downloads: {error}"));
+    if let Some(state) = hydra_sandbox::grants::own_state() {
+        hydra_sandbox::grants::adopt(&state, &made).map_err(stored)?;
+    }
     remember(folders)
 }
 
@@ -121,9 +131,7 @@ impl Contained {
                 .as_ref()
                 .map(|(root, folder)| (Path::new(root), folder.as_str())),
         );
-        let prefix = text(&game, "winePrefixPath");
-        let prefix = prefix
-            .map(|prefix| hydra_core::wine::named_prefix_path(&prefix, &hydra_core::wine::home()));
+        let prefix = hydra_core::game_folders::prefix(&preferences, key, &game);
         let shared = std::iter::once(&game_dir)
             .chain(&prefix)
             .find_map(|folder| {
@@ -208,7 +216,8 @@ impl Contained {
         {
             return Err(SandboxError::Refused(format!(
                 "This game could change {other}, because it gets the whole folder {}. \
-                 It needs a folder of its own and a prefix of its own.",
+                 Each of the two needs a folder of its own and a prefix of its own, or turn the \
+                 sandbox on for both.",
                 folder.display()
             )));
         }

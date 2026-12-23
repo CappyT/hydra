@@ -231,6 +231,7 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
             foreign = Some(folder.clone());
         }
     }
+    let removed = folder.as_ref().filter(|_| foreign.is_none());
     let volumes = if delete_source_archive {
         source_archive(&download)
             .map(|a| archive_volumes(&a))
@@ -256,8 +257,7 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let removed =
-            executable.is_empty() || folder.as_ref().is_none_or(|f| is_within(&executable, f));
+        let removed = executable.is_empty() || removed.is_some_and(|f| is_within(&executable, f));
         if removed {
             game.insert("executablePath".into(), Value::Null);
             game.insert("installedSizeInBytes".into(), Value::Null);
@@ -367,6 +367,11 @@ mod fork_tests {
         let error = delete_game_folder(&db, "steam:1", false).unwrap_err();
         assert!(error.contains("not from Hydra") && own.join("save").exists());
         assert!(db.get_in::<Value>(keys::DOWNLOADS, "steam:1").is_none());
+        // a game that got the folder does not make it one of Hydra
+        let state = hydra_sandbox::grants::own_state().unwrap();
+        hydra_sandbox::grants::remember(&state, &[dir.join("Games"), own.clone()]).unwrap();
+        assert!(!owned(record.as_object().unwrap(), &own));
+        assert!(crate::folder_hold::enter(&dir.join("Games"), Path::new("Hades")).is_err());
         // the same folder from a download
         std::fs::remove_file(own.join("save")).unwrap();
         drop(crate::folder_hold::enter(&dir.join("Games"), Path::new("Hades")).unwrap());

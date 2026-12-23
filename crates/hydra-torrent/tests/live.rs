@@ -234,11 +234,10 @@ fn a_torrent_with_links_writes_nothing_outside() {
         std::fs::create_dir_all(out.join("Game")).unwrap();
         std::fs::create_dir_all(home.join(".config/autostart")).unwrap();
         if kinds[0] == "game" {
+            hydra_sandbox::grants::claim(&out.join("Game")).unwrap();
             for name in ["p", "q", "r"] {
                 std::os::unix::fs::symlink(".", out.join("Game").join(name)).unwrap();
             }
-            let state = hydra_sandbox::grants::own_state().unwrap();
-            hydra_sandbox::grants::remember(&state, &[out.join("Game")]).unwrap();
         }
         for kind in kinds {
             let error = run_torrent(&engine, kind, &root.join("peer").join(kind), &out);

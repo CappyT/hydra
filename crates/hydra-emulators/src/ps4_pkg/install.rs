@@ -509,6 +509,10 @@ fn install_now(options: InstallOptions<'_>) -> Result<InstallResult, Error> {
         let target = game_directory.unwrap_or(&beside_pkg);
         let enter = |path| hydra_sandbox::grants::enter(path).map_err(Error::failed);
         let held = (enter(pkg_path)?, enter(target)?);
+        // a dump of the user can have the same title id
+        if target == beside_pkg {
+            hydra_sandbox::grants::claim(target).map_err(Error::failed)?;
+        }
         hydra_sandbox::links::sanitize(target)?;
         held
     };

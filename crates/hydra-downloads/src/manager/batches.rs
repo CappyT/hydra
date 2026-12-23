@@ -336,9 +336,16 @@ impl Manager {
             return Ok(());
         }
         // before the record gets the name: a removal deletes what the record names
-        if let (Some(base), Some(root)) = (text(download, "downloadPath"), &state.root_folder_name)
-        {
-            crate::folder_hold::enter(Path::new(base), Path::new(root)).map_err(DlError::msg)?;
+        if let Some(base) = text(download, "downloadPath") {
+            let names = state.entries.iter().map(|entry| entry.filename.as_str());
+            let names: std::collections::BTreeSet<&str> = match &state.root_folder_name {
+                Some(root) => [root.as_str()].into(),
+                None => names.collect(),
+            };
+            for name in names {
+                crate::folder_hold::enter(Path::new(base), Path::new(name))
+                    .map_err(DlError::msg)?;
+            }
         }
         if matches!(state.provider, Provider::TorBox | Provider::Hoster) {
             let Some(mut record) = layout::get(&self.db, id) else {

@@ -10,13 +10,18 @@ use std::path::{Path, PathBuf};
 
 use crate::registry;
 
-fn file(state: &Path) -> PathBuf {
-    state.join("sandbox/granted-folders")
-}
+/// Below the launcher state: the folders that a sandbox got.
+const GRANTED: &str = "sandbox/granted-folders";
+/// The folders and files that a download or a port made.
+const MADE: &str = "sandbox/made-folders";
 
 /// The folders in the list of the launcher state `state`.
 pub fn all(state: &Path) -> io::Result<Vec<PathBuf>> {
-    let bytes = match std::fs::read(file(state)) {
+    read(&state.join(GRANTED))
+}
+
+fn read(list: &Path) -> io::Result<Vec<PathBuf>> {
+    let bytes = match std::fs::read(list) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         bytes => bytes?,
     };
@@ -63,7 +68,7 @@ fn starts_launcher(file: &Path, path: &Path) -> bool {
 
 /// Whether `folder` belongs to the system and the user cannot change it. The
 /// bind of a game is no more writable than that.
-fn of_the_system(folder: &Path) -> bool {
+pub fn of_the_system(folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let own = rustix::process::getuid().as_raw();
     folder.starts_with("/usr")
@@ -121,7 +126,8 @@ fn hold(path: &Path, real: impl Fn() -> Result<PathBuf, String>) -> Result<regis
     }
 }
 
-/// Whether nothing is at `path`, or something that Hydra or a game made.
+/// Whether nothing is at `path`, or something that Hydra made. The list of
+/// [`all`] is no answer: it also has folders of the user that a game got.
 pub fn is_ours(path: &Path) -> io::Result<bool> {
     let found = match path.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
@@ -132,7 +138,7 @@ pub fn is_ours(path: &Path) -> io::Result<bool> {
     }
     let state = own_state().ok_or_else(|| io::Error::other("the data folder is not known"))?;
     let real = path.canonicalize()?;
-    Ok(all(&state)?.iter().any(|folder| {
+    Ok(read(&state.join(MADE))?.iter().any(|folder| {
         let known = folder.canonicalize();
         path == folder || known.is_ok_and(|known| real.starts_with(known))
     }))
@@ -149,12 +155,27 @@ pub fn claim(path: &Path) -> Result<(), String> {
         ));
     }
     let state = own_state().ok_or("The data folder is not known")?;
-    remember(&state, &[path.to_path_buf()]).map_err(failed)
+    let path = [path.to_path_buf()];
+    append(&state.join(MADE), &path).map_err(failed)?;
+    remember(&state, &path).map_err(failed)
+}
+
+/// What an earlier version made, known from its records. Only the first call
+/// has an effect: later the records can name a folder of the user.
+pub fn adopt(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
+    match state.join(MADE).exists() {
+        true => Ok(()),
+        false => append(&state.join(MADE), folders),
+    }
 }
 
 /// Adds `folders` to the list.
 pub fn remember(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
-    let known: std::collections::HashSet<PathBuf> = all(state)?.into_iter().collect();
+    append(&state.join(GRANTED), folders)
+}
+
+fn append(file: &Path, folders: &[PathBuf]) -> io::Result<()> {
+    let known: std::collections::HashSet<PathBuf> = read(file)?.into_iter().collect();
     // a write that a crash cut ends at the next separator
     let mut added = Vec::new();
     for folder in folders.iter().filter(|folder| !known.contains(*folder)) {
@@ -165,8 +186,7 @@ pub fn remember(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
     if added.is_empty() {
         return Ok(());
     }
-    let file = file(state);
-    std::fs::create_dir_all(file.parent().unwrap_or(state))?;
+    std::fs::create_dir_all(file.parent().unwrap_or(file))?;
     let mut list = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -199,7 +219,7 @@ mod tests {
         remember(&state, &[path("/a")]).unwrap();
         let mut list = std::fs::OpenOptions::new()
             .append(true)
-            .open(file(&state))
+            .open(state.join(GRANTED))
             .unwrap();
         list.write_all(b"\0/cut").unwrap();
         remember(&state, &[path("/d")]).unwrap();

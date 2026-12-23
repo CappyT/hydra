@@ -93,11 +93,15 @@ mod tests {
         let game = dir.join("downloads/game");
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(dir.join("secret"), "x").unwrap();
-        std::os::unix::fs::symlink(dir.join("secret"), game.join("data.bin")).unwrap();
         let first = || enter(&dir.join("downloads"), Path::new("game/part.rar"));
+        std::fs::write(game.join("save"), "of the user").unwrap();
         assert!(first().unwrap_err().contains("not from Hydra"));
         let state = hydra_sandbox::grants::own_state().unwrap();
         hydra_sandbox::grants::remember(&state, std::slice::from_ref(&game)).unwrap();
+        assert!(first().is_err(), "a game got it, Hydra did not make it");
+        std::fs::remove_file(game.join("save")).unwrap();
+        hydra_sandbox::grants::claim(&game).unwrap();
+        std::os::unix::fs::symlink(dir.join("secret"), game.join("data.bin")).unwrap();
         let parts = dir.join("downloads/.0123456789abcdef.parts");
         std::os::unix::fs::symlink(dir.join("secret"), &parts).unwrap();
         let hold = enter(&dir.join("downloads"), Path::new("game/part.rar")).unwrap();
