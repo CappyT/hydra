@@ -94,7 +94,7 @@ Each task that changes a route adds its case to the matrix.
 
 - [x] 10.1 Build the torrent library in CI from the pinned vcpkg baseline, and make `hydra-torrent/build.rs` use it. Verify that the package has no file from `binaries/` or `bridge/prebuilt/`
 - [x] 10.2 Limit the updater to the feed of the fork with a main key and a spare key. Verify, with test keys, refusal of a missing signature, an unknown key, a changed manifest, a build without a key and a feed from an environment variable, and acceptance with each trusted key
-- [ ] 10.3 Write the release workflow for `release/**` with signing, AppImage update information and pre-release drafts. Verify that a draft holds the AppImage, the manifest and a signature that the updater accepts. Needs the owner: create the key pairs and the secret
+- [x] 10.3 Write the release workflow for `release/**` with signing, AppImage update information and pre-release drafts. Verify that a draft holds the AppImage, the manifest and a signature that the updater accepts. Needs the owner: create the key pairs and the secret
 
 ## 11. Acceptance
 
