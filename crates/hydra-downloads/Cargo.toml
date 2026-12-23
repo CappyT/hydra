@@ -29,13 +29,21 @@ regex = "1"
 # The free space of the download folder's drive.
 fs2 = "0.4"
 unicode-normalization = "0.1"
-# GoFile's website token secret comes from running its obfuscated script.
-rquickjs = "0.14"
 # The browser User-Agent sent to hosters. The default "fetch" feature
 # downloads the lists in build.rs.
 ua_generator = { version = "0.5.91", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+hydra-sandbox = { path = "../hydra-sandbox" }
+rustix = { version = "1.1", features = ["fs"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 # FILE_BASIC_INFO.ChangeTime: the change time that completion receipts
 # keep.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+# Linux has it in hydra-helper
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+# GoFile's website token secret comes from running its obfuscated script.
+rquickjs = "0.14"

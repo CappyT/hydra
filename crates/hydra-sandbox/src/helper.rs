@@ -13,13 +13,13 @@ use crate::registry::Running;
 
 /// A release has it in a folder of its own. A development build has it beside
 /// the launcher, and a test program is in `target/debug/deps`.
-fn program() -> io::Result<PathBuf> {
+pub fn program(name: &str) -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let folders = exe.ancestors().skip(1).take(2);
     folders
-        .flat_map(|folder| ["helper/hydra-helper", "hydra-helper"].map(|name| folder.join(name)))
+        .flat_map(|folder| [folder.join("helper").join(name), folder.join(name)])
         .find(|path| path.is_file())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "hydra-helper is missing"))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{name} is missing")))?
         .canonicalize()
 }
 
@@ -30,7 +30,7 @@ pub fn start(
     input: Option<OwnedFd>,
     output: Output,
 ) -> io::Result<Arc<Running>> {
-    let program = program()?;
+    let program = program("hydra-helper")?;
     // the libraries of the release, and those of the build container
     let own = program.parent().map(|folder| folder.join("lib"));
     let build = cfg!(debug_assertions).then(|| PathBuf::from("/opt/hydra-ffmpeg/lib"));

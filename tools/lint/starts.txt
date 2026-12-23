@@ -9,7 +9,6 @@ crates/hydra-gpui/src/pages/settings/compat.rs  fn run_common_redist_install
 crates/hydra-gpui/src/services/common_redist.rs  fn install
 crates/hydra-gpui/src/services/decky.rs  fn run_privileged
 crates/hydra-gpui/src/services/epic_launch.rs  fn spawn
-crates/hydra-gpui/src/services/hoster_browser/linux.rs  fn start
 crates/hydra-gpui/src/services/steam_page_helper.rs  fn open_attempt
 crates/hydra-gpui/src/services/steam_page_helper.rs  fn read_attempt
 crates/hydra-launch/src/processes.rs  fn kill

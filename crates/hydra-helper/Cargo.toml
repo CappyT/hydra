@@ -1,6 +1,6 @@
 [package]
 name = "hydra-helper"
-description = "The parsers in C and C++ that the launcher runs in the sandbox: FFmpeg, dav1d and hatchzip"
+description = "The parsers in C and C++ that the launcher runs in the sandbox: FFmpeg, dav1d, hatchzip and QuickJS"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -14,3 +14,5 @@ image.workspace = true
 libc = "0.2"
 log.workspace = true
 mp4parse = "0.17"
+rquickjs = "0.14"
+serde_json.workspace = true

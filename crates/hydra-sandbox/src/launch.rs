@@ -78,6 +78,8 @@ pub struct Launch {
     pub home: Option<PathBuf>,
     /// The program runs in gamescope, which has its own X server.
     pub hide_x11: bool,
+    /// The standard input, else `/dev/null`.
+    pub input: Option<OwnedFd>,
     pub output: Output,
     /// Variables to set or remove when the user turned the sandbox off, where
     /// the program inherits the environment of the launcher.
@@ -267,7 +269,7 @@ fn spawn_with(
             .seccomp
             .map(|(level, mode)| seccomp::build(level, mode)),
         nft,
-        input: None,
+        input: launch.input,
         home: Some(dirs.home.clone()),
         working_dir: launch.working_dir,
         writable: read_write,

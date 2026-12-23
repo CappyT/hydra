@@ -3811,10 +3811,12 @@ dependencies = [
  "hydra-archive",
  "hydra-core",
  "hydra-db",
+ "hydra-sandbox",
  "log",
  "regex",
  "reqwest",
  "rquickjs",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3983,6 +3985,8 @@ dependencies = [
  "libc",
  "log",
  "mp4parse",
+ "rquickjs",
+ "serde_json",
 ]
 
 [[package]]
@@ -4199,6 +4203,17 @@ dependencies = [
  "sha2 0.10.9",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "hydra-webview"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gtk",
+ "serde",
+ "serde_json",
+ "wry",
 ]
 
 [[package]]

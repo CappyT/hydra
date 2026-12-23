@@ -6,6 +6,9 @@
 #[path = "../../hydra-media/src/avif.rs"]
 mod avif;
 #[cfg(target_os = "linux")]
+#[path = "../../hydra-downloads/src/hosters/gofile_script.rs"]
+mod gofile_script;
+#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 #[path = "../../hydra-archive/src/in_place_extraction.rs"]
 mod in_place_extraction;
@@ -44,6 +47,13 @@ fn main() {
             *thin == "1",
         ),
         ["sound", source, rate, start] => media::sound(source, number(rate), real(start)),
+        ["gofile"] => {
+            let script = std::io::read_to_string(std::io::stdin().lock());
+            script
+                .map_err(|error| error.to_string())
+                .and_then(|script| gofile_script::extract_website_token_secret(&script))
+                .map(|secret| print!("{secret}"))
+        }
         ["extract", archive, output, fresh, resume, passwords @ ..] => {
             extract(archive, output, *fresh == "1", *resume == "1", passwords)
         }

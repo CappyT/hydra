@@ -122,73 +122,51 @@ async fn read_json_payload(response: reqwest::Response, request: &str) -> DlResu
 
 // ---- website token
 
-/// Runs GoFile's generator with probe values and reads the secret from what
-/// it hashes.
+/// The secret in GoFile's script.
+#[cfg(not(target_os = "linux"))]
+fn extract_website_token_secret(script: &str) -> DlResult<String> {
+    super::gofile_script::extract_website_token_secret(script).map_err(DlError::msg)
+}
+
+/// The secret in GoFile's script, which runs in the sandboxed helper.
+#[cfg(target_os = "linux")]
 pub fn extract_website_token_secret(script: &str) -> DlResult<String> {
-    use rquickjs::{Context as JsContext, Runtime};
-    const PROBE_UA: &str = "HydraGofileUserAgent";
-    const PROBE_LANGUAGE: &str = "HydraGofileLanguage";
-    const PROBE_TOKEN: &str = "HydraGofileToken";
-    let fail = |m: &str| DlError::msg(m.to_string());
-    let runtime = Runtime::new().map_err(|e| DlError::msg(e.to_string()))?;
-    runtime.set_memory_limit(64 * 1024 * 1024);
-    runtime.set_max_stack_size(1024 * 1024);
-    // at most a second per call
-    let deadline = std::sync::Arc::new(Mutex::new(Instant::now() + Duration::from_millis(1000)));
-    let watch = deadline.clone();
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        Instant::now() > *watch.lock().unwrap_or_else(|e| e.into_inner())
-    })));
-    let context = JsContext::full(&runtime).map_err(|e| DlError::msg(e.to_string()))?;
-    let prelude = format!(
-        r#"var navigator = {{ userAgent: {ua}, language: {lang} }};
-var appdata = {{}};
-var console = {{ error: function () {{}}, log: function () {{}}, warn: function () {{}} }};
-var window = {{ location: {{ hostname: "gofile.io", search: "" }}, navigator: navigator }};"#,
-        ua = json!(PROBE_UA),
-        lang = json!(PROBE_LANGUAGE),
-    );
-    let raw = context.with(|ctx| -> DlResult<String> {
-        let js = |e: rquickjs::Error| {
-            let detail = ctx
-                .catch()
-                .as_exception()
-                .and_then(|x| x.message())
-                .unwrap_or_default();
-            DlError::msg(format!("Gofile WT script failed: {e} {detail}"))
-        };
-        ctx.eval::<(), _>(prelude.as_str()).map_err(js)?;
-        ctx.eval::<(), _>(script).map_err(js)?;
-        let is_function: bool = ctx.eval("typeof generateWT === 'function'").map_err(js)?;
-        if !is_function {
-            return Err(fail("Gofile WT generator was not found"));
-        }
-        *deadline.lock().unwrap_or_else(|e| e.into_inner()) =
-            Instant::now() + Duration::from_millis(1000);
-        ctx.eval::<(), _>(
-            r#"var __hydraRawHashInput;
-_sha256 = function (input) { __hydraRawHashInput = String(input); return "0".repeat(64); };"#,
-        )
-        .map_err(js)?;
-        ctx.eval::<rquickjs::Value, _>(format!("generateWT({})", json!(PROBE_TOKEN)))
-            .map_err(js)?;
-        let raw: Option<String> = ctx
-            .eval("typeof __hydraRawHashInput === 'string' ? __hydraRawHashInput : null")
-            .map_err(js)?;
-        raw.ok_or_else(|| fail("Gofile WT generator did not hash any input"))
-    })?;
-    let prefix = format!("{PROBE_UA}::{PROBE_LANGUAGE}::{PROBE_TOKEN}::");
-    let Some(rest) = raw.strip_prefix(&prefix) else {
-        return Err(fail("Gofile WT generator format is unsupported"));
+    use std::io::{Read, Seek, Write};
+
+    use hydra_sandbox::launch::Output;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+    const MAX_SECRET: u64 = 4096;
+    let run = || -> std::io::Result<(i32, String)> {
+        let memory = rustix::fs::memfd_create("hydra-script", rustix::fs::MemfdFlags::CLOEXEC)?;
+        let mut input = std::fs::File::from(memory);
+        input.write_all(script.as_bytes())?;
+        input.rewind()?;
+        let (output, stdout) = std::io::pipe()?;
+        let null = std::fs::File::options().write(true).open("/dev/null")?;
+        let running = hydra_sandbox::helper::start(
+            ["gofile".into()],
+            Vec::new(),
+            Some(input.into()),
+            Output::Streams {
+                stdout: stdout.into(),
+                stderr: null.into(),
+            },
+        )?;
+        let code = running.wait_timeout(LIMIT);
+        running.kill();
+        let mut text = Vec::new();
+        output.take(MAX_SECRET).read_to_end(&mut text)?;
+        Ok((
+            code.unwrap_or(-1),
+            String::from_utf8_lossy(&text).into_owned(),
+        ))
     };
-    // `${timeSlot}::${secret}`: everything after the time slot.
-    let mut parts = rest.split("::");
-    parts.next();
-    let secret = parts.collect::<Vec<_>>().join("::").trim().to_string();
-    if secret.is_empty() {
-        return Err(fail("Gofile WT secret was empty"));
+    match run() {
+        Ok((0, secret)) if !secret.is_empty() => Ok(secret),
+        Ok((code, _)) => Err(DlError::msg(format!("Gofile WT script failed with {code}"))),
+        Err(error) => Err(DlError::msg(error.to_string())),
     }
-    Ok(secret)
 }
 
 /// The `<script src="…wt….js">` on gofile.io, when it is on GoFile's origin.

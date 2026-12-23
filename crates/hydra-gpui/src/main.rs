@@ -212,7 +212,6 @@ fn main() {
     #[cfg(target_os = "linux")]
     {
         services::steam_page_helper::run_if_requested();
-        services::hoster_browser::run_if_requested();
     }
     services::mem_stats::tune_allocator();
     services::mem_stats::enable_counting();

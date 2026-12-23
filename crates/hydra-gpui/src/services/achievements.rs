@@ -198,8 +198,7 @@ pub fn play_sound() {
         .and_then(Value::as_f64)
         .unwrap_or(0.15) as f32;
     // the active theme's achievement sound
-    if let Some(path) = crate::custom_theme::achievement_sound()
-    {
+    if let Some(path) = crate::custom_theme::achievement_sound() {
         static THEMED: std::sync::Mutex<Option<(PathBuf, hydra_media::sound::Sound)>> =
             std::sync::Mutex::new(None);
         let mut cached = THEMED.lock().unwrap_or_else(|e| e.into_inner());

@@ -166,6 +166,7 @@ impl Contained {
                     .collect(),
                 home: self.home(),
                 hide_x11,
+                input: None,
                 output: run.output,
                 host_environment: host_environment(),
             },

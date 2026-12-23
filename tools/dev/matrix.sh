@@ -2,24 +2,27 @@
 # Runs the live tests in the VM: every route that starts an untrusted program.
 # Each test has its own folder and process, and they run at the same time.
 #
-#   tools/dev/matrix.sh [--run-only] [archive|launch|emulators|media ...]
+#   tools/dev/matrix.sh [--run-only|--build-only] [archive|launch|emulators|media|downloads ...]
 #
 # Several suites run in one VM each, at the same time. --run-only takes the
 # programs of the last build, for a run beside another cargo process: two cargo
 # processes in one target folder wait for each other.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-run_only=
-[ "${1:-}" != --run-only ] || { run_only=1; shift; }
+run_only= build_only=
+case ${1:-} in
+  --run-only) run_only=1; shift ;;
+  --build-only) build_only=1; shift ;;
+esac
 crates=("$@")
-[ $# -gt 0 ] || crates=(archive launch emulators media)
+[ $# -gt 0 ] || crates=(archive launch emulators media downloads)
 if [ -z "$run_only" ]; then
 packages=()
 for crate in "${crates[@]}"; do packages+=(-p "hydra-$crate"); done
 # one cargo run for all, so nothing is built twice
 built=$(tools/dev/run.sh bash -c '
   cargo build -q -p hydra-sandbox --features selftest --bin hydra-sandbox-canary &&
-  cargo build -q -p hydra-helper && rm -rf target/debug/helper-lib && mkdir target/debug/helper-lib &&
+  cargo build -q -p hydra-helper -p hydra-webview && rm -rf target/debug/helper-lib && mkdir target/debug/helper-lib &&
   ldd target/debug/hydra-helper | sed -nE "s/.*=> (.*(hydra-ffmpeg|dav1d).*) \(.*/\1/p" | xargs cp -Lt target/debug/helper-lib &&
   cargo test "$@" --test live --no-run --message-format json 2>/dev/null' build "${packages[@]}" |
   jq -r 'select(.executable != null and .target.name == "live") | "\(.package_id) \(.executable)"')
@@ -30,6 +33,7 @@ for crate in "${crates[@]}"; do
   cp "$program" "target/debug/live-$crate"
 done
 fi
+[ -z "$build_only" ] || exit 0
 
 if [ ${#crates[@]} -gt 1 ]; then
   logs=$(mktemp -d target/matrix.XXXXXX)
@@ -46,20 +50,22 @@ if [ ${#crates[@]} -gt 1 ]; then
   cat "$logs"/*
   exit $failed
 fi
-files=(target/debug/hydra-sandbox-canary binaries/7zzs target/debug/hydra-helper
+files=(target/debug/hydra-sandbox-canary binaries/7zzs target/debug/hydra-helper target/debug/hydra-webview
   target/debug/live-lib crates/hydra-media/tests/data "target/debug/live-${crates[0]}")
 HYDRA_VM_LIMIT=${HYDRA_VM_LIMIT:-100} tools/dev/vm.sh run '
 export HYDRA_LIVE_TEST=1
+# a display for the web page
+if [ -f live-downloads ]; then Xvfb :5 -screen 0 800x600x24 > /dev/null 2>&1 & export DISPLAY=:5; fi
 chmod +x ./* 2>/dev/null
 count=0
-for suite in live-archive live-launch live-emulators live-media; do
+for suite in live-archive live-launch live-emulators live-media live-downloads; do
   [ -f "$suite" ] || continue
   for test in $("./$suite" --list 2>/dev/null | sed -n "s/: test$//p"); do
-    while [ "$(jobs -rp | wc -l)" -ge 8 ]; do wait -n; done
+    while [ "$(jobs -rp | wc -l)" -ge 9 ]; do wait -n; done
     count=$((count + 1))
     dir=run-$suite-$test
     mkdir -p "$dir"
-    cp "$suite" hydra-sandbox-canary 7zzs hydra-helper data/* "$dir"
+    cp "$suite" hydra-sandbox-canary 7zzs hydra-helper hydra-webview data/* "$dir"
     cp -r live-lib "$dir/lib"
     ( cd "$dir"
       # short: a socket path has at most 108 bytes
@@ -83,6 +89,7 @@ for suite in live-archive live-launch live-emulators live-media; do
       fi ) &
   done
 done
+[ ! -f live-downloads ] || { while [ "$(jobs -rp | wc -l)" -gt 1 ]; do wait -n; done; kill %1; }
 wait
 failed=0
 ! ls run-*/failed > /dev/null 2>&1 || failed=1

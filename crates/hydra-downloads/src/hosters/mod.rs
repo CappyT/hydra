@@ -6,7 +6,11 @@ pub mod datanodes;
 pub mod filekeeper;
 pub mod fuckingfast;
 pub mod gofile;
+#[cfg(not(target_os = "linux"))]
+mod gofile_script;
 pub mod mediafire;
+#[cfg(target_os = "linux")]
+pub mod page;
 pub mod pixeldrain;
 pub mod rootz;
 pub mod vikingfile;
