@@ -83,3 +83,4 @@ pub mod system_power;
 pub mod test_mode;
 pub mod uplay_setup;
 pub mod wine;
+pub mod write_probe;

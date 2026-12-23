@@ -152,7 +152,8 @@ pub(crate) fn reach(path: &Path) -> Result<crate::folder_hold::Hold, String> {
 /// A recursive remove for a folder, which also removes a download that is a
 /// single file (an archive never extracted, a ROM) or a link.
 fn remove(path: &Path, directory: bool) -> Result<(), String> {
-    if !path.exists() {
+    // a link counts, also one that leads nowhere
+    if path.symlink_metadata().is_err() {
         return Ok(());
     }
     // up to 5 retries, 200 ms apart

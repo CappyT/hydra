@@ -17,8 +17,7 @@ pub type Hold = ();
 #[cfg(target_os = "linux")]
 pub fn reach(base: &Path, name: &Path) -> Result<Hold, String> {
     let path = crate::removal::inside(base, name).ok_or("The download has an invalid name")?;
-    let state = hydra_db::paths::native_user_data().ok_or("The data folder is not known")?;
-    hydra_sandbox::grants::enter(&state, &path)
+    hydra_sandbox::grants::reach(&path)
 }
 
 /// Holds the first folder or file of `name` below `base`, and removes what can
@@ -60,7 +59,9 @@ fn remove_part_links(base: &Path) -> Result<(), String> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let part = name.starts_with('.') && name.ends_with(".parts");
-        if part && !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        // libtorrent cannot open a folder, and stops with an error
+        let harmless = |kind: std::fs::FileType| kind.is_file() || kind.is_dir();
+        if part && !entry.file_type().is_ok_and(harmless) {
             std::fs::remove_file(entry.path())
                 .map_err(|error| format!("{}: {error}", entry.path().display()))?;
         }

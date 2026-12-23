@@ -250,3 +250,35 @@ fn an_archive_that_is_a_link_is_refused() {
     std::fs::copy(dir.0.join("private.zip"), base.join("update.zip")).unwrap();
     assert_eq!(extract(), Ok(true));
 }
+
+/// The same for a ROM archive, which has no downloads folder, and for the next
+/// volume of an archive.
+#[test]
+fn seven_zip_reads_nothing_behind_a_link_of_a_game() {
+    let Some(state) = std::env::var_os("HYDRA_USER_DATA") else {
+        return;
+    };
+    let Some(dir) = setup("linked-rom") else {
+        return;
+    };
+    let (make, game) = (dir.0.join("make"), dir.0.join("Games/Foo"));
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(make.join("letter"), "private").unwrap();
+    pack(&dir.0.join("private.zip"), &make);
+    hydra_sandbox::grants::remember(state.as_ref(), std::slice::from_ref(&game)).unwrap();
+    let (link, out) = (game.join("rom.zip"), dir.0.join("out"));
+    symlink(dir.0.join("private.zip"), &link).unwrap();
+    let error = hydra_archive::seven_zip::extract(&link, &out, &[], &|_| {}).unwrap_err();
+    assert!(error.contains("a game can write"), "{error}");
+    assert!(hydra_archive::seven_zip::list_files(&link).is_err());
+    assert!(!out.join("letter").exists());
+    symlink(dir.0.join("make"), game.join("planted")).unwrap();
+    let archive = dir.0.join("private.zip");
+    let planted = game.join("planted/new");
+    assert!(hydra_archive::seven_zip::extract(&archive, &planted, &[], &|_| {}).is_err());
+    assert!(!make.join("new").exists());
+    assert_eq!(
+        hydra_archive::seven_zip::extract(&archive, &out, &[], &|_| {}),
+        Ok(true)
+    );
+}

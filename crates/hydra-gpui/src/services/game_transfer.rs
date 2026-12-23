@@ -146,6 +146,9 @@ pub fn game_root(db: &hydra_db::Db, key: &str, executable: &str) -> Option<PathB
         let program = Path::new(executable);
         let kind = hydra_sandbox::registry::Kind::Game;
         let own = hydra_launch::contain::Contained::new(db, kind, key, program).game_dir;
+        if hydra_core::game_folders::holds_other_downloads(db, key, &own) {
+            return None;
+        }
         let dirs = hydra_launch::contain::host_dirs(db).ok()?;
         hydra_sandbox::paths::check(&own, &dirs)
             .inspect_err(|error| log::warn!("{key}: {error}"))
@@ -179,16 +182,12 @@ fn run(
     let game_root = game_root(db, game_key, &executable).ok_or(Failure::RootNotFound)?;
     // The game cannot start or change its files during the move.
     #[cfg(target_os = "linux")]
-    let _quiet = hydra_sandbox::registry::quiet(std::slice::from_ref(&game_root))
-        .ok_or_else(|| Failure::Other("the game runs".into()))?;
+    let _quiet = hydra_sandbox::grants::enter(&game_root).map_err(Failure::Other)?;
     let folder = game_root.file_name().unwrap_or_default().to_os_string();
     let target_root = dest_parent.join(&folder);
     // nor a game that can write to the new place
     #[cfg(target_os = "linux")]
-    let _quiet_target = {
-        let state = hydra_db::paths::native_user_data().ok_or(Failure::RootNotFound)?;
-        hydra_sandbox::grants::enter(&state, &target_root).map_err(Failure::Other)?
-    };
+    let _quiet_target = hydra_sandbox::grants::enter(&target_root).map_err(Failure::Other)?;
     transfer::validate_destination(&game_root, &target_root)?;
     report(
         key,

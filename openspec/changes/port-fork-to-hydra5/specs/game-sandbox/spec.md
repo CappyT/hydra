@@ -88,6 +88,10 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **WHEN** the executable is directly in a folder that holds the download of another game
 - **THEN** the start is refused with a message that asks for a folder of its own
 
+#### Scenario: Port in a folder that a game wrote
+- **WHEN** a game left links in a folder, and the user installs a port there or gives a port a ROM from there
+- **THEN** the launcher writes, deletes and copies nothing behind these links
+
 #### Scenario: Link left by a game that ended
 - **WHEN** a game replaced its prefix with a link to a folder of the user, and its installer, a prefix tool or another game starts with that path
 - **THEN** the start is refused with a message that names the link

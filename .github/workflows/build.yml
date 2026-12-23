@@ -74,6 +74,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D clippy::disallowed_methods -D unfulfilled_lint_expectations
 
       - name: Tests
+        env:
+          HYDRA_USER_DATA: ${{ runner.temp }}/state
         run: cargo test --locked --workspace
 
   # Every route that starts an untrusted program, with real sandboxes in a VM.

@@ -25,13 +25,13 @@ How a start works:
 
 The order of the mounts is a protection. A game can put links in its own home, and bwrap follows them for the place of a mount. So everything that a program names or can write is mounted first, and `/usr`, `/etc`, `/proc`, `/dev`, `/sys`, a new `/tmp` and a new `/run` come later and cover it. A folder below `/run/media` or `/tmp` is mounted after those two, which hold no link. A set-up tool outside `/usr` goes to `/dev/hydra`.
 
-A link in a folder that a game can write must stay in that folder, for every start and also when that game does not run (`hydra_core::game_folders`, `paths::hostile`). The launcher state holds every folder that a sandbox ever got (`sandbox/granted-folders`, `grants.rs`): the records of a game change, a link that it left does not. The list only grows. Every step of the launcher that works by path on such a folder starts with `grants::enter`: it keeps the sandboxes out and refuses a planted link on the way.
+A link in a folder that a game can write must stay in that folder, for every start and also when that game does not run (`hydra_core::game_folders`, `paths::hostile`). The launcher state holds every folder that a sandbox ever got (`sandbox/granted-folders`, `grants.rs`): the records of a game change, a link that it left does not. The list only grows. Every step of the launcher that works by path on such a folder starts with `grants::enter`: it keeps the sandboxes out and refuses a planted link on the way or in the last part. `grants::reach` is for a removal, where the last part can be a link that is not followed. `grants::check` has no hold, for a folder that the user chooses. The closed sandboxes of 7-Zip and the decoders refuse such a link by themselves. A write probe always makes a new file (`hydra_core::write_probe`).
 
 A folder that the user moves with another program is not in the list until the next start from there, so a link inside it that leaves the folder is trusted at that first start.
 
 The rule includes a link that the user made, for example from `drive_c` or from the default prefix folder to another disk: the start is refused and the message names the link. Set the prefix or the game folder to the real path instead.
 
-A program that is directly in a folder with other downloads does not start: it would get all of them. It needs a folder of its own.
+A program that is directly in a folder with other downloads, or above them, does not start: it would get all of them. It needs a folder of its own.
 
 bwrap 0.12 or later is required, because older versions follow such a link out of the sandbox. SteamOS has it since 3.8. On an older system a newer `bwrap` in `~/.local/bin` is used.
 
@@ -74,7 +74,7 @@ Each place where the launcher touches such a folder. A new one needs a row here.
 | Start: game folder, prefix, added paths | `launch::spawn_with` | `paths::open_writable`, `game_dir::resolve` | `tests/parity.rs`, `paths`, `game_dir`, live suite `launch` |
 | Execute bit of a game | `Contained::make_executable` | `Root::add_execute` | `hostile_fs` |
 | Extraction | `hydra_archive::contained` | sandbox, `registry::quiet`, `links::remove_escaping` | live suite `archive` |
-| Download into an existing folder, seeding | `folder_hold.rs`, `hydra-torrent` | an engine takes a hold on the folder (`grants::enter`), removes the links in it and a link in the place of `.<info hash>.parts`, and keeps the hold until its files are closed; extraction, removal, a game move and PS4 packages take the same hold; a start stops the seeds and is refused during a download | `folder_hold`, live suite `torrent` |
+| Download into an existing folder, seeding | `folder_hold.rs`, `hydra-torrent` | an engine takes a hold on the folder (`grants::enter`), removes the links in it and a link in the place of `.<info hash>.parts`, and keeps the hold until its files are closed; extraction, removal, a game move, PS4 packages and the install, update, removal and ROM copies of a port take the same hold; a start stops the seeds and is refused during a download | `folder_hold`, live suite `torrent` |
 | Move of a game | `game_transfer::run`, `transfer::Mover` | certain folder only, `registry::quiet`, links are copied as links | `transfer::fork_tests` |
 | Removal of a game | `removal.rs` | links are removed, not followed | none |
 | Search after an installer | `installer::search_and_bind_installed_executable` | only folders that are really in the prefix | none |

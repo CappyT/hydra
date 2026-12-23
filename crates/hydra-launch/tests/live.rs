@@ -229,7 +229,9 @@ fn the_prefix_tools() {
     umu_does(UMU_RUNS);
     let prefix = bench.canary("prefix");
     bench.game("tools", json!({"winePrefixPath": prefix}));
-    let start = Contained::new(&bench.db, Kind::Tool, "custom:tools", &prefix);
+    let program = prefix.join("user.reg");
+    let start = Contained::new(&bench.db, Kind::Tool, "custom:tools", &program);
+    assert_eq!(start.game_dir, prefix, "the tool gets the prefix only");
     // the stand-in makes no real prefix, so the call can report a failure
     let _ = umu::prepare_prefix(&start, &prefix, None, None, None);
     contained(&prefix, "umu");

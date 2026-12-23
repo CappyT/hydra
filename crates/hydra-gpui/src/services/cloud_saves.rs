@@ -176,7 +176,7 @@ fn prepare_linux_compatibility(ctx: &Ctx, id: &GameId, executable: &str) -> Prep
                     &db,
                     hydra_sandbox::registry::Kind::Tool,
                     &status_key,
-                    prefix,
+                    &prefix.join("user.reg"),
                 ),
                 prefix,
                 compat.proton_path.as_deref(),

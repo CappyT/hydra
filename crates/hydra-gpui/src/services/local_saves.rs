@@ -288,7 +288,9 @@ fn prepare_prefix(db: &Db, subject: &Subject) {
         preferences.as_object(),
         id,
     );
-    let contained = Contained::new(db, Kind::Tool, &subject.key, prefix);
+    // a file in it, so that the program gets the prefix and not its parent
+    let program = prefix.join("user.reg");
+    let contained = Contained::new(db, Kind::Tool, &subject.key, &program);
     let proton = context.proton_path.as_deref();
     let key = Some(subject.key.as_str());
     let made = hydra_launch::umu::prepare_prefix(&contained, prefix, proton, Some(id), key);

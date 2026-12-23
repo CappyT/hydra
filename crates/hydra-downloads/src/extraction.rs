@@ -258,7 +258,15 @@ impl Extraction {
         let folder = PathBuf::from(text(&download, "folderName")?);
         let base = PathBuf::from(text(&download, "downloadPath")?);
         let enter = |name: &Path| crate::folder_hold::enter(&base, name);
-        match enter(&folder).and_then(|own| Ok(vec![own, enter(&folder.with_extension(""))?])) {
+        let held = enter(&folder).and_then(|own| {
+            let mut held = vec![own];
+            // only an archive has an output beside it
+            if base.join(&folder).is_file() {
+                held.push(enter(&folder.with_extension(""))?);
+            }
+            Ok(held)
+        });
+        match held {
             Ok(held) => Some(held),
             Err(error) => {
                 self.fail(&error, Some(&base.join(&folder)), Failure::Other);

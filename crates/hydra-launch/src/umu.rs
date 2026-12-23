@@ -921,7 +921,9 @@ pub fn prepare_prefix(
         env.insert("UMU_NO_RUNTIME".into(), "1".into());
     }
     let _ = std::fs::create_dir_all(&logs);
-    if let Some(parent) = prefix.parent() {
+    if let Some(parent) = prefix.parent()
+        && hydra_sandbox::grants::check(parent).is_ok()
+    {
         let _ = std::fs::create_dir_all(parent);
     }
     ensure_executable(&umu);

@@ -499,10 +499,8 @@ fn install_now(options: InstallOptions<'_>) -> Result<InstallResult, Error> {
     // the folder can be one that a sandboxed game wrote
     #[cfg(target_os = "linux")]
     let _held = {
-        let state = hydra_db::paths::native_user_data();
-        let state = state.ok_or_else(|| Error::failed("The data folder is not known"))?;
         let target = game_directory.unwrap_or(&beside_pkg);
-        let enter = |path| hydra_sandbox::grants::enter(&state, path).map_err(Error::failed);
+        let enter = |path| hydra_sandbox::grants::enter(path).map_err(Error::failed);
         let held = (enter(pkg_path)?, enter(target)?);
         hydra_sandbox::links::sanitize(target)?;
         held
@@ -536,4 +534,48 @@ fn install_now(options: InstallOptions<'_>) -> Result<InstallResult, Error> {
         info,
         game_directory: target,
     })
+}
+
+#[cfg(test)]
+mod planted {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// <title id> beside the PKG is a link that a game left in its own folder.
+    #[test]
+    fn a_link_beside_the_pkg_is_not_swept() {
+        let Some(state) = std::env::var_os("HYDRA_USER_DATA") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("hydra-planted-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (game, user) = (dir.join("games/a"), dir.join("Documents"));
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        symlink(dir.join("disk"), user.join("my-disk")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(user.join("agent.sock")).unwrap();
+        let mut header = vec![0u8; 0x2000];
+        header[..4].copy_from_slice(&[0x7f, b'C', b'N', b'T']);
+        header[0x40..0x64].copy_from_slice(b"EP0000-CUSA00001_00-0000000000000000");
+        let pkg = game.join("update.pkg");
+        std::fs::write(&pkg, header).unwrap();
+        symlink(&user, game.join("CUSA00001")).unwrap();
+        // the start of the game put its folder in the list
+        hydra_sandbox::grants::remember(state.as_ref(), std::slice::from_ref(&game)).unwrap();
+        let result = install(InstallOptions {
+            pkg_path: &pkg,
+            game_directory: None,
+            on_progress: &|_| {},
+            cancel: &Cancel::new(),
+            delete_pkg: false,
+        });
+        assert!(result.is_err());
+        let kept = (
+            user.join("my-disk").is_symlink(),
+            user.join("agent.sock").exists(),
+        );
+        assert_eq!(kept, (true, true), "the link and the socket of the user");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

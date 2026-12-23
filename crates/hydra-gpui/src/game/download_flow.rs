@@ -457,10 +457,7 @@ impl GamePage {
             move || {
                 let folder = PathBuf::from(&path);
                 let free = existing_ancestor(&folder).and_then(|p| fs2::available_space(p).ok());
-                let writable = !check_write || {
-                    let test = folder.join(".hydra-write-test");
-                    std::fs::write(&test, b"").is_ok() && std::fs::remove_file(&test).is_ok()
-                };
+                let writable = !check_write || hydra_core::write_probe::can_write(&folder);
                 (free, writable)
             },
             move |(free, writable), cx| {

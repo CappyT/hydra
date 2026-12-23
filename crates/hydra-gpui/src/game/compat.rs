@@ -251,8 +251,13 @@ fn select_wine_prefix(current: String) {
 /// A picked prefix folder: its real path, checked, stored on the game
 /// record (and the cloud save follow-up). Err holds the toast's keys.
 fn apply_picked_prefix(picked: PathBuf, cx: &mut App) -> Result<(), (&'static str, &'static str)> {
+    // the real path hides a link that a game left
+    #[cfg(target_os = "linux")]
+    let trusted = hydra_sandbox::grants::check(&picked).is_ok();
+    #[cfg(not(target_os = "linux"))]
+    let trusted = true;
     let real = std::fs::canonicalize(&picked).unwrap_or(picked);
-    if !linux_compat::validate_prefix(&real) {
+    if !trusted || !linux_compat::validate_prefix(&real) {
         return Err((
             "game_details.invalid_wine_prefix_path",
             "game_details.invalid_wine_prefix_path_description",

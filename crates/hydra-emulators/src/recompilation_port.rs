@@ -145,6 +145,7 @@ impl Port {
         let held = registry::quiet(&folders).ok_or_else(busy)?;
         if self.contained.sandboxed() {
             for folder in &folders {
+                hydra_sandbox::grants::check(folder).map_err(io::Error::other)?;
                 hydra_sandbox::links::sanitize(folder)?;
             }
         }

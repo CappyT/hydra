@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use hydra_sandbox::launch::{self, Output};
 use hydra_sandbox::profile::{Bind, Closed};
 use hydra_sandbox::registry::{self, Running};
-use hydra_sandbox::{links, paths};
+use hydra_sandbox::{grants, links, paths};
 
 use crate::seven_zip::{binary, failure_message, password_error};
 
@@ -258,8 +258,9 @@ pub fn extract(
     on_progress: &dyn Fn(f64),
 ) -> Result<bool, String> {
     let (file, output) = (absolute(file)?, absolute(output)?);
-    std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
+    grants::check(&output)?;
     let _held = hold(std::slice::from_ref(&output))?;
+    std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let empty = [String::new()];
     let attempts = if passwords.is_empty() {
         &empty[..]
@@ -357,8 +358,10 @@ pub fn extract_in_place(
 ) -> Result<(String, String), String> {
     let (file, output) = (absolute(request.file)?, absolute(request.output)?);
     let folder = file.parent().ok_or("the archive has no folder")?;
-    std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let _held = hold(&[output.clone(), folder.to_path_buf()])?;
+    grants::check(folder)?;
+    grants::check(&output)?;
+    std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     sweep(folder)?;
     sweep(&output)?;
     let binds = [folder, &output].map(|path| Bind {

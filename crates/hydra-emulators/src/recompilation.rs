@@ -24,6 +24,7 @@ use hydra_db::{Db, keys};
 use hydra_launch::args::LaunchCommand;
 use hydra_launch::watcher;
 use hydra_sandbox::SandboxError;
+use hydra_sandbox::grants;
 use hydra_sandbox::launch::Output;
 use hydra_sandbox::registry::{self, Running};
 use serde::Deserialize;
@@ -1029,16 +1030,25 @@ fn target_directory(
         return Ok(install_directory(db, &r.slug, downloads));
     };
     let parent = Path::new(parent);
-    let writable = fs::create_dir_all(parent).is_ok() && {
-        let probe = parent.join(".hydra-write-test");
-        let ok = fs::write(&probe, b"").is_ok();
-        let _ = fs::remove_file(&probe);
-        ok
-    };
+    let writable = grants::check(parent)
+        .inspect_err(|error| log::error!("{}: {error}", r.slug))
+        .is_ok()
+        && fs::create_dir_all(parent).is_ok()
+        && hydra_core::write_probe::can_write(parent);
     if !writable {
         return Err(InstallError("install_folder_unwritable".into()));
     }
     Ok(parent.join(&r.slug))
+}
+
+/// Keeps every sandbox out of the new folder of a port, and removes what can
+/// redirect a write there.
+fn enter_install(dir: &Path) -> Result<registry::Held, InstallError> {
+    let failed = |e: String| InstallError(format!("install_failed: {e}"));
+    let held = grants::enter(dir).map_err(failed)?;
+    fs::create_dir_all(dir).map_err(|e| failed(e.to_string()))?;
+    hydra_sandbox::links::sanitize(dir).map_err(|e| failed(e.to_string()))?;
+    Ok(held)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1163,12 +1173,8 @@ pub fn install(ctx: &Ctx, r: &Ref, parent: Option<&str>) -> ActionResult {
                 .to_string();
             // The port cannot start while its files change, and what it left
             // in its folder must not redirect a write.
-            fs::create_dir_all(&dir).map_err(|e| InstallError(format!("install_failed: {e}")))?;
             // Not its home: a release that unpacks itself runs there.
-            let _quiet = registry::quiet(std::slice::from_ref(&dir))
-                .ok_or_else(|| InstallError("install_failed: the port is running".into()))?;
-            hydra_sandbox::links::sanitize(&dir)
-                .map_err(|e| InstallError(format!("install_failed: {e}")))?;
+            let _held = enter_install(&dir)?;
             let executable = extract_release(
                 ctx.db,
                 &r.slug,
@@ -1270,7 +1276,12 @@ pub fn uninstall(db: &Db, r: &Ref, downloads: &Path) -> ActionResult {
     if is_port_running(r, &dir) {
         return ActionResult::fail("running");
     }
-    if let Err(e) = fs::remove_dir_all(&dir) {
+    // a game can have put a link in the way to it
+    let removed = grants::reach(&dir).and_then(|_held| match fs::remove_dir_all(&dir) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    });
+    if let Err(e) = removed {
         log::error!("Failed to uninstall {}: {e}", r.slug);
         return ActionResult::fail("uninstall_failed");
     }
@@ -2186,6 +2197,11 @@ fn copy_rom(port: &Port, source: &str, target: &Path, format: Option<&str>) -> s
         return Ok(());
     }
     let quiet = port.quiet()?;
+    // a game can have replaced the file with a link to one of the user
+    let _held = grants::enter(Path::new(source)).map_err(std::io::Error::other)?;
+    if !fs::metadata(source)?.is_file() {
+        return Err(std::io::Error::other("not a file"));
+    }
     if format == Some("z64") {
         let data = fs::read(source)?;
         let converted = to_z64(&data).ok_or_else(|| std::io::Error::other("not_n64_rom"))?;
@@ -3166,5 +3182,68 @@ pub fn save_playtime_on_quit(db: &Db) {
                 json!(pending + delta),
             );
         });
+    }
+}
+
+/// A game that ran before left links in a folder that the user chooses now.
+/// `tools/dev/run.sh` gives the tests a launcher state of their own.
+#[cfg(test)]
+mod planted {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn bench(name: &str) -> Option<PathBuf> {
+        let state = std::env::var_os("HYDRA_USER_DATA")?;
+        let dir = std::env::temp_dir().join(format!("hydra-planted-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("games")).unwrap();
+        fs::create_dir_all(dir.join("Documents")).unwrap();
+        let games = std::slice::from_ref(&dir.join("games")).to_vec();
+        grants::remember(Path::new(&state), &games).unwrap();
+        dir.canonicalize().ok()
+    }
+
+    #[test]
+    fn a_port_installs_only_in_a_real_folder() {
+        let Some(dir) = bench("install") else { return };
+        let (games, user) = (dir.join("games"), dir.join("Documents"));
+        fs::write(user.join("thesis"), "years").unwrap();
+        symlink(user.join("thesis"), games.join(".hydra-write-test")).unwrap();
+        symlink(dir.join("db"), user.join("own-link")).unwrap();
+        symlink(&user, games.join("port")).unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        let r = Ref {
+            object_id: "1".into(),
+            slug: "port".into(),
+        };
+        let target = |parent: &Path| target_directory(&db, &r, parent.to_str(), false, &dir);
+        let install = target(&games).unwrap();
+        assert!(enter_install(&install).is_err());
+        assert!(target(&install).is_err(), "a chosen folder behind the link");
+        assert_eq!(fs::read_to_string(user.join("thesis")).unwrap(), "years");
+        assert!(user.join("own-link").is_symlink());
+        fs::remove_file(&install).unwrap();
+        drop(enter_install(&install).unwrap());
+        assert!(install.is_dir());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_port_gets_no_file_behind_a_planted_link() {
+        let Some(dir) = bench("rom") else { return };
+        fs::write(dir.join("Documents/key"), "PRIVATE").unwrap();
+        let (rom, install) = (dir.join("games/game.bin"), dir.join("port"));
+        symlink(dir.join("Documents/key"), &rom).unwrap();
+        fs::create_dir_all(&install).unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        let port = Port::new(&db, "silent-hill-decomp", &install);
+        let target = install.join("gamedata/game.bin");
+        let copy = || copy_rom(&port, rom.to_str().unwrap(), &target, None);
+        assert!(copy().is_err() && !target.exists());
+        fs::remove_file(&rom).unwrap();
+        fs::write(&rom, "rom").unwrap();
+        copy().unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "rom");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

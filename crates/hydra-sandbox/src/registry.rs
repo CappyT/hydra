@@ -295,7 +295,7 @@ pub fn find(kind: Kind, id: &str) -> Option<Arc<Running>> {
 }
 
 /// Every folder that a running sandbox can write.
-pub(crate) fn writable() -> Vec<PathBuf> {
+pub fn writable() -> Vec<PathBuf> {
     let all = all();
     all.iter()
         .flat_map(|entry| entry.writable.clone())

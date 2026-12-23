@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hydra_sandbox::hostile_fs::Root;
 use hydra_sandbox::paths::{self, HostDirs};
+use hydra_sandbox::registry;
 
 use crate::error::{Error, Result};
 
@@ -71,12 +72,13 @@ impl SaveLocation {
                     .collect();
             }
         };
-        paths::check(own, dirs)?;
-        std::fs::create_dir_all(own)?;
-        Ok(vec![Folder {
-            given: own.clone(),
-            real: own.canonicalize()?,
-        }])
+        let own = [(own.clone(), true)];
+        let opened = paths::open_writable(&own, &registry::writable(), dirs)?;
+        let folders = opened.into_iter().map(|folder| Folder {
+            given: folder.path,
+            real: folder.real,
+        });
+        Ok(folders.collect())
     }
 
     /// The home that the paths of a backup refer to. A restore on another device

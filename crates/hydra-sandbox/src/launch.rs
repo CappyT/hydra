@@ -389,7 +389,13 @@ fn spawn_closed_from(
             bind.path.display()
         )));
     }
-    let hostile = registry::writable();
+    let mut hostile = registry::writable();
+    // a game that ended can have left a link; the list is long, so read it only
+    // when there is a link
+    let linked = |bind: &Bind| !bind.path.canonicalize().is_ok_and(|real| real == bind.path);
+    if profile.binds.iter().any(linked) {
+        hostile.extend(prepare("the list of the game folders", grants::granted())?);
+    }
     let mut writable = Vec::new();
     let (mut open, mut folders) = (Vec::new(), Vec::new());
     let binds: Vec<Bind> = profile::order(&profile.binds)

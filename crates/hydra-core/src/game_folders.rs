@@ -48,17 +48,18 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
     folders
 }
 
-/// Whether `folder` is the downloads folder of the launcher, or one with the
-/// download of another game than `key` in it.
+/// Whether the downloads folder of the launcher, or the download of another game
+/// than `key`, is in `folder` or below it.
 pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     let own = real(folder);
     let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
-    let main = text(&preferences, "downloadsPath").is_some_and(|path| real(path.as_ref()) == own);
+    let inside = |path: &str| real(path.as_ref()).starts_with(&own);
+    let main = text(&preferences, "downloadsPath").is_some_and(inside);
     let downloads = db.entries::<Value>(keys::DOWNLOADS).unwrap_or_default();
-    main || downloads.iter().any(|(id, download)| {
-        id != key && text(download, "downloadPath").is_some_and(|path| real(path.as_ref()) == own)
-    })
+    main || downloads
+        .iter()
+        .any(|(id, download)| id != key && text(download, "downloadPath").is_some_and(inside))
 }
 
 fn folder(download: &Value) -> Option<(&Path, &str)> {
@@ -70,6 +71,14 @@ fn folder(download: &Value) -> Option<(&Path, &str)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_sandbox_knows_the_state_of_the_launcher() {
+        assert_eq!(
+            hydra_sandbox::grants::own_state(),
+            hydra_db::paths::native_user_data()
+        );
+    }
 
     #[test]
     fn every_folder_of_the_library_is_known() {
@@ -92,6 +101,7 @@ mod tests {
         let shared = |key, folder| holds_other_downloads(&db, key, Path::new(folder));
         assert!(shared("custom:a", "/downloads") && !shared("steam:1", "/downloads"));
         assert!(!shared("custom:a", "/downloads/B"));
+        assert!(shared("custom:a", "/"));
         std::fs::remove_dir_all(&dir).unwrap();
         for folder in [
             "/games/a/bin",
