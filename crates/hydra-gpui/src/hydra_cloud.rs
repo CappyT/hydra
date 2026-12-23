@@ -181,6 +181,9 @@ pub(crate) fn page_init_script() -> String {
 /// Open the modal for `feature`: "achievements", "backup",
 /// "achievements-points", "customization" or "vikingfile".
 pub fn show(feature: &str) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let feature = feature.to_string();
     crate::ui_thread::invoke(move |cx| show_now(feature, cx));
 }

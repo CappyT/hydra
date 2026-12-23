@@ -48,6 +48,9 @@ thread_local! {
 }
 
 pub fn init(cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let api = app::api();
     let client = Realtime::new(
         api.clone(),
@@ -71,6 +74,9 @@ pub fn init(cx: &mut App) {
 
 /// Connect (startup when signed in, and after a sign-in).
 pub fn connect(cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     // the sidebar's online count; friends events keep it current from here
     refresh_friends_online(cx);
     // a Big Picture test run opens no socket (presence)

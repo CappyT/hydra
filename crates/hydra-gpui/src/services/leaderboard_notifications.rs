@@ -127,7 +127,7 @@ fn target(item: &Item, user_id: &str) -> Option<String> {
 
 /// Publish the new leaderboard notifications (signed in only).
 pub fn publish(_cx: &mut App) {
-    if !app::api().is_logged_in() {
+    if hydra_core::fork::ACCOUNTLESS || !app::api().is_logged_in() {
         return;
     }
     if RUNNING.swap(true, Ordering::SeqCst) {

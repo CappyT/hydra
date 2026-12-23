@@ -154,7 +154,7 @@ impl GamePage {
                     .into_any_element(),
             );
         }
-        if !subscribed && count > 0 {
+        if !subscribed && count > 0 && !hydra_core::fork::ACCOUNTLESS {
             // .subscription-required-button (13.33px text)
             items.push(
                 div()

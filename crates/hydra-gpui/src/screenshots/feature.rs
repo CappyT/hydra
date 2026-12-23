@@ -46,6 +46,7 @@ fn persisted(service: &Service) -> bool {
         .db
         .get::<bool>(keys::SCREENSHOTS_FEATURE_ENABLED)
         .unwrap_or(false)
+        && hydra_core::fork::feature_allowed(FEATURE)
 }
 
 /// GET /features (no auth, 5s).

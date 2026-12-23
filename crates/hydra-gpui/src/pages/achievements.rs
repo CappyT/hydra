@@ -752,34 +752,36 @@ impl AchievementsPage {
                     apply::BoxProps::INNER_HEIGHT,
                 )
             })
-            .child(
-                // div.achievements-content__profile-avatar
-                div()
-                    .size(px(64.))
-                    .flex_none()
-                    .rounded(px(4.))
-                    .overflow_hidden()
-                    .bg(hex(theme::BACKGROUND))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .map(|d| {
-                        apply::boxed(
-                            apply::surface(d, slot::ACHIEVEMENTS_PROFILE_AVATAR, 4.),
-                            slot::ACHIEVEMENTS_PROFILE_AVATAR,
-                            apply::BoxProps::SIZE,
-                        )
-                    })
-                    .map(|d| match avatar {
-                        Some(image) => d.child(img(image).rounded(px(4.)).size_full()),
-                        None => d.child(
-                            svg()
-                                .path(icon("person"))
-                                .size(px(24.))
-                                .text_color(hex(theme::MUTED)),
-                        ),
-                    }),
-            )
+            .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                d.child(
+                    // div.achievements-content__profile-avatar
+                    div()
+                        .size(px(64.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .overflow_hidden()
+                        .bg(hex(theme::BACKGROUND))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .map(|d| {
+                            apply::boxed(
+                                apply::surface(d, slot::ACHIEVEMENTS_PROFILE_AVATAR, 4.),
+                                slot::ACHIEVEMENTS_PROFILE_AVATAR,
+                                apply::BoxProps::SIZE,
+                            )
+                        })
+                        .map(|d| match avatar {
+                            Some(image) => d.child(img(image).rounded(px(4.)).size_full()),
+                            None => d.child(
+                                svg()
+                                    .path(icon("person"))
+                                    .size(px(24.))
+                                    .text_color(hex(theme::MUTED)),
+                            ),
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -796,19 +798,21 @@ impl AchievementsPage {
                             apply::BoxProps::INNER,
                         )
                     })
-                    .child(
-                        // h1
-                        div()
-                            .h(px(24.))
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(hex(theme::MUTED))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .map(|d| apply::text(d, slot::ACHIEVEMENTS_USER_NAME))
-                            .child(name),
-                    )
+                    .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                        d.child(
+                            // h1
+                            div()
+                                .h(px(24.))
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(theme::MUTED))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .map(|d| apply::text(d, slot::ACHIEVEMENTS_USER_NAME))
+                                .child(name),
+                        )
+                    })
                     .child(
                         div()
                             .h(px(16.))
@@ -1315,50 +1319,53 @@ impl Render for AchievementsPage {
                                 false,
                             ))
                         })
-                        .child(
-                            div()
-                                .id("earned-points")
-                                .group("earned-points")
-                                .flex()
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .items_center()
-                                .gap(px(8.))
-                                .when(!subscriber, |d| {
-                                    // --locked: the `title`, the value underlined on hover
-                                    native_title(
-                                        d.cursor_pointer().on_click(|_, _, _| {
-                                            crate::hydra_cloud::show("achievements-points");
-                                        }),
-                                        tr("achievement.how_to_earn_achievements_points"),
+                        // the points come with a subscription
+                        .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                            d.child(
+                                div()
+                                    .id("earned-points")
+                                    .group("earned-points")
+                                    .flex()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .when(!subscriber, |d| {
+                                        // --locked: the `title`, the value underlined on hover
+                                        native_title(
+                                            d.cursor_pointer().on_click(|_, _, _| {
+                                                crate::hydra_cloud::show("achievements-points");
+                                            }),
+                                            tr("achievement.how_to_earn_achievements_points"),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .text_color(hex(theme::BODY))
+                                            .child(tr("achievement.earned_points")),
                                     )
-                                })
-                                .child(
-                                    div()
-                                        .text_color(hex(theme::BODY))
-                                        .child(tr("achievement.earned_points")),
-                                )
-                                .child(
-                                    svg()
-                                        .path(icon("hydra-source"))
-                                        .size(px(18.))
-                                        .text_color(hex(theme::MUTED)),
-                                )
-                                .child(
-                                    div()
-                                        .id("earned-points-value")
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(hex(theme::MUTED))
-                                        .when(!subscriber, |d| {
-                                            d.group_hover("earned-points", |s| s.underline())
-                                        })
-                                        .child(if subscriber {
-                                            points
-                                        } else {
-                                            "??? / ???".to_string()
-                                        }),
-                                ),
-                        ),
+                                    .child(
+                                        svg()
+                                            .path(icon("hydra-source"))
+                                            .size(px(18.))
+                                            .text_color(hex(theme::MUTED)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("earned-points-value")
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(hex(theme::MUTED))
+                                            .when(!subscriber, |d| {
+                                                d.group_hover("earned-points", |s| s.underline())
+                                            })
+                                            .child(if subscriber {
+                                                points
+                                            } else {
+                                                "??? / ???".to_string()
+                                            }),
+                                    ),
+                            )
+                        }),
                 );
             (
                 toolbar.into_any_element(),

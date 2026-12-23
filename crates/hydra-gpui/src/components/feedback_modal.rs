@@ -208,6 +208,9 @@ pub fn entity(cx: &App) -> Option<Entity<FeedbackModal>> {
 /// Opens on the kind step. `route` is the page the user is on; `gpu` the
 /// window's renderer device.
 pub fn open(route: String, gpu: Option<String>, cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let Some(entity) = entity(cx) else { return };
     entity.update(cx, |m, cx| {
         if m.current.as_ref().is_some_and(|o| !o.anim.closing) {

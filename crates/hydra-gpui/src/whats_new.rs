@@ -320,7 +320,9 @@ pub fn startup_pending(cx: &App) -> bool {
 pub fn schedule(cx: &mut App) {
     let dev = std::env::var("HYDRA_DEV_WHATS_NEW").ok();
     let forced = dev.is_some();
-    if !forced && hydra_core::test_mode::account_writes_blocked() {
+    // the notes, reactions and comments of upstream's site
+    if hydra_core::fork::ACCOUNTLESS || (!forced && hydra_core::test_mode::account_writes_blocked())
+    {
         mark_startup_checked();
         return;
     }

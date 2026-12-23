@@ -835,7 +835,9 @@ impl GamePage {
             }
         };
         let description = tr_with(
-            if shop == "steam" {
+            if hydra_core::fork::ACCOUNTLESS {
+                "game_details.reset_achievements_description"
+            } else if shop == "steam" {
                 "game_details.reset_achievements_hydra_souvenirs_description"
             } else {
                 "game_details.reset_achievements_souvenirs_description"

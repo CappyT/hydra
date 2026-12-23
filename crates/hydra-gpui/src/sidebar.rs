@@ -43,7 +43,12 @@ const LABEL_VERTICAL_OFFSET: f32 = 1.;
 const PROFILE_NAME_LINE_HEIGHT: f32 = 20.;
 const OVERSCAN: usize = 5;
 /// The list's top inside the sidebar: 8 + profile 67 + menu 244 + 16 + search 40 + 16.
-const LIST_TOP: f32 = 391.0;
+/// The fork has no profile, and one menu entry of 40 more.
+const LIST_TOP: f32 = if hydra_core::fork::ACCOUNTLESS {
+    364.0
+} else {
+    391.0
+};
 /// The white wash over the selected row (and a lit row, at its light).
 const ROW_WASH: f32 = 0.1;
 /// The gliding row's shadow, at full lift: drawn from this lift up, this
@@ -234,7 +239,8 @@ impl Sidebar {
         }
         let leaderboards = data::local_storage(&shared.db, "features")
             .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
-            .is_some_and(|f| f.iter().any(|n| n == "GLOBAL_LEADERBOARDS"));
+            .is_some_and(|f| f.iter().any(|n| n == "GLOBAL_LEADERBOARDS"))
+            && !hydra_core::fork::ACCOUNTLESS;
         Sidebar {
             shared,
             filters,
@@ -646,6 +652,31 @@ impl Sidebar {
     }
 }
 
+/// The unread count at the end of a menu row, as the profile menu draws it.
+fn menu_count(count: u32) -> Option<gpui::Div> {
+    let text = match count {
+        0 => return None,
+        1..=99 => count.to_string(),
+        _ => "99+".to_string(),
+    };
+    Some(
+        div()
+            .flex_none()
+            .h(px(18.))
+            .min_w(px(18.))
+            .px(px(4.))
+            .rounded(px(9.))
+            .bg(hex(theme::SUCCESS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(theme::TINY_SIZE))
+            .font_weight(FontWeight::BOLD)
+            .text_color(hex(0xffffff))
+            .child(text),
+    )
+}
+
 /// .sidebar__menu-item
 fn menu_item(
     id: &'static str,
@@ -1004,6 +1035,7 @@ impl Sidebar {
                 .map(|a| a.image.clone())
         });
         let unread_chat = session.unread_chat;
+        let unread_notifications = session.unread_notifications;
         let running = session
             .running_game
             .clone()
@@ -1332,6 +1364,21 @@ impl Sidebar {
                 flash,
                 cx,
             ))
+            // the profile menu holds this entry upstream
+            .when(hydra_core::fork::ACCOUNTLESS, |d| {
+                d.child(
+                    entry(
+                        "notifications",
+                        glyph_el("bell", RouteName::Notifications),
+                        tr("sidebar.notifications"),
+                        "/notifications",
+                        RouteName::Notifications,
+                        0.0,
+                        cx,
+                    )
+                    .children(menu_count(unread_notifications)),
+                )
+            })
             .when(self.leaderboards, |d| {
                 d.child(
                     entry(
@@ -1581,7 +1628,9 @@ impl Sidebar {
             })
             .children(scrollbar);
 
-        let (profile_first, profile_last) = if profile_at_end {
+        let (profile_first, profile_last) = if hydra_core::fork::ACCOUNTLESS {
+            (None, None)
+        } else if profile_at_end {
             (None, Some(profile))
         } else {
             (Some(profile), None)

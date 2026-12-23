@@ -80,6 +80,9 @@ pub fn entity(cx: &App) -> Option<Entity<LevelUp>> {
 
 /// Shows the level-up overlay for `level`.
 pub fn show(level: i64, cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let Some(entity) = cx.try_global::<LevelUpGlobal>().map(|g| g.0.clone()) else {
         return;
     };

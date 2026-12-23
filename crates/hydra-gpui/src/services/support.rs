@@ -156,7 +156,8 @@ pub fn friend() -> UserFriend {
 /// "Need help?" shows: signed in with a subscription, or with a support
 /// conversation already going.
 pub fn available() -> bool {
-    app::api().is_logged_in()
+    !hydra_core::fork::ACCOUNTLESS
+        && app::api().is_logged_in()
         && (super::library_sync::has_active_subscription() || has_conversation())
 }
 
@@ -244,7 +245,7 @@ fn screen() -> Option<String> {
 
 /// "Need help?": the chat window on the support conversation.
 pub fn open(cx: &mut App) {
-    if !prepare() {
+    if hydra_core::fork::ACCOUNTLESS || !prepare() {
         return;
     }
     crate::chat_window::open(friend(), cx);

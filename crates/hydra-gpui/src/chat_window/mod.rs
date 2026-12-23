@@ -342,6 +342,9 @@ pub fn open(friend: UserFriend, cx: &mut App) {
 
 /// [`open`] with `activate`: false opens it in the background.
 fn open_with(friend: UserFriend, activate: bool, cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     PENDING.with(|p| {
         p.borrow_mut().push(PendingChatFriend {
             friend,

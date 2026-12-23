@@ -10,6 +10,9 @@ use crate::app;
 
 /// POST /auth/payment, then the checkout in the browser.
 pub fn open_checkout(options: CheckoutOptions) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let (db, api) = (app::db(), app::api());
     let refresh_token = db.get::<Value>(keys::AUTH).and_then(|a| {
         a.get("refreshToken")

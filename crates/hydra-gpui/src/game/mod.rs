@@ -812,7 +812,8 @@ impl GamePage {
                     .unwrap_or_else(|| "week".into()),
             ),
             leaderboards_enabled: crate::data::local_storage(&shared.db, "features")
-                .is_some_and(|f| f.contains("GLOBAL_LEADERBOARDS")),
+                .is_some_and(|f| f.contains("GLOBAL_LEADERBOARDS"))
+                && !hydra_core::fork::ACCOUNTLESS,
             review_prompt: false,
             loaded: false,
             skeleton_started: opened_at,
@@ -1114,6 +1115,7 @@ impl GamePage {
             .unwrap_or(0.0);
         self.review_prompt = self.route.shop != "custom"
             && self.entry.is_some()
+            && !hydra_core::fork::ACCOUNTLESS
             && crate::data::cached_user(&self.shared.db).is_some()
             && play_time >= 60.0 * 60.0 * 1000.0;
     }
@@ -1283,6 +1285,9 @@ impl GamePage {
     }
 
     fn load_reviews(&mut self, reset: bool) {
+        if hydra_core::fork::ACCOUNTLESS {
+            return;
+        }
         self.reviews.request += 1;
         self.reviews.loading = true;
         let skip = if reset {
@@ -1964,7 +1969,7 @@ impl Render for GamePage {
         if std::mem::take(&mut self.leaderboard.open_pending) {
             self.lb_open(cx);
         }
-        if !self.reviews.opened {
+        if !self.reviews.opened && !hydra_core::fork::ACCOUNTLESS {
             self.reviews.opened = true;
             self.reviews_open(cx);
         }

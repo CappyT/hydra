@@ -212,6 +212,9 @@ fn update(cx: &mut App, f: impl FnOnce(&mut CloudGiftOverlay, &mut Context<Cloud
 /// CLOUD_GIFT_RECEIVED whose gift is still PENDING_ACCEPTANCE and not
 /// dismissed or suppressed. On every notification sync.
 pub fn find_pending(cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let busy = with(|s| s.checking || s.notification.is_some());
     if busy || !app::api().is_logged_in() {
         return;
@@ -307,6 +310,9 @@ fn check_candidates(response: Value, _cx: &mut App) {
 /// The notifications page's click on a gift. A gift that is no longer
 /// pending opens its checkout page instead.
 pub fn open_from_notification(notification: &Value, cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let Some(id) = checkout::gift_id_of(notification) else {
         return;
     };

@@ -109,6 +109,9 @@ impl RecompilationPage {
 
     /// The reviews (from the start with `reset`), with `recompilationSlug`.
     fn load_reviews(&mut self, reset: bool, cx: &mut Context<Self>) {
+        if hydra_core::fork::ACCOUNTLESS {
+            return;
+        }
         let state = &mut self.reviews.state;
         if state.object_id.is_empty() {
             return;

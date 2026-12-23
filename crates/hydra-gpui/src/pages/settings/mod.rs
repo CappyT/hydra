@@ -66,7 +66,7 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)>
     list.push(("integrations", tr("settings.integrations"), ""));
     list.push(("compatibility", tr("settings.compatibility"), ""));
     list.push(("backup", tr("settings.backup"), ""));
-    if app::session(cx).read(cx).signed_in {
+    if app::session(cx).read(cx).signed_in && !hydra_core::fork::ACCOUNTLESS {
         list.push((
             "account_privacy",
             format!("{} & {}", tr("settings.account"), tr("settings.privacy")).into(),
@@ -1095,13 +1095,15 @@ impl SettingsPage {
                         true,
                         cx,
                     ))
-                    .child(self.check(
-                        "openFriendsWindowOnStartup",
-                        tr("settings.open_friends_window_on_startup"),
-                        prefs::flag(&p, "openFriendsWindowOnStartup"),
-                        true,
-                        cx,
-                    ))
+                    .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                        d.child(self.check(
+                            "openFriendsWindowOnStartup",
+                            tr("settings.open_friends_window_on_startup"),
+                            prefs::flag(&p, "openFriendsWindowOnStartup"),
+                            true,
+                            cx,
+                        ))
+                    })
                     .when(crate::services::analytics::available(), |d| {
                         d.child(self.hinted(
                             crate::services::analytics::PREF,
@@ -1604,27 +1606,29 @@ impl SettingsPage {
                         true,
                         cx,
                     ))
-                    .child(self.check(
-                        "friendRequestNotificationsEnabled",
-                        tr("settings.enable_friend_request_notifications"),
-                        pref_bool(&p, "friendRequestNotificationsEnabled"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "friendStartGameNotificationsEnabled",
-                        tr("settings.enable_friend_start_game_notifications"),
-                        pref_bool(&p, "friendStartGameNotificationsEnabled"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "chatMessageNotificationsEnabled",
-                        tr("settings.enable_chat_message_notifications"),
-                        pref_bool(&p, "chatMessageNotificationsEnabled"),
-                        true,
-                        cx,
-                    )),
+                    .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                        d.child(self.check(
+                            "friendRequestNotificationsEnabled",
+                            tr("settings.enable_friend_request_notifications"),
+                            pref_bool(&p, "friendRequestNotificationsEnabled"),
+                            true,
+                            cx,
+                        ))
+                        .child(self.check(
+                            "friendStartGameNotificationsEnabled",
+                            tr("settings.enable_friend_start_game_notifications"),
+                            pref_bool(&p, "friendStartGameNotificationsEnabled"),
+                            true,
+                            cx,
+                        ))
+                        .child(self.check(
+                            "chatMessageNotificationsEnabled",
+                            tr("settings.enable_chat_message_notifications"),
+                            pref_bool(&p, "chatMessageNotificationsEnabled"),
+                            true,
+                            cx,
+                        ))
+                    }),
             )
             .when(show_leaderboard, |d| {
                 d.child(
@@ -1898,8 +1902,9 @@ impl SettingsPage {
                         true,
                         cx,
                     ))
-                    .child(souvenirs_row)
-                    .child(
+                    // souvenirs go to the profile of an account
+                    .when(!hydra_core::fork::ACCOUNTLESS, |d| {
+                        d.child(souvenirs_row).child(
                         div()
                             .flex()
                             .flex_col()
@@ -1982,7 +1987,8 @@ impl SettingsPage {
                                         }),
                                 ),
                             ),
-                    ),
+                    )
+                    }),
             )
             .child(group(tr("settings.library_appearance")).children(library_rows))
             .child(group(tr("settings.classics_appearance")).children(classics_rows))

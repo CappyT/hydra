@@ -128,6 +128,9 @@ pub fn handle() -> Option<gpui::AnyWindowHandle> {
 
 /// Open the window (or bring it up), in add mode when asked.
 pub fn open(add_mode: bool, cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     let open = OPEN.with(|o| o.borrow().clone());
     if let Some((window, entity)) = open {
         let ok = window

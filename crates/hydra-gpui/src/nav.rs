@@ -23,13 +23,21 @@ impl Location {
                 (decode(k), decode(v))
             })
             .collect();
-        Location {
+        let location = Location {
             pathname: if pathname.is_empty() {
                 "/".into()
             } else {
                 pathname.to_string()
             },
             query,
+        };
+        match location.route() {
+            RouteName::Profile | RouteName::Shop | RouteName::Leaderboards
+                if hydra_core::fork::ACCOUNTLESS =>
+            {
+                Location::parse("/")
+            }
+            _ => location,
         }
     }
 
@@ -232,4 +240,22 @@ pub fn encode(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_pages_go_to_home() {
+        for path in [
+            "/profile/abc",
+            "/profile/abc?tab=missions",
+            "/shop",
+            "/leaderboards/playtime",
+        ] {
+            assert_eq!(Location::parse(path), Location::parse("/"), "{path}");
+        }
+        assert_eq!(Location::parse("/library").pathname, "/library");
+    }
 }

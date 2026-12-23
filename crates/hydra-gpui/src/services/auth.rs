@@ -12,6 +12,9 @@ use crate::shell;
 
 /// The auth window on its sign-in page.
 pub fn sign_in(cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     super::auth_window::open(super::auth_window::Page::SignIn, cx);
 }
 

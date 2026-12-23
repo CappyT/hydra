@@ -182,6 +182,7 @@ impl GamePage {
         };
         // the description header needs shop details, similar games only
         // take Steam and LaunchBox games, and custom games have no reviews
+        // (nor has the fork: a review needs an account)
         let shop = self.route.shop.clone();
         let show_header = !self.loaded || self.details.is_some();
         let scale = window.scale_factor();
@@ -196,7 +197,7 @@ impl GamePage {
         } else {
             None
         };
-        let reviews = if shop != "custom" {
+        let reviews = if shop != "custom" && !hydra_core::fork::ACCOUNTLESS {
             self.lazy_part("reviews", |p| {
                 p.render_reviews(column, window, cx)
                     .map(IntoElement::into_any_element)

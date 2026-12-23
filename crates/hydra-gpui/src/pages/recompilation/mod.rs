@@ -2524,7 +2524,10 @@ impl Render for RecompilationPage {
         let tabs = self.render_tabs(cx);
         let main = if self.tab == "about" {
             let about = self.render_about(column, window, cx);
-            let reviews = self.render_reviews(column, window, cx);
+            let reviews = match hydra_core::fork::ACCOUNTLESS {
+                true => None,
+                false => self.render_reviews(column, window, cx),
+            };
             div()
                 .flex()
                 .flex_col()

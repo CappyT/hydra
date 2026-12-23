@@ -106,7 +106,10 @@ impl Slot {
             _ => (
                 "images/emulation/onboarding-3.png",
                 "step3_heading",
-                "step3_body",
+                match hydra_core::fork::ACCOUNTLESS {
+                    true => "step3_body_accountless",
+                    false => "step3_body",
+                },
             ),
         };
         let last = o.step >= STEP_COUNT - 1;

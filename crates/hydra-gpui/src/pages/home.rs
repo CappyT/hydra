@@ -189,6 +189,9 @@ impl HomePage {
     /// animations" off, and always on software rendering, where every frame
     /// is drawn on the CPU) the poster stays.
     fn load_banner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !hydra_core::fork::RECAP {
+            return;
+        }
         if self.poster.is_none() {
             let weak = cx.entity().downgrade();
             ui_thread::spawn(
@@ -836,7 +839,7 @@ impl Render for HomePage {
             {
                 let _ = window.drop_image(frame);
             }
-        } else if self.clip.is_none() {
+        } else if self.clip.is_none() && hydra_core::fork::RECAP {
             self.start_clip(window, cx);
         }
         let hero = self.hero(now, tall, fill, reduced, cx);
@@ -892,7 +895,11 @@ impl Render for HomePage {
                     crate::custom_theme::apply::BoxProps::INNER,
                 )
             })
-            .child(hero)
+            .map(|d| match hydra_core::fork::RECAP {
+                true => d.child(hero),
+                // the space above the header that the banner leaves
+                false => d.pt(px(24.)),
+            })
             .child(header)
             .child(title)
             .child(grid);

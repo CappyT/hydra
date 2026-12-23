@@ -88,7 +88,8 @@ pub fn refresh_missions(done: impl FnOnce(bool, &mut App) + Send + 'static) {
 
 /// The GAMIFICATION flag is on (or the dev mock).
 pub fn enabled() -> bool {
-    logic::mocked() || crate::services::features::enabled(logic::FEATURE)
+    !hydra_core::fork::ACCOUNTLESS
+        && (logic::mocked() || crate::services::features::enabled(logic::FEATURE))
 }
 
 /// Both flags are on (`HYDRA_GAMIFICATION_MOCK_SHOP=1` with the mock).

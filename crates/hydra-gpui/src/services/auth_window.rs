@@ -91,6 +91,9 @@ impl Render for AuthView {
 /// Opens the auth window on `page`: `lng`, plus a fresh token for the
 /// account pages.
 pub fn open(page: Page, cx: &mut App) {
+    if hydra_core::fork::ACCOUNTLESS {
+        return;
+    }
     #[cfg(target_os = "linux")]
     if super::auth_gtk::is_open() {
         super::auth_gtk::present();
