@@ -506,7 +506,11 @@ impl LaunchState {
             });
         // launch_options_description_linux (with <code>%command%</code>) on Linux
         let description = if cfg!(target_os = "linux") {
+            // the section takes plain text
             tr("game_details.launch_options_description_linux")
+                .replace("<code>", "")
+                .replace("</code>", "")
+                .into()
         } else {
             tr("game_details.launch_options_description")
         };
