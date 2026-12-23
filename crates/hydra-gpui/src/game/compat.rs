@@ -253,16 +253,15 @@ fn select_wine_prefix(current: String) {
 fn apply_picked_prefix(picked: PathBuf, cx: &mut App) -> Result<(), (&'static str, &'static str)> {
     // the real path hides a link that a game left
     #[cfg(target_os = "linux")]
-    let trusted = hydra_sandbox::grants::check(&picked).is_ok();
+    let real = hydra_sandbox::grants::check(&picked).ok();
     #[cfg(not(target_os = "linux"))]
-    let trusted = true;
-    let real = std::fs::canonicalize(&picked).unwrap_or(picked);
-    if !trusted || !linux_compat::validate_prefix(&real) {
+    let real = std::fs::canonicalize(&picked).ok();
+    let Some(real) = real.filter(|real| linux_compat::validate_prefix(real)) else {
         return Err((
             "game_details.invalid_wine_prefix_path",
             "game_details.invalid_wine_prefix_path_description",
         ));
-    }
+    };
     let path = real.to_string_lossy().to_string();
     let previous = record()
         .get("winePrefixPath")

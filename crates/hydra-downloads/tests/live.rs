@@ -97,3 +97,125 @@ fn the_removal_of_a_download_follows_no_link_of_a_game() {
     assert!(!game.join("updates/Documents").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A game that runs swaps a folder with a link. The launcher must never
+/// get a hold on that folder, and no write of a download may leave it.
+#[test]
+fn a_running_game_moves_no_download() {
+    use hydra_sandbox::launch::{Launch, Output, spawn};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    if std::env::var_os("HYDRA_LIVE_TEST").is_none() {
+        eprintln!("skipped: HYDRA_LIVE_TEST is not set");
+        return;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let state = PathBuf::from(std::env::var_os("HYDRA_USER_DATA").unwrap());
+    // as Manager::new does
+    hydra_downloads::range_state::configure_directory(state.join("DownloadRanges"));
+    let (lib, user) = (home.join("swap-lib"), home.join("swap-Documents"));
+    std::fs::create_dir_all(lib.join("Game")).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    std::os::unix::fs::symlink(&user, lib.join("evil")).unwrap();
+    let swap = lib.join("swap.sh");
+    std::fs::write(
+        &swap,
+        r#"#!/usr/bin/python3
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+n = 0
+while True:
+    r = libc.renameat2(-100, b"Game", -100, b"evil", 2)
+    n += 1
+    if n % 5000 == 1:
+        open("swaps", "w").write(f"{n} last={r} errno={ctypes.get_errno()}")
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&swap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = HostDirs {
+        home,
+        user_data: vec![state],
+        runtime: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+        games: Vec::new(),
+    };
+    let game = Launch {
+        kind: hydra_sandbox::registry::Kind::Game,
+        id: "custom:swap".into(),
+        settings: Default::default(),
+        command: swap,
+        args: Vec::new(),
+        variables: vec![("PATH".into(), "/usr/bin".into())],
+        working_dir: lib.clone(),
+        read_write: vec![lib.clone()],
+        prefix: None,
+        read_only: Vec::new(),
+        files: Vec::new(),
+        home: None,
+        hide_x11: false,
+        input: None,
+        output: Output::Null,
+        host_environment: Vec::new(),
+    };
+    let running = spawn(game, &dirs).unwrap();
+    // the server of the download
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for client in server.incoming() {
+            let mut client = client.unwrap();
+            let _ = client.read(&mut [0; 4096]);
+            let _ = client.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfrom the net",
+            );
+        }
+    });
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    // without a swap the engine is refused: that is the stated limit
+    let begin = Instant::now();
+    let (mut asked, mut held) = (0, 0);
+    let mut errors = std::collections::BTreeMap::new();
+    let mut first = None;
+    while begin.elapsed() < Duration::from_secs(10) {
+        asked += 1;
+        let mut options = hydra_downloads::http::Options::new(
+            format!("{url}{asked}"),
+            &lib,
+            Some(format!("Game/payload-{asked}")),
+        );
+        options.preserve_filename = true;
+        let engine = hydra_downloads::http::HttpDownloader::new();
+        match runtime.block_on(engine.start(options)) {
+            Ok(()) => held += 1,
+            Err(error) => {
+                let kind: String = error
+                    .chars()
+                    .filter(|c| !c.is_ascii_digit())
+                    .take(110)
+                    .collect();
+                *errors.entry(kind).or_insert(0u32) += 1;
+            }
+        }
+        if first.is_none() && user.read_dir().unwrap().next().is_some() {
+            first = Some((asked, begin.elapsed()));
+        }
+    }
+    let alive = running.exit_code().is_none();
+    running.kill();
+    let out = user.read_dir().unwrap().count();
+    println!(
+        "measure: swaps {:?}",
+        std::fs::read_to_string(lib.join("swaps"))
+    );
+    println!("measure: errors {errors:?}");
+    println!(
+        "measure: downloads asked {asked}, completed {held}, first escape (try, time) {first:?}, game alive {alive}, files in the folder of the user {out}"
+    );
+    assert!(alive);
+    assert_eq!(out, 0, "the launcher wrote in the folder of the user");
+}

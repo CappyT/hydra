@@ -558,7 +558,8 @@ fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
         .stdout(stdout)
         .stderr(status_writer)
         .process_group(0);
-    let writable = registry::real(&prepared.writable);
+    // real already; a second resolution could follow a link that is new
+    let writable = prepared.writable;
     let held = match prepared.by_launcher {
         true => None,
         false => Some(registry::starting(&writable).ok_or_else(|| {

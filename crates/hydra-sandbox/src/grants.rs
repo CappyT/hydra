@@ -50,33 +50,37 @@ pub fn granted() -> io::Result<Vec<PathBuf>> {
 }
 
 /// Refuses `path` when a link that a game left on the way, or in its last part,
-/// leads out of the folder of that game.
-pub fn check(path: &Path) -> Result<(), String> {
+/// leads out of the folder of that game. Returns the real path.
+pub fn check(path: &Path) -> Result<PathBuf, String> {
     let granted = granted().map_err(|error| error.to_string())?;
-    crate::paths::resolve(path, &granted).map_err(|error| error.to_string())?;
-    Ok(())
+    crate::paths::resolve(path, &granted).map_err(|error| error.to_string())
 }
 
 /// For work of the launcher by path on something that a game may have written:
 /// [`check`], and until the result is dropped no sandbox runs that can write
 /// `path` or the entries beside it.
 pub fn enter(path: &Path) -> Result<registry::Held, String> {
-    let held = hold(path)?;
-    check(path)?;
-    Ok(held)
+    hold(path, || check(path))
 }
 
 /// [`enter`] for the removal of `path`: its last part can be a link, and the
 /// caller must not follow it.
 pub fn reach(path: &Path) -> Result<registry::Held, String> {
-    let held = hold(path)?;
-    check(path.parent().unwrap_or(Path::new("/")))?;
-    Ok(held)
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    hold(path, || {
+        Ok(check(parent)?.join(path.file_name().unwrap_or_default()))
+    })
 }
 
-fn hold(path: &Path) -> Result<registry::Held, String> {
-    registry::quiet(&[path.to_path_buf()])
-        .ok_or_else(|| format!("A game that can change {} runs.", path.display()))
+/// Holds the real path. A game that ran can have changed it before the hold.
+fn hold(path: &Path, real: impl Fn() -> Result<PathBuf, String>) -> Result<registry::Held, String> {
+    let before = real()?;
+    let held = registry::quiet_real(vec![before.clone()])
+        .ok_or_else(|| format!("A game that can change {} runs.", path.display()))?;
+    match real()? == before {
+        true => Ok(held),
+        false => Err(format!("{} changed", path.display())),
+    }
 }
 
 /// Adds `folders` to the list.
@@ -121,5 +125,55 @@ mod tests {
         remember(&state, &[path("/d")]).unwrap();
         let found = all(&state).unwrap();
         assert_eq!(found, ["/a", "/b\nc", "/cut", "/d"].map(path));
+    }
+
+    /// A game that RUNS swaps a folder with a link while the launcher asks for
+    /// it. No answer may be a hold: the game can still change the folder.
+    #[test]
+    fn a_swap_gets_no_hold() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let Some(state) = std::env::var_os("HYDRA_USER_DATA") else {
+            return;
+        };
+        let dir = crate::test_dir("swap");
+        let (game, user) = (dir.join("games/a"), dir.join("Documents"));
+        std::fs::create_dir_all(game.join("port")).unwrap();
+        std::fs::create_dir_all(user.join("mine")).unwrap();
+        remember(state.as_ref(), std::slice::from_ref(&game)).unwrap();
+        std::os::unix::fs::symlink(&user, game.join("other")).unwrap();
+        // what `launch::start` takes for a sandbox with this folder
+        let _running = registry::starting(std::slice::from_ref(&game)).unwrap();
+        assert!(
+            enter(&game.join("port")).is_err(),
+            "without a swap it is refused"
+        );
+        let stop = AtomicBool::new(false);
+        let (mut entered, mut reached, mut refused) = (0, 0, 0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    rustix::fs::renameat_with(
+                        rustix::fs::CWD,
+                        game.join("port"),
+                        rustix::fs::CWD,
+                        game.join("other"),
+                        rustix::fs::RenameFlags::EXCHANGE,
+                    )
+                    .unwrap();
+                }
+            });
+            let _stop = crate::Stop(&stop);
+            for _ in 0..5000 {
+                match enter(&game.join("port")) {
+                    Ok(_) => entered += 1,
+                    Err(_) => refused += 1,
+                }
+                if reach(&game.join("port")).is_ok() {
+                    reached += 1;
+                }
+            }
+        });
+        println!("enter: {entered} holds, {refused} refused; reach: {reached} holds");
+        assert_eq!((entered, reached), (0, 0), "a hold beside a running game");
     }
 }

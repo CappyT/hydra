@@ -197,18 +197,6 @@ pub fn create_zip(source: &Path, destination: &Path) -> Result<(), String> {
     }
 }
 
-/// Keeps programs of the user's games out of these folders: one could put a link
-/// in the way between a sweep and the next step.
-fn hold(folders: &[PathBuf]) -> Result<registry::Held, String> {
-    registry::quiet(folders).ok_or_else(|| {
-        let folder = folders.first().map(|folder| folder.display().to_string());
-        format!(
-            "A program uses {}. Close it first.",
-            folder.unwrap_or_default()
-        )
-    })
-}
-
 /// Refuses folders that a link of a game leads out of its own folder, and keeps
 /// every game out of the real ones.
 pub(crate) fn enter(request: &crate::Request) -> Result<registry::Held, String> {
@@ -230,7 +218,9 @@ pub(crate) fn enter(request: &crate::Request) -> Result<registry::Held, String> 
     };
     let before = real()?;
     // the folder of the archive can be the one of all downloads
-    let held = hold(&[before[1].clone(), file.clone()])?;
+    let archive = before[0].join(file.file_name().unwrap_or_default());
+    let held = registry::quiet_real(vec![before[1].clone(), archive])
+        .ok_or_else(|| format!("A program uses {}. Close it first.", output.display()))?;
     // a link of a game could lead to an archive of the user
     let kind = file.symlink_metadata();
     if !kind.is_ok_and(|kind| kind.is_file()) {
@@ -258,8 +248,7 @@ pub fn extract(
     on_progress: &dyn Fn(f64),
 ) -> Result<bool, String> {
     let (file, output) = (absolute(file)?, absolute(output)?);
-    grants::check(&output)?;
-    let _held = hold(std::slice::from_ref(&output))?;
+    let _held = grants::enter(&output)?;
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let empty = [String::new()];
     let attempts = if passwords.is_empty() {
@@ -358,9 +347,7 @@ pub fn extract_in_place(
 ) -> Result<(String, String), String> {
     let (file, output) = (absolute(request.file)?, absolute(request.output)?);
     let folder = file.parent().ok_or("the archive has no folder")?;
-    let _held = hold(&[output.clone(), folder.to_path_buf()])?;
-    grants::check(folder)?;
-    grants::check(&output)?;
+    let _held = (grants::enter(&output)?, grants::enter(folder)?);
     std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     sweep(folder)?;
     sweep(&output)?;

@@ -31,10 +31,8 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
         let extra = game.get("sandboxExtraPaths").and_then(Value::as_array);
         let extra = extra.into_iter().flatten().filter_map(Value::as_str);
         extra.for_each(&mut add);
-        let install = downloads.get(&key).and_then(folder);
-        let install = install.as_ref().map(|(root, name)| (*root, *name));
-        if let Some(program) = text(&game, "executablePath") {
-            add(&game_dir::resolve(Path::new(program), install).to_string_lossy());
+        if let Some(own) = install(&game, downloads.get(&key)) {
+            add(&own.to_string_lossy());
         }
     }
     for (root, name) in downloads.values().filter_map(folder) {
@@ -48,18 +46,46 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
     folders
 }
 
-/// Whether the downloads folder of the launcher, or the download of another game
-/// than `key`, is in `folder` or below it.
+/// The folder of the program of a game.
+fn install(game: &Value, download: Option<&Value>) -> Option<PathBuf> {
+    let program = Path::new(text(game, "executablePath")?);
+    Some(game_dir::resolve(program, download.and_then(folder)))
+}
+
+/// Whether a downloads folder of the launcher, the download of another game than
+/// `key`, another game or a port is in `folder`. The folder itself counts only
+/// for downloads: two records can be one game.
 pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     let own = real(folder);
     let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
     let inside = |path: &str| real(path.as_ref()).starts_with(&own);
-    let main = text(&preferences, "downloadsPath").is_some_and(inside);
+    let added = preferences.get("downloadDirectories");
+    let added = added.and_then(Value::as_array).into_iter().flatten();
+    let mut chosen = added
+        .filter_map(|directory| text(directory, "path"))
+        .chain(text(&preferences, "downloadsPath"));
+    if chosen.any(inside) {
+        return true;
+    }
+    let below = |path: &Path| real(path) != own && real(path).starts_with(&own);
+    let ports = db.entries::<String>(keys::RECOMPILATION_INSTALLS);
+    let mut ports = ports.unwrap_or_default().into_iter();
+    if ports.any(|(_, path)| below(path.as_ref())) {
+        return true;
+    }
     let downloads = db.entries::<Value>(keys::DOWNLOADS).unwrap_or_default();
-    main || downloads
-        .iter()
-        .any(|(id, download)| id != key && text(download, "downloadPath").is_some_and(inside))
+    let mut others = downloads.iter().filter(|(id, _)| id != key);
+    if others.any(|(_, download)| text(download, "downloadPath").is_some_and(inside)) {
+        return true;
+    }
+    let downloads: std::collections::HashMap<_, _> = downloads.into_iter().collect();
+    let games = db.entries::<Value>(keys::GAMES).unwrap_or_default();
+    games.iter().any(|(id, game)| {
+        id != key
+            && game.get("isDeleted") != Some(&Value::Bool(true))
+            && install(game, downloads.get(id)).is_some_and(|folder| below(&folder))
+    })
 }
 
 fn folder(download: &Value) -> Option<(&Path, &str)> {
@@ -113,5 +139,27 @@ mod tests {
         ] {
             assert!(found.contains(&folder.into()), "{folder}: {found:?}");
         }
+    }
+
+    /// Another game without a download record, and a folder that the user added.
+    #[test]
+    fn a_folder_with_other_games_is_shared() {
+        let dir = std::env::temp_dir().join(format!("hydra-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Db::open(&dir).unwrap();
+        let game = |path: &str| json!({ "executablePath": path });
+        db.put_in(keys::GAMES, "steam:1", &game("/mnt/games/B/b.exe"))
+            .unwrap();
+        let shared = |key, folder| holds_other_downloads(&db, key, Path::new(folder));
+        assert!(shared("custom:a", "/mnt/games"));
+        // the same folder, and the game itself
+        assert!(!shared("custom:a", "/mnt/games/B") && !shared("steam:1", "/mnt/games"));
+        let added = json!({ "downloadDirectories": [{ "path": "/mnt/more" }] });
+        db.put(keys::USER_PREFERENCES, &added).unwrap();
+        assert!(shared("custom:a", "/mnt/more") && !shared("custom:a", "/mnt/more/A"));
+        db.put_in(keys::RECOMPILATION_INSTALLS, "port", &"/ports/p")
+            .unwrap();
+        assert!(shared("custom:a", "/ports"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

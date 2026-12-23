@@ -977,6 +977,8 @@ fn extract_release(
     let staging = PathBuf::from(format!("{}.partial", install.to_string_lossy()));
     let _ = fs::remove_dir_all(&staging);
     let failed = |e: String| InstallError(format!("install_failed: {e}"));
+    // it must be new: what a game left there could redirect a write
+    fs::create_dir(&staging).map_err(|e| failed(e.to_string()))?;
     let result = (|| {
         let bare = override_name.is_some_and(|o| {
             Path::new(asset_name)
@@ -3244,6 +3246,74 @@ mod planted {
         fs::write(&rom, "rom").unwrap();
         copy().unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "rom");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `<slug>.partial` beside the new folder: `remove_dir_all` stops at a folder
+    /// without permissions, and the links beside it stay.
+    #[test]
+    fn a_planted_staging_folder_redirects_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(dir) = bench("partial") else { return };
+        let (games, user) = (dir.join("games"), dir.join("Documents"));
+        fs::write(user.join("thesis"), "years").unwrap();
+        let staging = games.join("port.partial");
+        fs::create_dir_all(&staging).unwrap();
+        symlink(user.join("thesis"), staging.join("CrashBandicoot-Linux")).unwrap();
+        // no write permission: `remove_dir_all` cannot remove the link
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o555)).unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        let archive = dir.join("asset");
+        fs::write(&archive, "ELF of the release").unwrap();
+        let r = Ref {
+            object_id: "1".into(),
+            slug: "port".into(),
+        };
+        // the statements of `install`
+        let install = target_directory(&db, &r, games.to_str(), false, &dir).unwrap();
+        let _held = enter_install(&install).unwrap();
+        let name = "CrashBandicoot-Linux";
+        let done = extract_release(&db, "port", &archive, name, &install, "port", Some(name));
+        println!("extract_release: {:?}", done.map_err(|e| e.0));
+        let thesis = fs::read_to_string(user.join("thesis")).unwrap();
+        assert_eq!(thesis, "years", "a file of the user was replaced");
+    }
+
+    /// Links of the user, outside every folder that a game got.
+    #[test]
+    fn links_of_the_user_still_work() {
+        let Some(dir) = bench("user-links") else {
+            return;
+        };
+        let disk = dir.join("disk");
+        fs::create_dir_all(disk.join("roms")).unwrap();
+        fs::create_dir_all(disk.join("ports")).unwrap();
+        fs::write(disk.join("roms/game.bin"), "rom").unwrap();
+        symlink(disk.join("roms"), dir.join("roms")).unwrap();
+        symlink(disk.join("roms/game.bin"), dir.join("one.bin")).unwrap();
+        symlink(disk.join("ports"), dir.join("ports")).unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        let r = Ref {
+            object_id: "1".into(),
+            slug: "port".into(),
+        };
+        let install = target_directory(&db, &r, dir.join("ports").to_str(), false, &dir).unwrap();
+        drop(enter_install(&install).unwrap());
+        assert!(disk.join("ports/port").is_dir());
+        // twice: an update finds the folders of the first install
+        for _ in 0..2 {
+            let archive = dir.join("asset");
+            fs::write(&archive, "ELF").unwrap();
+            extract_release(&db, "port", &archive, "run", &install, "port", Some("run"))
+                .map_err(|e| e.0)
+                .unwrap();
+        }
+        let port = Port::new(&db, "silent-hill-decomp", &install);
+        for (n, rom) in ["roms/game.bin", "one.bin"].iter().enumerate() {
+            let target = install.join(format!("gamedata/{n}.bin"));
+            copy_rom(&port, dir.join(rom).to_str().unwrap(), &target, None).unwrap();
+            assert_eq!(fs::read_to_string(&target).unwrap(), "rom");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -32,13 +32,27 @@ pub mod trusted_bin;
 
 pub use error::{Result, SandboxError};
 
+/// Ends the loop of a second thread, also when the test fails.
+#[cfg(test)]
+pub(crate) struct Stop<'a>(pub &'a std::sync::atomic::AtomicBool);
+
+#[cfg(test)]
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// A folder of one unit test, removed at its end.
 #[cfg(test)]
 pub(crate) struct TestDir(std::path::PathBuf);
 
 #[cfg(test)]
 pub(crate) fn test_dir(name: &str) -> TestDir {
-    let dir = std::env::temp_dir().join(format!("hydra-sandbox-{}-{name}", std::process::id()));
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("hydra-sandbox-{}-{count}-{name}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&dir).unwrap();
     TestDir(dir.canonicalize().unwrap())
 }

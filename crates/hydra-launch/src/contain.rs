@@ -29,7 +29,13 @@ pub fn host_dirs_without_games() -> Result<HostDirs, SandboxError> {
 /// Adds the folders of the library to those in which a link is never trusted.
 /// Games that the Electron app started could write them.
 pub fn remember_library(db: &Db) -> Result<(), SandboxError> {
-    remember(host_dirs(db)?.games)
+    let dirs = host_dirs(db)?;
+    let mut folders = dirs.games;
+    // the Electron app had such folders too
+    for state in &dirs.user_data {
+        folders.extend(paths::LAUNCHER_GAME_DIRS.map(|dir| state.join(dir)));
+    }
+    remember(folders)
 }
 
 /// Adds folders that a game could write to that list.
@@ -190,7 +196,7 @@ impl Contained {
         }
         if self.shared && self.sandboxed() {
             return Err(SandboxError::Refused(format!(
-                "{} holds other downloads, and a game gets its whole folder. \
+                "{} holds other games or downloads, and a game gets its whole folder. \
                  Move this program to a folder of its own.",
                 self.game_dir.display()
             )));

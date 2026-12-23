@@ -500,6 +500,7 @@ mod tests {
                     rfs::renameat_with(rfs::CWD, x, rfs::CWD, y, flags).unwrap();
                 }
             });
+            let _stop = crate::Stop(&stop);
             for _ in 0..3000 {
                 match open_writable(&folders, &[], &dirs) {
                     Ok(opened_now) => {
@@ -510,7 +511,6 @@ mod tests {
                     Err(_) => refused += 1,
                 }
             }
-            stop.store(true, Ordering::Relaxed);
         });
         assert!(
             opened > 0 && refused > 0,

@@ -86,8 +86,7 @@ fn overlap(a: &[PathBuf], b: &[PathBuf]) -> bool {
         .any(|a| b.iter().any(|b| a.starts_with(b) || b.starts_with(a)))
 }
 
-fn hold(folders: &[PathBuf], by_launcher: bool) -> Option<Held> {
-    let folders = real(folders);
+fn hold(folders: Vec<PathBuf>, by_launcher: bool) -> Option<Held> {
     let mut holds = lock(&HOLDS);
     let (last, held) = &mut *holds;
     // sandboxes can share a folder; the launcher shares with nobody
@@ -109,6 +108,12 @@ fn hold(folders: &[PathBuf], by_launcher: bool) -> Option<Held> {
 /// Keeps every sandbox out of these folders while the launcher writes there.
 /// `None` when a sandbox can write there now.
 pub fn quiet(folders: &[PathBuf]) -> Option<Held> {
+    hold(real(folders), true)
+}
+
+/// [`quiet`] for folders that the caller resolved. A second resolution could
+/// follow a link that a running game puts there in between.
+pub fn quiet_real(folders: Vec<PathBuf>) -> Option<Held> {
     hold(folders, true)
 }
 
@@ -120,9 +125,9 @@ pub fn held(folders: &[PathBuf]) -> bool {
     own.any(|hold| overlap(&hold.folders, &folders))
 }
 
-/// Taken before a sandbox starts, until the registry has its entry.
+/// Taken before a sandbox starts with these real folders, until the registry has its entry.
 pub(crate) fn starting(writable: &[PathBuf]) -> Option<Held> {
-    hold(writable, false)
+    hold(writable.to_vec(), false)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

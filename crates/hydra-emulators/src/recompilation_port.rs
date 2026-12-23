@@ -16,6 +16,7 @@ use hydra_db::Db;
 use hydra_launch::args::LaunchCommand;
 use hydra_launch::contain::{Contained, Run};
 use hydra_sandbox::SandboxError;
+use hydra_sandbox::grants;
 use hydra_sandbox::hostile_fs::Root;
 use hydra_sandbox::launch::Output;
 use hydra_sandbox::registry::{self, Held, Running};
@@ -142,10 +143,15 @@ impl Port {
         if let Some(home) = &self.home {
             fs::create_dir_all(home)?;
         }
-        let held = registry::quiet(&folders).ok_or_else(busy)?;
-        if self.contained.sandboxed() {
+        let mut held = Vec::new();
+        if !self.contained.sandboxed() {
+            held.push(registry::quiet(&folders).ok_or_else(busy)?);
+        } else {
             for folder in &folders {
-                hydra_sandbox::grants::check(folder).map_err(io::Error::other)?;
+                if registry::holds(folder) {
+                    return Err(busy());
+                }
+                held.push(grants::enter(folder).map_err(io::Error::other)?);
                 hydra_sandbox::links::sanitize(folder)?;
             }
         }
@@ -230,7 +236,7 @@ impl Port {
 /// The port does not run and cannot start: the launcher may write.
 pub struct Quiet<'a> {
     port: &'a Port,
-    _held: Held,
+    _held: Vec<Held>,
 }
 
 impl Quiet<'_> {

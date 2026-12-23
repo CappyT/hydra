@@ -402,6 +402,7 @@ fn install_update(
 ) -> Result<(), Error> {
     let staging = staging_beside(game_directory, "hydra-update");
     remove_all(&staging);
+    std::fs::create_dir(&staging)?;
     // A backup left by an update that couldn't be undone holds the game's
     // old files: never reuse or remove it.
     let stamp = std::time::SystemTime::now()
@@ -464,6 +465,7 @@ fn install_game(
     }
     let staging = staging_beside(target, "hydra-install");
     remove_all(&staging);
+    std::fs::create_dir(&staging)?;
     let result = run_workers(pkg_path, &staging, on_progress, cancel)
         .and_then(|()| std::fs::rename(&staging, target).map_err(Error::from));
     remove_all(&staging);
@@ -577,5 +579,171 @@ mod planted {
         );
         assert_eq!(kept, (true, true), "the link and the socket of the user");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A PKG that `keys_file` opens, with the one file `eboot.bin`.
+    fn synthetic_pkg(data: &[u8]) -> Vec<u8> {
+        use aes::cipher::{BlockEncrypt, KeyInit};
+        use cbc::cipher::{BlockEncryptMut, KeyIvInit};
+        use hmac::Mac;
+        use sha2::Digest;
+        fn put(to: &mut [u8], at: usize, bytes: &[u8]) {
+            to[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        // with the exponent 1 the RSA block is its own cipher text
+        let block = |key: &[u8; 32]| {
+            let mut block = vec![1u8; 256];
+            (block[0], block[1]) = (0, 2);
+            block[256 - 33] = 0;
+            put(&mut block, 256 - 32, key);
+            block
+        };
+        let (dk3, ekpfs) = ([5u8; 32], [6u8; 32]);
+        const IMAGE: usize = 0x10000;
+        const PFSC: usize = 0x20000;
+        let mut pkg = vec![0u8; IMAGE + PFSC + 0x6000];
+        put(&mut pkg, 0, &[0x7f, b'C', b'N', b'T']);
+        put(&mut pkg, 0x10, &3u32.to_be_bytes());
+        put(&mut pkg, 0x18, &0x1000u32.to_be_bytes());
+        put(&mut pkg, 0x40, b"EP0000-CUSA00001_00-0000000000000000");
+        put(&mut pkg, 0x410, &(IMAGE as u64).to_be_bytes());
+        put(&mut pkg, 0x418, &((PFSC + 0x6000) as u64).to_be_bytes());
+        // CATEGORY = gd
+        let mut sfo = vec![0u8; 0x40];
+        put(&mut sfo, 0, b"\0PSF");
+        put(&mut sfo, 4, &0x101u32.to_le_bytes());
+        put(&mut sfo, 8, &0x24u32.to_le_bytes());
+        put(&mut sfo, 12, &0x30u32.to_le_bytes());
+        put(&mut sfo, 16, &1u32.to_le_bytes());
+        put(&mut sfo, 22, &0x204u16.to_le_bytes());
+        put(&mut sfo, 24, &3u32.to_le_bytes());
+        put(&mut sfo, 28, &4u32.to_le_bytes());
+        put(&mut sfo, 0x24, b"CATEGORY\0");
+        put(&mut sfo, 0x30, b"gd\0");
+        let table = [
+            (0x10u32, 0x2000u32, 1280u32),
+            (0x20, 0x3000, 256),
+            (0x1000, 0x4000, 0x40),
+        ];
+        for (n, (id, offset, size)) in table.into_iter().enumerate() {
+            let at = 0x1000 + n * 32;
+            put(&mut pkg, at, &id.to_be_bytes());
+            put(&mut pkg, at + 16, &offset.to_be_bytes());
+            put(&mut pkg, at + 20, &size.to_be_bytes());
+        }
+        put(&mut pkg, 0x2000 + 32 + 7 * 32 + 3 * 256, &block(&dk3));
+        put(&mut pkg, 0x4000, &sfo);
+        let mut hash = sha2::Sha256::new();
+        hash.update(&pkg[0x1020..0x1040]);
+        hash.update(dk3);
+        let hash = hash.finalize();
+        let mut wrapped = block(&ekpfs);
+        cbc::Encryptor::<aes::Aes128>::new_from_slices(&hash[16..], &hash[..16])
+            .unwrap()
+            .encrypt_padded_mut::<cbc::cipher::block_padding::NoPadding>(&mut wrapped, 256)
+            .unwrap();
+        put(&mut pkg, 0x3000, &wrapped);
+        // the image: superblock, inodes, two folders, the file
+        let mut inner = vec![0u8; 0x6000];
+        put(&mut inner, 0, &0x4353_4650u32.to_le_bytes());
+        put(&mut inner, 0x10, &0x1000u64.to_le_bytes());
+        put(&mut inner, 0x18, &0x400u64.to_le_bytes());
+        put(&mut inner, 0x28, &0x5000u64.to_le_bytes());
+        for n in 0..6usize {
+            put(
+                &mut inner,
+                0x400 + n * 8,
+                &((n as u64 + 1) * 0x1000).to_le_bytes(),
+            );
+        }
+        let fs = &mut inner[0x1000..];
+        put(fs, 8, &20130315u64.to_le_bytes());
+        put(fs, 0x20, &0x1000u32.to_le_bytes());
+        for (n, size) in [0x1000, 0x1000, data.len() as u64].into_iter().enumerate() {
+            let at = 0x1000 + n * 0xa8;
+            put(fs, at + 8, &size.to_le_bytes());
+            put(fs, at + 0x60, &1u32.to_le_bytes());
+            put(fs, at + 0x64, &(n as u32 + 2).to_le_bytes());
+        }
+        for (at, inode, kind, name) in [(0x2000, 1u32, 3u32, "uroot"), (0x3000, 2, 2, "eboot.bin")]
+        {
+            put(fs, at, &inode.to_le_bytes());
+            put(fs, at + 4, &kind.to_le_bytes());
+            put(fs, at + 8, &(name.len() as u32).to_le_bytes());
+            put(fs, at + 12, &0x20u32.to_le_bytes());
+            put(fs, at + 16, name.as_bytes());
+        }
+        put(fs, 0x4000, data);
+        // AES-XTS, the seed is zero
+        let mut mac = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(&ekpfs).unwrap();
+        mac.update(&1u32.to_le_bytes());
+        mac.update(&[0; 16]);
+        let digest = mac.finalize().into_bytes();
+        let cipher = |key: &[u8]| aes::Aes128::new_from_slice(key).unwrap();
+        let (tweaks, blocks) = (cipher(&digest[..16]), cipher(&digest[16..32]));
+        for (n, sector) in inner.chunks_mut(0x1000).enumerate() {
+            let mut tweak = aes::Block::default();
+            tweak[..8].copy_from_slice(&((PFSC / 0x1000 + n) as u64).to_le_bytes());
+            tweaks.encrypt_block(&mut tweak);
+            let mut tweak = u128::from_le_bytes(tweak.into());
+            for chunk in sector.chunks_mut(16) {
+                let plain = u128::from_le_bytes(chunk.try_into().unwrap());
+                let mut work = aes::Block::from((plain ^ tweak).to_le_bytes());
+                blocks.encrypt_block(&mut work);
+                let done = u128::from_le_bytes(work.into()) ^ tweak;
+                chunk.copy_from_slice(&done.to_le_bytes());
+                tweak = (tweak << 1) ^ if tweak >> 127 == 1 { 0x87 } else { 0 };
+            }
+        }
+        put(&mut pkg, IMAGE + PFSC, &inner);
+        pkg
+    }
+
+    /// The staging folder has a fixed name and is not judged. A folder without
+    /// the write permission survives `remove_all`, with the links in it.
+    #[test]
+    fn a_planted_staging_folder_redirects_no_pkg() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(state) = std::env::var_os("HYDRA_USER_DATA") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("hydra-synthetic-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (game, user, keys) = (dir.join("games/a"), dir.join("home"), dir.join("keys"));
+        for folder in [&game, &user, &keys] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let key = serde_json::json!({ "modulus": "f".repeat(514), "privateExponent": "1" });
+        let both = serde_json::json!({ "pkgDerivedKey3": key, "fake": key });
+        std::fs::write(keys.join("ps4-pkg-keys.json"), both.to_string()).unwrap();
+        super::super::keys::configure(keys, None);
+        std::fs::write(user.join(".profile"), "of the user").unwrap();
+        std::fs::write(
+            game.join("game.pkg"),
+            synthetic_pkg(b"echo code of the pkg"),
+        )
+        .unwrap();
+        hydra_sandbox::grants::remember(state.as_ref(), std::slice::from_ref(&game)).unwrap();
+        // what the game left
+        let staging = game.join(".CUSA00001.hydra-install");
+        if std::env::var_os("ROUND7_CONTROL").is_none() {
+            std::fs::create_dir(&staging).unwrap();
+            symlink(user.join(".profile"), staging.join("eboot.bin")).unwrap();
+            std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let result = install(InstallOptions {
+            pkg_path: &game.join("game.pkg"),
+            game_directory: None,
+            on_progress: &|_| {},
+            cancel: &Cancel::new(),
+            delete_pkg: false,
+        });
+        println!("install: {:?}", result.map(|r| r.game_directory));
+        println!(
+            "installed: {:?}",
+            std::fs::read_to_string(game.join("CUSA00001/eboot.bin"))
+        );
+        let profile = std::fs::read_to_string(user.join(".profile")).unwrap();
+        assert_eq!(profile, "of the user", "the PKG wrote a file of the user");
     }
 }
