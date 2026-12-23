@@ -38,6 +38,7 @@ import { extractInPlaceWithoutEscapingSymlinks } from "./extraction-hardening";
 import { NativeAddon } from "./native-addon";
 import { HydraApi } from "./hydra-api";
 import * as emulators from "./emulators";
+import { isStrictlyInside } from "@main/helpers/sandbox-game-dir";
 import * as retroarch from "./retroarch";
 import { getPathType } from "./extraction-path";
 import { listArchiveFiles } from "./archive-entry";
@@ -1343,6 +1344,11 @@ export class GameFilesManager {
       download.downloadPath,
       extractedFolderName
     );
+    // The name comes from a server: "...zip" without its extension is "..".
+    if (!isStrictlyInside(download.downloadPath, extractionPath)) {
+      await this.failMissingExtractionSource(filePath);
+      return false;
+    }
 
     // An in-place run Hydra started may have consumed the archive already.
     // hatchzip then finishes what is left of it, or reports it done, so a

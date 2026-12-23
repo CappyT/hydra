@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const isStrictlyInside = (parent: string, child: string): boolean => {
+export const isStrictlyInside = (parent: string, child: string): boolean => {
   const relative = path.relative(parent, child);
   return (
     relative !== "" &&
