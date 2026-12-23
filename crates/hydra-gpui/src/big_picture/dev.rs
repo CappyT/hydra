@@ -1004,8 +1004,8 @@ pub fn onscreen_test_window() -> bool {
 }
 
 /// `HYDRA_MAIN_TEST=WxH` with `--hidden`: the main window (not Big Picture)
-/// as a background test window, just left of the desktop at that client
-/// size, shown without the focus, for captures of the desktop UI
+/// as a background test window, just left of the desktop (at its origin
+/// with `HYDRA_BP_ONSCREEN=1`) at that client size, shown without the focus, for captures of the desktop UI
 /// (`HYDRA_MAIN_SCRIPT`). Returns its bounds.
 pub fn main_test_bounds(
     hidden: bool,
@@ -1017,8 +1017,12 @@ pub fn main_test_bounds(
     let value = std::env::var("HYDRA_MAIN_TEST").ok()?;
     let (w, h) = value.split_once('x')?;
     let (w, h): (f32, f32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    let left = match onscreen_test_window() {
+        true => gpui::px(0.),
+        false => gpui::px(w + 100.),
+    };
     Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
-        gpui::point(display.origin.x - gpui::px(w + 100.), display.origin.y),
+        gpui::point(display.origin.x - left, display.origin.y),
         gpui::size(gpui::px(w), gpui::px(h)),
     )))
 }

@@ -1,0 +1,275 @@
+{
+ "games": {
+  "steam:220": {
+   "title": "Half-Life 2",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 43200000,
+   "lastTimePlayed": "2026-12-20T18:01:00.000Z",
+   "objectId": "220",
+   "shop": "steam",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z",
+   "favorite": true,
+   "collectionIds": [
+    "c-shooters"
+   ],
+   "collectionPositions": {
+    "c-shooters": 0
+   },
+   "executablePath": "/home/user/Games/hl2/hl2.exe",
+   "isPinned": true,
+   "pinnedDate": "2026-12-20T18:02:00.000Z",
+   "achievementCount": 3,
+   "unlockedAchievementCount": 2
+  },
+  "steam:620": {
+   "title": "Portal 2",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 7200000,
+   "lastTimePlayed": "2026-12-20T18:03:00.000Z",
+   "objectId": "620",
+   "shop": "steam",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z",
+   "collectionIds": [
+    "c-shooters",
+    "c-puzzle"
+   ]
+  },
+  "steam:367520": {
+   "title": "Hollow Knight",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 0,
+   "lastTimePlayed": null,
+   "objectId": "367520",
+   "shop": "steam",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z",
+   "favorite": true,
+   "collectionIds": [
+    "c-puzzle"
+   ]
+  },
+  "steam:413150": {
+   "title": "Stardew Valley",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 0,
+   "lastTimePlayed": null,
+   "objectId": "413150",
+   "shop": "steam",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z",
+   "isConcealed": true
+  },
+  "steam:1145360": {
+   "title": "Hades",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 1800000,
+   "lastTimePlayed": "2026-12-20T18:04:00.000Z",
+   "objectId": "1145360",
+   "shop": "steam",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z"
+  },
+  "custom:sample": {
+   "title": "My own game",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 0,
+   "lastTimePlayed": null,
+   "objectId": "sample",
+   "shop": "custom",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z",
+   "executablePath": "/home/user/Games/own/game.sh"
+  },
+  "launchbox:5": {
+   "title": "Sample classic",
+   "iconUrl": null,
+   "libraryHeroImageUrl": null,
+   "logoImageUrl": null,
+   "playTimeInMilliseconds": 0,
+   "lastTimePlayed": null,
+   "objectId": "5",
+   "shop": "launchbox",
+   "remoteId": null,
+   "isDeleted": false,
+   "addedToLibraryAt": "2026-12-01T10:00:00.000Z",
+   "platform": "Sony Playstation 2"
+  }
+ },
+ "gameShopAssets": {
+  "steam:220": {
+   "objectId": "220",
+   "shop": "steam",
+   "title": "Half-Life 2",
+   "iconUrl": null,
+   "libraryHeroImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/220/library_hero.jpg",
+   "libraryImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/220/library_600x900.jpg",
+   "logoImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/220/logo.png",
+   "logoPosition": null,
+   "coverImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/220/library_600x900.jpg",
+   "downloadSources": []
+  },
+  "steam:620": {
+   "objectId": "620",
+   "shop": "steam",
+   "title": "Portal 2",
+   "iconUrl": null,
+   "libraryHeroImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/620/library_hero.jpg",
+   "libraryImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/620/library_600x900.jpg",
+   "logoImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/620/logo.png",
+   "logoPosition": null,
+   "coverImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/620/library_600x900.jpg",
+   "downloadSources": []
+  },
+  "steam:367520": {
+   "objectId": "367520",
+   "shop": "steam",
+   "title": "Hollow Knight",
+   "iconUrl": null,
+   "libraryHeroImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/367520/library_hero.jpg",
+   "libraryImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/367520/library_600x900.jpg",
+   "logoImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/367520/logo.png",
+   "logoPosition": null,
+   "coverImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/367520/library_600x900.jpg",
+   "downloadSources": []
+  },
+  "steam:413150": {
+   "objectId": "413150",
+   "shop": "steam",
+   "title": "Stardew Valley",
+   "iconUrl": null,
+   "libraryHeroImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/413150/library_hero.jpg",
+   "libraryImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/413150/library_600x900.jpg",
+   "logoImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/413150/logo.png",
+   "logoPosition": null,
+   "coverImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/413150/library_600x900.jpg",
+   "downloadSources": []
+  },
+  "steam:1145360": {
+   "objectId": "1145360",
+   "shop": "steam",
+   "title": "Hades",
+   "iconUrl": null,
+   "libraryHeroImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/1145360/library_hero.jpg",
+   "libraryImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/1145360/library_600x900.jpg",
+   "logoImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/1145360/logo.png",
+   "logoPosition": null,
+   "coverImageUrl": "https://shared.steamstatic.com/store_item_assets/steam/apps/1145360/library_600x900.jpg",
+   "downloadSources": []
+  }
+ },
+ "gameCollections": {
+  "c-shooters": {
+   "id": "c-shooters",
+   "name": "Shooters",
+   "createdAt": "2026-12-20T18:00:00.000Z"
+  },
+  "c-puzzle": {
+   "id": "c-puzzle",
+   "name": "Puzzle",
+   "createdAt": "2026-12-20T18:00:00.000Z"
+  }
+ },
+ "gameAchievements": {
+  "steam:220": {
+   "achievements": [
+    {
+     "name": "A",
+     "displayName": "Defiant",
+     "description": "Hit the trashcan",
+     "icon": "",
+     "icongray": "",
+     "hidden": false
+    },
+    {
+     "name": "B",
+     "displayName": "Submissive",
+     "description": "Put the can in the trash",
+     "icon": "",
+     "icongray": "",
+     "hidden": false
+    },
+    {
+     "name": "C",
+     "displayName": "Malcontent",
+     "description": "Escape the apartment raid",
+     "icon": "",
+     "icongray": "",
+     "hidden": false
+    }
+   ],
+   "unlockedAchievements": [
+    {
+     "name": "A",
+     "unlockTime": 1766250000000
+    },
+    {
+     "name": "B",
+     "unlockTime": 1766260000000
+    }
+   ],
+   "updatedAt": 1766260000000,
+   "language": "en"
+  }
+ },
+ "downloads": {
+  "steam:1145360": {
+   "shop": "steam",
+   "objectId": "1145360",
+   "uri": "magnet:?xt=urn:btih:0000000000000000000000000000000000000001",
+   "folderName": "Hades",
+   "downloadPath": "/tmp/downloads",
+   "progress": 0.42,
+   "downloader": 1,
+   "bytesDownloaded": 4200000000,
+   "fileSize": 10000000000,
+   "shouldSeed": false,
+   "status": "paused",
+   "queued": false,
+   "timestamp": 1766260000000,
+   "extracting": false,
+   "automaticallyExtract": true,
+   "automaticallyDeleteArchiveFiles": false
+  }
+ },
+ "localNotifications": {
+  "n1": {
+   "id": "n1",
+   "type": "EXTRACTION_COMPLETE",
+   "title": "Extraction complete",
+   "description": "Portal 2 was extracted",
+   "pictureUrl": null,
+   "url": "/game/steam/620?title=Portal%202",
+   "isRead": false,
+   "createdAt": "2026-12-20T18:05:00.000Z"
+  }
+ },
+ "": {
+  "userPreferences": {
+   "downloadsPath": "/tmp/downloads",
+   "enableNewDownloadOptionsBadges": true
+  }
+ },
+ "localStorage": {
+  "hydra-recompilation-onboarding-dismissed": "true"
+ }
+}

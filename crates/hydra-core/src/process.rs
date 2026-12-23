@@ -6,7 +6,8 @@
 //! desktop for web pages and folders. Only this module can make a [`Trusted`],
 //! and `clippy.toml` refuses a start in any other place.
 //!
-//! In a test run (`test_mode::account_writes_blocked`) nothing starts.
+//! In a test run (`test_mode::account_writes_blocked`) nothing starts, except the
+//! screenshot tool of its script.
 //!
 //! [`command`], [`shipped`] and [`system`] are upstream's. On Linux they give a
 //! command that cannot start: only code that the fork turns off uses them.
@@ -229,7 +230,11 @@ pub fn host_tool(tool: Tool) -> std::io::Result<Trusted> {
     let name = tool.name();
     let missing = || std::io::Error::new(std::io::ErrorKind::NotFound, format!("no {name}"));
     let program = hydra_sandbox::trusted_bin::resolve(name).ok_or_else(missing)?;
-    let mut command = Trusted::new(program.as_os_str());
+    let mut command = match tool {
+        // the scripts that use it run only in test mode
+        Tool::Import => Trusted(Command::new(program.as_os_str())),
+        _ => Trusted::new(program.as_os_str()),
+    };
     remove_hydra_appimage_environment(&mut command.0);
     Ok(command)
 }

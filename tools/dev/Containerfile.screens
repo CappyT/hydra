@@ -1,0 +1,7 @@
+# The build environment with a virtual X server and a Vulkan driver in software
+# (lavapipe), for tools/dev/screens.sh.
+FROM localhost/hydra5-dev:2
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    xvfb xauth mesa-vulkan-drivers imagemagick fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/*
+ENV VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
