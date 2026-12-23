@@ -72,6 +72,34 @@ fn canonical(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Refuses a folder that is inside another writable one by its name, and
+/// outside it by its real path. The program of the last session can have put a
+/// link there, and [`check`] accepts ordinary folders of the user.
+pub fn check_nested(writable: &[PathBuf]) -> Result<()> {
+    for inner in writable {
+        for outer in writable.iter().filter(|outer| *outer != inner) {
+            if !inner.starts_with(outer) {
+                continue;
+            }
+            let real = |path: &Path| {
+                canonical(path).map_err(|_| {
+                    SandboxError::refused(format!(
+                        "Sandbox cannot resolve path: {}",
+                        path.display()
+                    ))
+                })
+            };
+            if !real(inner)?.starts_with(real(outer)?) {
+                return Err(SandboxError::refused(format!(
+                    "Sandbox refuses a link out of the game folder: {}",
+                    inner.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a path that is a broad mount, a runtime or kernel tree, a secret,
 /// launcher state or an unknown hidden folder, also through a symlink.
 pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
@@ -160,4 +188,22 @@ pub fn check(target: &Path, dirs: &HostDirs) -> Result<()> {
         return refuse("Sandbox refuses hidden home path");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nested_folder_cannot_leave_the_outer_one() {
+        let dir = crate::test_dir("nested");
+        let (game, user) = (dir.join("game"), dir.join("Projects"));
+        std::fs::create_dir_all(game.join("a")).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        let folders = |inner: &str| vec![game.clone(), game.join(inner), user.clone()];
+        assert!(check_nested(&folders("a/pfx")).is_ok());
+        std::os::unix::fs::symlink(&user, game.join("b")).unwrap();
+        assert!(check_nested(&folders("b/pfx")).unwrap_err().is_refusal());
+        assert!(check_nested(&folders("b")).is_err());
+    }
 }

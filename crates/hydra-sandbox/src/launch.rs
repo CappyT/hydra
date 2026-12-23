@@ -196,6 +196,8 @@ fn spawn_with(
     for path in read_write.iter().chain([&home]) {
         paths::check(path, dirs)?;
     }
+    let all: Vec<PathBuf> = read_write.iter().chain([&home]).cloned().collect();
+    paths::check_nested(&all)?;
     if let Some(prefix) = &launch.prefix {
         prepare("the game prefix", fs::create_dir_all(prefix))?;
     }

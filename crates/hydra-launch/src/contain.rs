@@ -31,6 +31,16 @@ pub fn host_dirs() -> Result<HostDirs, SandboxError> {
     })
 }
 
+type StartGuard = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+static START_GUARD: std::sync::OnceLock<StartGuard> = std::sync::OnceLock::new();
+
+/// Asked before each start with the folder that the program can write. The
+/// download manager uses it: an engine must not work on the same files.
+pub fn set_start_guard(guard: impl Fn(&Path) -> Result<(), String> + Send + Sync + 'static) {
+    let _ = START_GUARD.set(Box::new(guard));
+}
+
 /// Who runs, with which settings and in which folder.
 #[derive(Clone, Debug)]
 pub struct Contained {
@@ -138,6 +148,9 @@ impl Contained {
         {
             old.kill();
             old.wait();
+        }
+        if let Some(guard) = START_GUARD.get() {
+            guard(&self.game_dir).map_err(SandboxError::Refused)?;
         }
         let mut command = run.command;
         let mut hide_x11 = false;
