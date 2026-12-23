@@ -3973,6 +3973,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hydra-helper"
+version = "0.1.0"
+dependencies = [
+ "dav1d",
+ "ffmpeg-next",
+ "hatchzip-core",
+ "image",
+ "libc",
+ "log",
+ "mp4parse",
+]
+
+[[package]]
 name = "hydra-i18n"
 version = "0.1.0"
 dependencies = [
@@ -4038,12 +4051,14 @@ dependencies = [
  "cpal",
  "dav1d",
  "ffmpeg-next",
+ "hydra-sandbox",
  "image",
  "libc",
  "log",
  "moxcms",
  "mp4parse",
  "reqwest",
+ "rustix 1.1.6",
  "rustls-native-certs",
  "windows 0.62.2",
  "windows-sys 0.61.2",

@@ -13,9 +13,10 @@ pub fn local_features(signed_in: bool) -> bool {
 
 /// The flags of `GET /features` that may turn something on. A flag that
 /// upstream adds later is off until a review puts it here.
-const ALLOWED_FEATURES: [&str; 5] = [
+const ALLOWED_FEATURES: [&str; 6] = [
     "ALLDEBRID",
     "CHECK_DOWNLOAD_WRITE_PERMISSION",
+    "IN_PLACE_ARCHIVE_EXTRACTION",
     "MULTIPART_HOSTER_DOWNLOADS",
     "PREMIUMIZE",
     "RECOMPILATIONS",
@@ -75,6 +76,7 @@ mod tests {
             "GAMIFICATION_SHOP",
             "GAME_LEADERBOARDS_EXTENDED",
             "GLOBAL_LEADERBOARDS",
+            "IN_PLACE_ARCHIVE_EXTRACTION",
             "LEADERBOARD_BADGES",
             "LEADERBOARD_REPORTS",
             "MULTIPART_HOSTER_DOWNLOADS",

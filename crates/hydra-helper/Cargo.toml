@@ -1,0 +1,16 @@
+[package]
+name = "hydra-helper"
+description = "The parsers in C and C++ that the launcher runs in the sandbox: FFmpeg, dav1d and hatchzip"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dav1d = "0.11"
+ffmpeg-next = { version = "9", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+hatchzip-core = { version = "=0.1.8", features = ["rar"] }
+image.workspace = true
+libc = "0.2"
+log.workspace = true
+mp4parse = "0.17"

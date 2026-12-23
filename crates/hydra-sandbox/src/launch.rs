@@ -267,6 +267,7 @@ fn spawn_with(
             .seccomp
             .map(|(level, mode)| seccomp::build(level, mode)),
         nft,
+        input: None,
         home: Some(dirs.home.clone()),
         working_dir: launch.working_dir,
         writable: read_write,
@@ -278,6 +279,25 @@ fn spawn_with(
 
 /// Starts a program without network, home, session or devices, such as 7-Zip.
 pub fn spawn_closed(profile: Closed, id: String, output: Output) -> Result<Arc<Running>> {
+    spawn_closed_from(profile, id, None, output)
+}
+
+/// [`spawn_closed`] with data on the standard input.
+pub fn spawn_closed_with_input(
+    profile: Closed,
+    id: String,
+    input: OwnedFd,
+    output: Output,
+) -> Result<Arc<Running>> {
+    spawn_closed_from(profile, id, Some(input), output)
+}
+
+fn spawn_closed_from(
+    profile: Closed,
+    id: String,
+    input: Option<OwnedFd>,
+    output: Output,
+) -> Result<Arc<Running>> {
     let writable = profile
         .binds
         .iter()
@@ -289,6 +309,7 @@ pub fn spawn_closed(profile: Closed, id: String, output: Output) -> Result<Arc<R
             args: profile::closed(&profile),
             filter: Some(seccomp::build(Level::High, Mode::Enforce)),
             nft: None,
+            input,
             home: None,
             working_dir: "/".into(),
             writable,
@@ -305,6 +326,8 @@ pub struct Prepared {
     pub args: Vec<OsString>,
     pub filter: Option<Vec<u8>>,
     pub nft: Option<NftLoad>,
+    /// The standard input, else `/dev/null`.
+    input: Option<OwnedFd>,
     home: Option<PathBuf>,
     working_dir: PathBuf,
     writable: Vec<PathBuf>,
@@ -359,7 +382,7 @@ fn start(prepared: Prepared, kind: Kind, id: String) -> Result<Arc<Running>> {
         .envs(env::filter(std::env::vars_os()))
         .envs(prepared.home.iter().map(|home| ("HOME", home)))
         .current_dir(&prepared.working_dir)
-        .stdin(Stdio::null())
+        .stdin(prepared.input.map_or_else(Stdio::null, Stdio::from))
         .stdout(stdout)
         .stderr(status_writer)
         .process_group(0);

@@ -3,6 +3,7 @@
 //! rainbow uses tv-effect.mp4 this way). Every frame is decoded once and only
 //! the visible rows are kept, scaled to the band's pixel size.
 
+#[cfg(not(target_os = "linux"))]
 use ffmpeg_next as ff;
 use std::path::Path;
 
@@ -101,17 +102,68 @@ pub fn decode(
     Ok(Strips { frames, fps: rate })
 }
 
-/// [`decode`] frame by frame: `on_frame(fps, strips)` gets each frame's
-/// strips (one per spec) as soon as it is cut, and returns false to stop.
-/// Returns the number of frames decoded.
+/// [`decode`] frame by frame, with the isolated decoder.
+#[cfg(target_os = "linux")]
 pub fn decode_each(
     path: &Path,
     specs_for: impl Fn(u32, u32) -> Vec<StripSpec>,
     mut on_frame: impl FnMut(f64, Vec<Vec<u8>>) -> bool,
 ) -> Result<usize, String> {
-    if !crate::NATIVE_DECODERS {
-        return Err("off: no isolated decoder".into());
+    use crate::isolated::{Input, Limits, Video, start_video, wire::FRAME};
+    let limits = Limits {
+        width: 4096,
+        height: 4096,
+    };
+    let options = Video {
+        limits,
+        start: 0.0,
+        repeat: false,
+        thin: false,
+    };
+    let file = hydra_sandbox::hostile_fs::open_path(path).map_err(|e| e.to_string())?;
+    let (mut helper, _) = start_video(Input::File(file), options).map_err(|e| e.to_string())?;
+    let mut count = 0;
+    while let Some((header, data)) = helper.next(limits).map_err(|e| e.to_string())? {
+        if header.kind != FRAME {
+            continue;
+        }
+        let (width, height) = (header.width as usize, header.height as usize);
+        let mut rgb = Vec::with_capacity(width * height * 3);
+        for pixel in data.chunks_exact(4) {
+            rgb.extend([pixel[2], pixel[1], pixel[0]]);
+        }
+        let specs = specs_for(header.width, header.height);
+        if let Some(spec) = specs
+            .iter()
+            .find(|spec| spec.row_start < 0.0 || spec.row_end > height as f32)
+        {
+            return Err(format!(
+                "strip rows {spec:?} outside a {width}x{height} video"
+            ));
+        }
+        count += 1;
+        let strips = specs
+            .iter()
+            .map(|spec| sample(&rgb, width * 3, width, spec));
+        if !on_frame(header.rate, strips.collect()) {
+            break;
+        }
     }
+    match count {
+        0 => Err("no frames decoded".into()),
+        count => Ok(count),
+    }
+}
+
+/// [`decode`] frame by frame: `on_frame(fps, strips)` gets each frame's
+/// strips (one per spec) as soon as it is cut, and returns false to stop.
+/// Returns the number of frames decoded.
+#[cfg(not(target_os = "linux"))]
+pub fn decode_each(
+    path: &Path,
+    specs_for: impl Fn(u32, u32) -> Vec<StripSpec>,
+    mut on_frame: impl FnMut(f64, Vec<Vec<u8>>) -> bool,
+) -> Result<usize, String> {
     ff::init().map_err(|e| e.to_string())?;
     let mut input = ff::format::input(path).map_err(|e| e.to_string())?;
     let stream = input

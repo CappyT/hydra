@@ -8,6 +8,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "linux"))]
 use ffmpeg_next as ff;
 
 /// A decoded sound in the output device's format.
@@ -34,9 +35,11 @@ fn output_format() -> (u32, u16) {
 }
 
 /// Samples a resampled buffer has room for beyond its share of the input.
+#[cfg(not(target_os = "linux"))]
 const ROOM: usize = 1024;
 
 /// Decodes `path` (any format FFmpeg reads) for the default output device.
+#[cfg(not(target_os = "linux"))]
 pub fn load(path: &Path) -> Result<Sound, String> {
     ff::init().map_err(|e| e.to_string())?;
     let (rate, channels) = output_format();
@@ -114,6 +117,50 @@ pub fn load(path: &Path) -> Result<Sound, String> {
             break;
         }
         push(&resampled);
+    }
+    if samples.is_empty() {
+        return Err("the sound has no samples".into());
+    }
+    Ok(Sound {
+        samples: Arc::new(samples),
+        rate,
+        channels,
+    })
+}
+
+/// Decodes `path` for the default output device, in the isolated decoder.
+#[cfg(target_os = "linux")]
+pub fn load(path: &Path) -> Result<Sound, String> {
+    use crate::isolated::{Input, STILL, start_sound, wire::SOUND};
+    /// One minute at 48 kHz: longer than any sound of the interface.
+    const MAX_FRAMES: usize = 60 * 48_000;
+    let (rate, channels) = output_format();
+    let file = hydra_sandbox::hostile_fs::open_path(path).map_err(|e| e.to_string())?;
+    let (mut helper, _) = start_sound(Input::File(file), rate, 0.0).map_err(|e| e.to_string())?;
+    let mut samples = Vec::new();
+    while let Some((header, data)) = helper.next(STILL).map_err(|e| e.to_string())? {
+        if header.kind != SOUND {
+            continue;
+        }
+        for frame in data.chunks_exact(8) {
+            let sample = |at: usize| {
+                let value =
+                    f32::from_le_bytes([frame[at], frame[at + 1], frame[at + 2], frame[at + 3]]);
+                if value.is_finite() {
+                    value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+            let (left, right) = (sample(0), sample(4));
+            match channels {
+                1 => samples.push((left + right) / 2.0),
+                _ => samples.extend((0..channels).map(|c| if c % 2 == 0 { left } else { right })),
+            }
+        }
+        if samples.len() > MAX_FRAMES * usize::from(channels) {
+            return Err("the sound is too long".into());
+        }
     }
     if samples.is_empty() {
         return Err("the sound has no samples".into());

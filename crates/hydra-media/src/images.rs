@@ -160,12 +160,18 @@ pub fn open_bytes(bytes: &[u8]) -> Option<DynamicImage> {
 /// An AVIF still through [`crate::avif`] (Chromium's conversion), its ICC
 /// profile applied; None for anything else (the `image` crate decodes it).
 fn open_avif(bytes: &[u8]) -> Option<DynamicImage> {
-    if !crate::avif::is_avif_still(bytes) {
+    // an ISO BMFF `ftyp` whose major brand is `avif`
+    if bytes.get(4..12) != Some(b"ftypavif") {
         return None;
     }
-    let decoded = crate::avif::decode(bytes)?;
-    let image = DynamicImage::ImageRgba8(decoded.image);
-    Some(match decoded.icc {
+    #[cfg(target_os = "linux")]
+    let (image, icc) = crate::isolated::decode_avif(bytes)
+        .inspect_err(|error| log::info!("avif: {error}"))
+        .ok()?;
+    #[cfg(not(target_os = "linux"))]
+    let (image, icc) = crate::avif::decode(bytes).map(|d| (d.image, d.icc))?;
+    let image = DynamicImage::ImageRgba8(image);
+    Some(match icc {
         Some(icc) => to_srgb(image, &icc),
         None => image,
     })

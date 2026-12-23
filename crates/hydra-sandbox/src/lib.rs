@@ -12,6 +12,7 @@ mod egress_loader;
 pub mod env;
 pub mod error;
 pub mod game_dir;
+pub mod helper;
 pub mod hostile_fs;
 pub mod input;
 pub mod launch;
