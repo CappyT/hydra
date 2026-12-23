@@ -4,7 +4,7 @@ Context for coding agents on this branch. Operational detail is in [docs/FORK.md
 
 ## What this is
 
-A personal, Linux-only fork of [hydralauncher/hydra](https://github.com/hydralauncher/hydra), a game launcher in Rust on the GPUI framework. This line starts at upstream tag `v5.0.3`. The Electron line of the fork is on branch `main` until the acceptance of the port (`openspec/changes/port-fork-to-hydra5`).
+A personal, Linux-only fork of [hydralauncher/hydra](https://github.com/hydralauncher/hydra), a game launcher in Rust on the GPUI framework. This line starts at upstream tag `v5.0.3`. The Electron line of the fork is on branch `electron` and has its own history: never merge the two.
 
 Goals, in priority order:
 

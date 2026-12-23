@@ -7,7 +7,7 @@ on:
   pull_request:
   push:
     branches:
-      - hydra5
+      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

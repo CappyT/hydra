@@ -178,6 +178,10 @@ creates a draft marked as pre-release. The owner publishes the draft. The
 updater reads GitHub's latest full release, so it offers a version only after
 the pre-release mark is removed.
 
+Publish with `gh release edit v<version> -R CappyT/hydra --draft=false --prerelease=false --latest`.
+The updater of the Electron app reads the same latest release, so releases of the
+`electron` branch are published with `--latest=false`.
+
 **Keys.** `tools/release/new-keys.sh <file>` makes an Ed25519 key pair.
 
 1. Make a main and a spare pair. Keep the private spare key offline.
