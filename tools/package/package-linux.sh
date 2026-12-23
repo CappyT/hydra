@@ -152,7 +152,7 @@ if [ "$SKIP_BUILD" = 0 ]; then
   profile_args=(--release)
   [ "$PROFILE" = debug ] && profile_args=()
   start=$(date +%s)
-  (cd "$REPO" && cargo build --locked -p hydra-gpui -p hydra-helper "${profile_args[@]}")
+  (cd "$REPO" && cargo build --locked -p hydra-gpui -p hydra-helper -p hydra-webview "${profile_args[@]}")
   if [ "$SKIP_VULKAN_LAYER" = 0 ]; then
     (cd "$REPO" && cargo zigbuild --locked --target "$LAYER_TARGET.$LAYER_GLIBC" -p hydra-overlay-vulkan "${profile_args[@]}")
   fi
@@ -182,15 +182,17 @@ mkdir -p "$WORK"
 PAYLOAD="$WORK/payload"
 mkdir -p "$PAYLOAD"
 cp "$BIN" "$PAYLOAD/hydra"
-# the parsers in C that run in the sandbox, in a folder of their own with their
-# libraries: linuxdeploy rewrites the ELF files of usr/bin itself
+# the programs that run in the sandbox: the parsers in C with their libraries,
+# and the web page of one download host with the WebKitGTK of the system. They
+# have a folder of their own, because linuxdeploy rewrites the ELF files of
+# usr/bin itself
 mkdir -p "$PAYLOAD/helper/lib"
-cp "$TARGET/$PROFILE/hydra-helper" "$PAYLOAD/helper/"
+cp "$TARGET/$PROFILE/hydra-helper" "$TARGET/$PROFILE/hydra-webview" "$PAYLOAD/helper/"
 DAV1D=$(ldd "$PAYLOAD/helper/hydra-helper" | awk '/libdav1d/ {print $3}')
 [ -n "$DAV1D" ] || { echo "hydra-helper links no libdav1d" >&2; exit 1; }
 cp -L "$DAV1D" "$PAYLOAD/helper/lib/"
-if ldd "$PAYLOAD/hydra" | grep -E 'libav|libsw|libdav1d'; then
-  echo "the launcher itself must not link a media decoder" >&2
+if ldd "$PAYLOAD/hydra" | grep -E 'libav|libsw|libdav1d|libwebkit|libjavascriptcore'; then
+  echo "the launcher itself must not link a media decoder or a browser engine" >&2
   exit 1
 fi
 BRIDGE="$REPO/crates/hydra-torrent/bridge/build/x64-linux"
@@ -246,7 +248,7 @@ cp "$REPO/crates/hydra-epic/data/epic-umu-map.json" "$REPO/crates/hydra-epic/dat
 for lib in "${ffmpeg_libs[@]}"; do
   cp -a "$FFMPEG_PREFIX"/lib/lib"$lib".so.* "$PAYLOAD/helper/lib/"
 done
-executables=(hydra umu-run 7zzs ludusavi/ludusavi helper/hydra-helper)
+executables=(hydra umu-run 7zzs ludusavi/ludusavi helper/hydra-helper helper/hydra-webview)
 # Legendary and the Epic prerequisite runner, in legendary/ and epic/ beside
 # the executable, where Hydra looks for them
 if [ "$SKIP_LEGENDARY" = 0 ]; then

@@ -28,6 +28,18 @@ while IFS= read -r file; do
   if grep -qxF "$hash" <<< "$shipped"; then fail "holds $file"; fi
 done < <(find "$bridge/prebuilt" -type f)
 
+# what parses remote data in C is outside the launcher
+for file in hydra-helper hydra-webview; do
+  [ -x "$appdir/usr/bin/helper/$file" ] || fail "$file is missing"
+done
+needed=$(readelf -d "$appdir/usr/bin/hydra" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+if grep -E '^lib(av|sw|dav1d|webkit|javascriptcore)' <<< "$needed"; then
+  fail "the launcher links a library that belongs in the sandbox"
+fi
+found=$(find "$appdir" \( -iname '*overlay_vulkan*' -o -iname '*legendary*' -o -iname '*wine-helper*' \
+  -o -iname '*prerequisite-runner*' \) -print)
+[ -z "$found" ] || fail "holds a feature that the fork turns off: $found"
+
 grep -qaF 'https://github.com/CappyT/hydra/releases/latest/download' "$appdir/usr/bin/hydra" ||
   fail "the launcher has no feed of the fork"
 if grep -qaF 'neo/releases' "$appdir/usr/bin/hydra"; then fail "the launcher holds upstream's release feed"; fi
