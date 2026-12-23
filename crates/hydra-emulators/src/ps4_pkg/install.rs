@@ -509,8 +509,8 @@ fn install_now(options: InstallOptions<'_>) -> Result<InstallResult, Error> {
         let target = game_directory.unwrap_or(&beside_pkg);
         let enter = |path| hydra_sandbox::grants::enter(path).map_err(Error::failed);
         let held = (enter(pkg_path)?, enter(target)?);
-        // a dump of the user can have the same title id
-        if target == beside_pkg {
+        // a dump of the user can have the same title id: it stays the user's
+        if target == beside_pkg && !target.exists() {
             hydra_sandbox::grants::claim(target).map_err(Error::failed)?;
         }
         hydra_sandbox::links::sanitize(target)?;
@@ -796,7 +796,8 @@ mod planted {
         });
         let text = |path: PathBuf| std::fs::read_to_string(path).unwrap();
         // later than the last link the update goes on, into a new folder
-        assert!(result.is_err() || now() > begin + 20_000);
+        let refused = |error: &Error| error.to_string().contains("File exists");
+        assert!(result.as_ref().is_err_and(refused) || now() > begin + 20_000);
         assert_eq!(text(user.join("eboot.bin")), "of the user");
         if result.is_err() {
             assert_eq!(text(ps4.join("eboot.bin")), "code of the game");

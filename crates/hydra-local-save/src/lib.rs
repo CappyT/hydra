@@ -28,7 +28,7 @@ pub use engine::{BackedUp, Engine, Game, LaunchSync, SyncState};
 pub use error::{Error, Result};
 pub use local::LocalFolder;
 pub use location::SaveLocation;
-pub use planner::{DEFAULT_BACKUPS_TO_KEEP, backups_to_keep};
+pub use planner::{DEFAULT_BACKUPS_TO_KEEP, backups_to_keep, later};
 pub use rclone::Rclone;
 pub use scan::{Ludusavi, Report, custom_path, set_custom_path};
 pub use storage::{Storage, Tar};

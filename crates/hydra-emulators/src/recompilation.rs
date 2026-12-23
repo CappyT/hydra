@@ -1301,6 +1301,7 @@ pub fn uninstall(db: &Db, r: &Ref, downloads: &Path) -> ActionResult {
         log::error!("Failed to uninstall {}: {e}", r.slug);
         return ActionResult::fail("uninstall_failed");
     }
+    let _ = grants::forget(&dir);
     let _ = db.delete_in(keys::RECOMPILATION_INSTALLS, &r.slug);
     let _ = db.delete_in(keys::RECOMPILATION_ROM_CHOICES, &choice_key(&dir));
     remove_disc(db, r);

@@ -14,7 +14,7 @@ pub enum Plan<'a> {
     /// Local saves can be newer: take this backup as the marker, restore nothing.
     AdoptBaseline(&'a Artifact),
     Restore(&'a Artifact),
-    /// This device has unsynced play and another device has this newer backup.
+    /// This device has play that no backup holds, and this backup is newer.
     Conflict(&'a Artifact),
 }
 
@@ -40,7 +40,6 @@ fn candidates(artifacts: &[Artifact]) -> impl Iterator<Item = &Artifact> {
 pub fn decide<'a>(
     marker: Option<&str>,
     artifacts: &'a [Artifact],
-    our_device: &str,
     unsynced: bool,
     has_local_saves: Option<bool>,
 ) -> Plan<'a> {
@@ -56,7 +55,7 @@ pub fn decide<'a>(
     if Artifact::millis(&latest.created_at) <= Artifact::millis(marker) {
         // in sync, or this device is ahead after a crash
         Plan::Nothing
-    } else if latest.device_id == our_device || !unsynced {
+    } else if !unsynced {
         Plan::Restore(latest)
     } else {
         Plan::Conflict(latest)
@@ -153,42 +152,42 @@ mod tests {
 
     #[test]
     fn does_nothing_without_backups() {
-        assert_eq!(decide(None, &[], OURS, false, None), Plan::Nothing);
+        assert_eq!(decide(None, &[], false, None), Plan::Nothing);
     }
 
     #[test]
     fn adopts_the_latest_as_baseline_without_a_marker() {
         let all = two();
-        let plan = decide(None, &all, OURS, false, None);
+        let plan = decide(None, &all, false, None);
         assert_eq!(plan, Plan::AdoptBaseline(&all[1]));
-        assert_eq!(decide(Some(""), &all, OURS, false, None), plan);
+        assert_eq!(decide(Some(""), &all, false, None), plan);
     }
 
     #[test]
     fn restores_the_latest_on_a_fresh_device_without_local_saves() {
         let all = two();
-        let plan = decide(None, &all, OURS, false, Some(false));
+        let plan = decide(None, &all, false, Some(false));
         assert_eq!(plan, Plan::Restore(&all[1]));
     }
 
     #[test]
     fn adopts_the_baseline_when_local_saves_exist() {
         let all = two();
-        let plan = decide(None, &all, OURS, false, Some(true));
+        let plan = decide(None, &all, false, Some(true));
         assert_eq!(plan, Plan::AdoptBaseline(&all[1]));
     }
 
     #[test]
     fn adopts_the_baseline_when_local_saves_are_unknown() {
         let all = [own("b", "2026-07-05T10:00:00.000Z")];
-        let plan = decide(None, &all, OURS, false, None);
+        let plan = decide(None, &all, false, None);
         assert_eq!(plan, Plan::AdoptBaseline(&all[0]));
     }
 
     #[test]
     fn does_nothing_without_backups_whatever_the_local_saves() {
         for local in [Some(false), Some(true), None] {
-            assert_eq!(decide(None, &[], OURS, false, local), Plan::Nothing);
+            assert_eq!(decide(None, &[], false, local), Plan::Nothing);
         }
     }
 
@@ -198,21 +197,21 @@ mod tests {
             own("old", "2026-07-01T10:00:00.000Z"),
             own("new", "2026-07-06T12:00:00.000Z"),
         ];
-        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, OURS, false, None);
+        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, false, None);
         assert_eq!(plan, Plan::Restore(&all[1]));
     }
 
     #[test]
     fn skips_when_in_sync() {
         let all = [own("new", "2026-07-06T12:00:00.000Z")];
-        let plan = decide(Some("2026-07-06T12:00:00.000Z"), &all, OURS, false, None);
+        let plan = decide(Some("2026-07-06T12:00:00.000Z"), &all, false, None);
         assert_eq!(plan, Plan::Nothing);
     }
 
     #[test]
     fn skips_a_backup_older_than_the_marker() {
         let all = [own("old", "2026-07-06T12:00:00.000Z")];
-        let plan = decide(Some("2026-07-10T00:00:00.000Z"), &all, OURS, false, None);
+        let plan = decide(Some("2026-07-10T00:00:00.000Z"), &all, false, None);
         assert_eq!(plan, Plan::Nothing);
     }
 
@@ -220,28 +219,28 @@ mod tests {
     fn compares_time_and_not_text() {
         // 2026-07-09T20:00Z, older than the marker
         let all = [own("z", "2026-07-10T01:00:00.000+05:00")];
-        let plan = decide(Some("2026-07-09T23:00:00.000Z"), &all, OURS, false, None);
+        let plan = decide(Some("2026-07-09T23:00:00.000Z"), &all, false, None);
         assert_eq!(plan, Plan::Nothing);
     }
 
     #[test]
-    fn restores_an_own_newer_backup_with_unsynced_play() {
+    fn an_own_newer_backup_with_unsynced_play_is_a_conflict() {
         let all = [own("mine", "2026-07-06T12:00:00.000Z")];
-        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, OURS, true, None);
-        assert_eq!(plan, Plan::Restore(&all[0]));
+        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, true, None);
+        assert_eq!(plan, Plan::Conflict(&all[0]));
     }
 
     #[test]
     fn restores_a_foreign_newer_backup_without_unsynced_play() {
         let all = [artifact("theirs", "2026-07-06T12:00:00.000Z", false, OTHER)];
-        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, OURS, false, None);
+        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, false, None);
         assert_eq!(plan, Plan::Restore(&all[0]));
     }
 
     #[test]
     fn a_foreign_newer_backup_with_unsynced_play_is_a_conflict() {
         let all = [artifact("theirs", "2026-07-06T12:00:00.000Z", false, OTHER)];
-        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, OURS, true, None);
+        let plan = decide(Some("2026-07-01T10:00:00.000Z"), &all, true, None);
         assert_eq!(plan, Plan::Conflict(&all[0]));
     }
 
@@ -334,14 +333,14 @@ mod tests {
         let a1 = own("a1", "2026-10-01T10:00:00.000Z");
         let b2 = artifact("b2", "2026-10-01T12:00:00.000Z", false, OTHER);
         let all = [a1.clone(), b2.clone()];
-        let first = decide(Some(&a1.created_at), &all, OURS, true, None);
+        let first = decide(Some(&a1.created_at), &all, true, None);
         assert_eq!(first, Plan::Conflict(&b2));
 
         let c3 = artifact("c3", "2026-10-01T13:00:00.000Z", true, OURS);
         let marker = later(&b2.created_at, &c3.created_at);
         assert_eq!(marker, c3.created_at);
         let all = [a1, b2.clone(), c3.clone()];
-        assert_eq!(decide(Some(marker), &all, OURS, true, None), Plan::Nothing);
+        assert_eq!(decide(Some(marker), &all, true, None), Plan::Nothing);
     }
 
     #[test]
@@ -350,7 +349,7 @@ mod tests {
         let a1 = artifact("a1", "2026-10-01T10:00:00.000Z", false, device_a);
         let b2 = artifact("b2", "2026-10-01T12:00:00.000Z", false, device_b);
         let all = [a1.clone(), b2.clone()];
-        let on_a = decide(Some(&a1.created_at), &all, device_a, true, None);
+        let on_a = decide(Some(&a1.created_at), &all, true, None);
         assert_eq!(on_a, Plan::Conflict(&b2));
 
         let c3 = Artifact {
@@ -358,9 +357,9 @@ mod tests {
             ..artifact("c3", "2026-10-01T13:00:00.000Z", true, device_a)
         };
         let mut all = vec![a1, b2.clone(), c3];
-        let on_b = decide(Some(&b2.created_at), &all, device_b, false, None);
+        let on_b = decide(Some(&b2.created_at), &all, false, None);
         assert_eq!(on_b, Plan::Nothing);
-        let fresh = decide(None, &all, "device-c", false, Some(false));
+        let fresh = decide(None, &all, false, Some(false));
         assert_eq!(fresh, Plan::Restore(&b2));
 
         all.push(artifact("b4", "2026-10-01T15:00:00.000Z", false, device_b));
@@ -372,7 +371,7 @@ mod tests {
         let b2 = artifact("b2", "2026-10-01T12:00:00.000Z", false, "device-b");
         let c3 = artifact("c3", "2026-10-01T13:00:00.000Z", true, "device-a");
         let all = [b2.clone(), c3.clone()];
-        let plan = decide(Some(&b2.created_at), &all, "device-b", false, None);
+        let plan = decide(Some(&b2.created_at), &all, false, None);
         assert_eq!(plan, Plan::Restore(&c3));
     }
 

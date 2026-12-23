@@ -112,6 +112,10 @@ pub fn launch_from(origin: Origin, object_id: &str, disc: Option<String>, force:
             let object_id = object_id.clone();
             let disc = disc.clone();
             move || {
+                if hydra_core::fork::ACCOUNTLESS {
+                    let key = hydra_db::keys::game("launchbox", &object_id);
+                    super::local_saves::before_launch(&db, &key);
+                }
                 let result = hydra_emulators::launch::open_classics_game(
                     &db,
                     Some(&api),
@@ -369,6 +373,19 @@ pub fn install(cx: &mut App) {
     // the achievement lists' refresh after an emulator session's
     // RetroAchievements sync, and the realtime unlocks' notifications
     hydra_emulators::session::set_listener(Box::new(|event| {
+        use hydra_emulators::session::Event;
+        use hydra_launch::watcher::Lifecycle;
+        if hydra_core::fork::ACCOUNTLESS {
+            // the watcher does not see the games of an emulator
+            let change = match event {
+                Event::Started(key) => Some((Lifecycle::Opened, key)),
+                Event::Ended(key) => Some((Lifecycle::Closed, key)),
+                _ => None,
+            };
+            if let Some((change, key)) = change {
+                super::local_saves::on_lifecycle(&app::db(), change, key);
+            }
+        }
         if let hydra_emulators::session::Event::AchievementsUnlocked(notice) = event {
             crate::services::achievements::publish_unlock_notice(notice.clone());
         }

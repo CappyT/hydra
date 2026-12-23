@@ -278,7 +278,7 @@ impl Engine {
             true => self.has_local_saves(game),
             false => None,
         };
-        match planner::decide(marker, &artifacts, &self.device_id, state.unsynced, local) {
+        match planner::decide(marker, &artifacts, state.unsynced, local) {
             Plan::Nothing => Ok(LaunchSync::Unchanged),
             Plan::AdoptBaseline(latest) => Ok(LaunchSync::Adopted {
                 marker: latest.created_at.clone(),

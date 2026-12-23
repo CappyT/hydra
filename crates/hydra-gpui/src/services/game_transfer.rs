@@ -215,12 +215,20 @@ fn run(
     #[cfg(target_os = "linux")]
     hydra_launch::contain::remember(vec![target_root.clone()])
         .map_err(|error| Failure::Other(error.to_string()))?;
+    #[cfg(target_os = "linux")]
+    let ours = hydra_sandbox::grants::is_ours(&game_root).unwrap_or(false);
+    #[cfg(target_os = "linux")]
+    if ours {
+        hydra_sandbox::grants::claim(&target_root).map_err(Failure::Other)?;
+    }
     let moved = Mover::new(size, cancel, &reporter)
         .throttle(throttle)
         .move_game(&game_root, &target_root);
     if let Err(message) = moved {
         // a failed or cancelled move leaves nothing at the destination
         let _ = std::fs::remove_dir_all(&target_root);
+        #[cfg(target_os = "linux")]
+        let _ = hydra_sandbox::grants::forget(&target_root);
         return Err(if message == "cancelled" {
             Failure::Cancelled
         } else {
@@ -228,6 +236,8 @@ fn run(
             Failure::Other(message)
         });
     }
+    #[cfg(target_os = "linux")]
+    let _ = hydra_sandbox::grants::forget(&game_root);
     let relative = Path::new(&executable)
         .strip_prefix(&game_root)
         .map(Path::to_path_buf)

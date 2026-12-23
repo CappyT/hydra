@@ -190,22 +190,38 @@ fn remove(path: &Path, directory: bool) -> Result<(), String> {
 /// and a folder of the user can have it.
 fn owned(download: &Map<String, Value>, folder: &Path) -> bool {
     #[cfg(target_os = "linux")]
-    {
-        let base = download.get("downloadPath").and_then(Value::as_str);
-        let first = base
-            .and_then(|base| folder.strip_prefix(base).ok())
-            .and_then(|inside| inside.components().next());
-        let top = base
-            .zip(first)
-            .map(|(base, first)| Path::new(base).join(first));
-        hydra_sandbox::grants::is_ours(top.as_deref().unwrap_or(folder)).unwrap_or(false)
-    }
+    return hydra_sandbox::grants::is_ours(&top(download, folder)).unwrap_or(false);
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (download, folder);
         true
     }
 }
+
+/// The folder or file directly in the downloads folder.
+#[cfg(target_os = "linux")]
+fn top(download: &Map<String, Value>, folder: &Path) -> PathBuf {
+    let base = download.get("downloadPath").and_then(Value::as_str);
+    let first = base
+        .and_then(|base| folder.strip_prefix(base).ok())
+        .and_then(|inside| inside.components().next());
+    let top = base
+        .zip(first)
+        .map(|(base, first)| Path::new(base).join(first));
+    top.unwrap_or_else(|| folder.to_path_buf())
+}
+
+#[cfg(target_os = "linux")]
+fn forget(path: &Path) {
+    if path.symlink_metadata().is_err()
+        && let Err(error) = hydra_sandbox::grants::forget(path)
+    {
+        log::error!("{}: {error}", path.display());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn forget(_path: &Path) {}
 
 /// Removes a Hydra download's files (Epic installs are a TODO).
 pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Result<(), String> {
@@ -227,6 +243,7 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         if owned(&download, folder) {
             remove(folder, true)?;
             remove(Path::new(&format!("{}.meta", folder.display())), false)?;
+            forget(folder);
         } else {
             foreign = Some(folder.clone());
         }
@@ -244,6 +261,7 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         if let Err(error) = held.and_then(|_held| remove(&volume, false)) {
             log::error!("[deleteGameFolder] Failed to delete source archive {error}");
         }
+        forget(&volume);
     }
     let _ = db.delete_in(keys::DOWNLOADS, id);
     // the layout forgets it
@@ -379,6 +397,10 @@ mod fork_tests {
         db.put_in(keys::DOWNLOADS, "steam:1", &record).unwrap();
         delete_game_folder(&db, "steam:1", false).unwrap();
         assert!(!own.exists());
+        // the user puts an own copy there later
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("save"), "x").unwrap();
+        assert!(!owned(record.as_object().unwrap(), &own));
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }

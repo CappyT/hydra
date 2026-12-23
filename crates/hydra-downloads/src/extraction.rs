@@ -263,7 +263,10 @@ impl Extraction {
         let held = enter(&folder).and_then(|own| {
             let mut held = vec![own];
             // only an archive has an output beside it
-            if base.join(&folder).is_file() {
+            let name = folder.to_string_lossy().to_lowercase();
+            let mut endings = hydra_archive::FILE_EXTENSIONS_TO_EXTRACT.iter();
+            let archive = endings.any(|ending| name.ends_with(ending));
+            if archive && base.join(&folder).is_file() {
                 held.push(enter(&folder.with_extension(""))?);
             }
             Ok(held)

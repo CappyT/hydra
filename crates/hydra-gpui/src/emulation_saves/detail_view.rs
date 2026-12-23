@@ -947,6 +947,9 @@ fn dolphin_platform_label(platform: &str) -> Option<&'static str> {
 
 /// The cloud saves section (nothing while a subscriber has no saves).
 fn cloud_saves_section(system: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    if hydra_core::fork::ACCOUNTLESS {
+        return None;
+    }
     let width = CLOUD_WIDTH.with(|w| w.get());
     if !super::subscribed(cx) {
         let (columns, cell) = cloud_columns(width, 4);

@@ -307,7 +307,7 @@ pub fn before_launch(db: &Db, key: &str) {
     let Some(record) = db.get_in::<Value>(keys::GAMES, key) else {
         return;
     };
-    if !is_automatic(&record) {
+    if !is_automatic(&record) || !has_save_folder(key, &record) || emulator_runs(key) {
         return;
     }
     let _work = exclusive();
@@ -336,9 +336,12 @@ pub fn before_launch(db: &Db, key: &str) {
     let name = title(&record);
     match sync() {
         Ok(LaunchSync::Unchanged) => {}
-        Ok(LaunchSync::Adopted { marker } | LaunchSync::Restored { marker }) => {
+        Ok(LaunchSync::Adopted { marker }) => {
             set_marker(db, key, &marker, false);
+            // no backup holds the local saves
+            mark_unsynced(db, key);
         }
+        Ok(LaunchSync::Restored { marker }) => set_marker(db, key, &marker, false),
         Ok(LaunchSync::KeptBoth { marker, other }) => {
             set_marker(db, key, &marker, true);
             let body = tr_with("fork.saves_kept_both", &[("device", device(&other).into())]);
@@ -363,13 +366,17 @@ pub fn before_launch(db: &Db, key: &str) {
 
 /// The start and the end of a game. The hook runs on the thread of the watcher.
 pub fn on_lifecycle(db: &std::sync::Arc<Db>, event: Lifecycle, key: &str) {
+    // Stays set when the session ends without a backup. Also with the automatic
+    // backup off: the user can turn it on later.
+    if event == Lifecycle::Opened {
+        mark_unsynced(db, key);
+    }
     let record: Value = db.get_in(keys::GAMES, key).unwrap_or_default();
-    if !is_automatic(&record) {
+    if !is_automatic(&record) || classic_folder(key).is_some_and(|folder| folder.is_none()) {
         return;
     }
     match event {
-        // stays set when the session ends without a backup
-        Lifecycle::Opened => mark_unsynced(db, key),
+        Lifecycle::Opened => {}
         Lifecycle::Closed => {
             let (db, key) = (db.clone(), key.to_string());
             std::thread::spawn(move || {
@@ -389,16 +396,46 @@ fn title_of(db: &Db, key: &str) -> String {
 }
 
 fn refuse_while_running(key: &str) -> Outcome<()> {
-    match registry::find(Kind::Game, key) {
-        Some(_) => Err(tr("fork.backup_game_runs")),
-        None => Ok(()),
+    match registry::find(Kind::Game, key).is_some() || emulator_runs(key) {
+        true => Err(tr("fork.backup_game_runs")),
+        false => Ok(()),
     }
+}
+
+fn emulator_runs(key: &str) -> bool {
+    hydra_emulators::session::is_running(key)
+}
+
+/// The save folder that the user chose for a classic. `None` for other games.
+fn classic_folder(key: &str) -> Option<Option<String>> {
+    let id = key.strip_prefix("launchbox:")?;
+    let config = data_dir().ok()?.join("ludusavi/config.yaml");
+    Some(custom_path(&config, id).ok().flatten())
+}
+
+/// A classic without a save folder has no automatic backup. The user hears it
+/// once per run of the launcher.
+fn has_save_folder(key: &str, record: &Value) -> bool {
+    static TOLD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    if classic_folder(key).is_none_or(|folder| folder.is_some()) {
+        return true;
+    }
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if !told.iter().any(|other| other == key) {
+        told.push(key.to_string());
+        let name = title(record);
+        let reason = tr("fork.classic_needs_save_folder");
+        let heading = tr("game_details.cloud_save_v2_auto_sync_failed_title");
+        tell(heading, format!("{name}: {reason}"));
+    }
+    false
 }
 
 /// `Ok(false)` when the game has no saves yet.
 pub fn back_up(db: &Db, key: &str, label: Option<String>) -> Outcome<bool> {
-    refuse_while_running(key)?;
     let _work = exclusive();
+    // after the lock: a game can start while another backup runs
+    refuse_while_running(key)?;
     let subject = subject(db, key)?;
     let number = |record: &Value, name: &str| record.get(name).and_then(Value::as_i64);
     let keep = backups_to_keep(
@@ -428,13 +465,22 @@ pub fn back_up(db: &Db, key: &str, label: Option<String>) -> Outcome<bool> {
 }
 
 pub fn restore(db: &Db, key: &str, artifact: &Artifact) -> Outcome<()> {
-    refuse_while_running(key)?;
     let _work = exclusive();
+    refuse_while_running(key)?;
     let subject = subject(db, key)?;
     prepare_prefix(db, &subject);
     let restored = subject.engine.restore(&subject.game, artifact);
     restored.map_err(|error| error.to_string())?;
-    set_marker(db, key, &artifact.created_at, true);
+    // The user chose this state over every newer backup, so the next start must
+    // not restore one of them.
+    let listed = subject.engine.storage.list(&subject.game.id);
+    let listed = listed.unwrap_or_default();
+    let marker = listed
+        .iter()
+        .fold(artifact.created_at.as_str(), |marker, other| {
+            hydra_local_save::later(marker, &other.created_at)
+        });
+    set_marker(db, key, marker, true);
     Ok(())
 }
 

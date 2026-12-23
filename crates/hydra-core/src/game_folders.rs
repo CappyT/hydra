@@ -46,17 +46,22 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
     folders
 }
 
-/// What the download records name: the first folder or the file of each.
+/// What the download records name: the first folder or the file of each, and the
+/// archive that it came from.
 pub fn downloaded(db: &Db) -> Vec<PathBuf> {
     let downloads = db.entries::<Value>(keys::DOWNLOADS).unwrap_or_default();
-    let top = |(_, download): &(String, Value)| {
-        let (root, name) = folder(download)?;
-        match Path::new(name).components().next()? {
+    let top = |download: &Value, name: &str| {
+        let root = text(download, "downloadPath").map(Path::new)?;
+        match Path::new(text(download, name)?).components().next()? {
             std::path::Component::Normal(first) => Some(root.join(first)),
             _ => None,
         }
     };
-    downloads.iter().filter_map(top).collect()
+    let names = ["folderName", "sourceArchiveName"];
+    let tops = downloads
+        .iter()
+        .flat_map(|(_, download)| names.map(|name| top(download, name)));
+    tops.flatten().collect()
 }
 
 /// The prefix that a start of the game uses, also the default one.

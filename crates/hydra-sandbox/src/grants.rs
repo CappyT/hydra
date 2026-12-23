@@ -160,6 +160,25 @@ pub fn claim(path: &Path) -> Result<(), String> {
     remember(&state, &path).map_err(failed)
 }
 
+/// After Hydra deleted or moved `path`: a later folder there is not from Hydra.
+pub fn forget(path: &Path) -> io::Result<()> {
+    let _list = LIST.lock().unwrap_or_else(|error| error.into_inner());
+    let state = own_state().ok_or_else(|| io::Error::other("the data folder is not known"))?;
+    let file = state.join(MADE);
+    let mut made = read(&file)?;
+    let before = made.len();
+    made.retain(|known| known != path);
+    if made.len() == before {
+        return Ok(());
+    }
+    let new = file.with_extension("new");
+    let bytes = made
+        .iter()
+        .flat_map(|known| [b"\0", known.as_os_str().as_bytes(), b"\0"].concat());
+    std::fs::write(&new, bytes.collect::<Vec<u8>>())?;
+    std::fs::rename(new, file)
+}
+
 /// What an earlier version made, known from its records. Only the first call
 /// has an effect: later the records can name a folder of the user.
 pub fn adopt(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
@@ -174,7 +193,10 @@ pub fn remember(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
     append(&state.join(GRANTED), folders)
 }
 
+static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn append(file: &Path, folders: &[PathBuf]) -> io::Result<()> {
+    let _list = LIST.lock().unwrap_or_else(|error| error.into_inner());
     let known: std::collections::HashSet<PathBuf> = read(file)?.into_iter().collect();
     // a write that a crash cut ends at the next separator
     let mut added = Vec::new();
