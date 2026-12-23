@@ -144,6 +144,8 @@ pub fn video(source: &str, limits: (u32, u32), start: f64, repeat: bool, thin: b
         let mut context =
             ff::codec::context::Context::from_parameters(stream.parameters()).map_err(text)?;
         context.set_threading(ff::codec::threading::Config {
+            // the default is no threads at all
+            kind: ff::codec::threading::Type::Frame,
             count: std::thread::available_parallelism().map_or(2, |n| n.get().min(8)),
             ..Default::default()
         });

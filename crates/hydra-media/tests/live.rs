@@ -56,6 +56,64 @@ fn a_video_plays_seeks_and_ends() {
     wait(&mut session, &|status| status.ended);
 }
 
+/// The kernel gives a user 64 MB for pipes. Proton and a desktop can use that up,
+/// and each new pipe has 8 KB then.
+fn use_up_pipes() -> Vec<(std::io::PipeReader, std::io::PipeWriter)> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let maximum = getrlimit(Resource::Nofile).maximum;
+    let all = Rlimit {
+        current: maximum,
+        maximum,
+    };
+    setrlimit(Resource::Nofile, all).unwrap();
+    let mut pipes = Vec::new();
+    while pipes.len() < 1500 {
+        let pipe = std::io::pipe().unwrap();
+        let size = rustix::pipe::fcntl_getpipe_size(&pipe.0).unwrap();
+        pipes.push(pipe);
+        if size < 65536 {
+            println!("measure: a new pipe has {size} bytes after {}", pipes.len());
+            return pipes;
+        }
+    }
+    panic!("the limit for pipes was not reached");
+}
+
+/// A trailer of a shop has 60 pictures of 8 MB in a second.
+#[test]
+fn a_full_hd_video_plays_without_a_stop() {
+    let Some(path) = asset("smooth.mp4") else {
+        return;
+    };
+    let _pipes = use_up_pipes();
+    let mut session = video::Session::open_silent(path.to_string_lossy().into_owned(), false);
+    session.play();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut started = None;
+    let (mut shown, mut stopped) = (0, 0);
+    loop {
+        let status = session.tick();
+        if let Some(frame) = &status.frame {
+            assert_eq!(frame.size(), (1920, 1080));
+            shown += 1;
+        }
+        if !status.waiting {
+            started.get_or_insert_with(Instant::now);
+        }
+        if status.ended {
+            break;
+        }
+        stopped += u32::from(status.waiting && started.is_some());
+        assert!(Instant::now() < deadline, "time {}", status.time);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    let time = started.unwrap().elapsed().as_secs_f64();
+    println!("measure: {shown} pictures in {time:.1} s, {stopped} ticks without one");
+    // 4 seconds of video. The machine can have other work, so the exact check is
+    // the unit test of the channel.
+    assert!(time < 8.0 && shown > 150, "{shown} pictures in {time} s");
+}
+
 #[test]
 fn a_storyboard_and_a_first_frame() {
     let Some(path) = asset("video.mp4") else {

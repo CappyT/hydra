@@ -8,11 +8,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 appimage=
 [ "${1:-}" != --appimage ] || appimage=$(realpath "$2")
+tools/dev/run.sh bash -c '
+  cargo build -q -p hydra-sandbox --features selftest --bin hydra-sandbox-canary &&
+  cargo build -q -p hydra-db --example sample_profile'
 if [ -z "${1:-}" ]; then
   tools/dev/run.sh bash -c '
-    cargo build -q -p hydra-sandbox --features selftest --bin hydra-sandbox-canary &&
     cargo build -q -p hydra-gpui -p hydra-helper -p hydra-webview &&
-    cargo build -q -p hydra-db --example sample_profile &&
     strip -o target/debug/e2e-hydra target/debug/hydra'
 fi
 work=$(mktemp -d target/e2e.XXXXXX)

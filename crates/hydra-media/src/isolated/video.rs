@@ -112,6 +112,8 @@ struct Shared {
     levels: Mutex<Vec<u32>>,
     /// The box that the frames are drawn in: width << 32 | height, 0 = any.
     fit: AtomicU64,
+    /// The width of the frames that the decoder makes now.
+    frame_width: AtomicU32,
     thin: bool,
 }
 
@@ -136,6 +138,7 @@ impl Shared {
             failed: AtomicBool::new(false),
             levels: Mutex::default(),
             fit: AtomicU64::new(0),
+            frame_width: AtomicU32::new(0),
             thin,
         }
     }
@@ -325,8 +328,13 @@ impl Session {
     /// full size. A large change starts the decoder again at the new size.
     pub fn set_fit(&self, width: u32, height: u32) {
         let packed = (u64::from(width) << 32) | u64::from(height);
-        let old = self.shared.fit.swap(packed, Ordering::Relaxed) >> 32;
         let new = u64::from(width);
+        let old = match self.shared.fit.swap(packed, Ordering::Relaxed) >> 32 {
+            // The box is not known before the first frame is on the screen, so
+            // the first decoder makes full pictures. They cannot get larger.
+            0 => u64::from(self.shared.frame_width.load(Ordering::Relaxed)).max(new),
+            old => old,
+        };
         if old != 0 && new != 0 && (new * 4 > old * 5 || new * 2 < old) {
             let now = lock(&self.shared.clock).now();
             let _ = self.commands.send(Command::Refit(now));
@@ -570,7 +578,7 @@ fn play_from(
             let options = video(target);
             let (helper, _) = start_video(Input::File(hls::reopen(file)?), options)?;
             decoders.0.push(helper.handle());
-            read_pictures(helper, options.limits, 0.0, generation, shared);
+            read_pictures(helper, options.limits, None, generation, shared);
             if shared.rate > 0 {
                 let input = Input::File(hls::reopen(file)?);
                 let (helper, _) = start_sound(input, shared.rate, target)?;
@@ -591,7 +599,7 @@ fn play_from(
             let options = video(target - begin);
             let (helper, input) = start_video(Input::Stream, options)?;
             decoders.0.push(helper.handle());
-            read_pictures(helper, options.limits, begin, generation, shared);
+            read_pictures(helper, options.limits, Some(begin), generation, shared);
             feed(media.clone(), index, input, true, generation, shared);
             if shared.rate > 0 {
                 let media = match audio {
@@ -660,13 +668,15 @@ fn feed(
     });
 }
 
+/// `segment`: the start time of the first segment of a playlist.
 fn read_pictures(
     mut helper: Helper,
     limits: Limits,
-    begin: f64,
+    segment: Option<f64>,
     generation: u64,
     shared: &Arc<Shared>,
 ) {
+    let (is_file, begin) = (segment.is_none(), segment.unwrap_or(0.0));
     let shared = shared.clone();
     spawn("video-pictures", move || {
         loop {
@@ -680,14 +690,16 @@ fn read_pictures(
             }
             match record {
                 Ok(Some((header, _))) if header.kind == INFO => {
-                    if header.time > 0.0 {
+                    shared.active_height.store(header.height, Ordering::Relaxed);
+                    // a stream tells the length of its first segment
+                    if is_file && header.time > 0.0 {
                         *lock(&shared.duration) = header.time;
                         *lock(&shared.buffered_to) = header.time;
-                        shared.active_height.store(header.height, Ordering::Relaxed);
                     }
                 }
                 Ok(Some((header, data))) if header.kind == FRAME => {
                     if let Some(pixels) = picture(&header, data) {
+                        shared.frame_width.store(header.width, Ordering::Relaxed);
                         lock(&shared.frames).push_back(Frame {
                             pts: begin + header.time,
                             generation,

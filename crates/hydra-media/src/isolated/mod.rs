@@ -10,8 +10,9 @@ pub mod video;
 pub mod wire;
 
 use std::fs::File;
-use std::io::{self, PipeReader, PipeWriter, Read, Write};
+use std::io::{self, PipeWriter, Read, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -57,7 +58,7 @@ pub enum Input {
 
 pub struct Helper {
     running: Arc<Running>,
-    output: PipeReader,
+    output: UnixStream,
     has_answered: bool,
 }
 
@@ -144,6 +145,19 @@ fn anonymous(bytes: &[u8]) -> io::Result<File> {
     Ok(file)
 }
 
+/// Carries the pictures. Not a pipe: the kernel limits the memory of all pipes of
+/// a user, and Proton alone can use it up. A new pipe then has 8 KB, and a picture
+/// of a full screen has 8 MB.
+fn picture_channel() -> io::Result<(UnixStream, UnixStream)> {
+    const SIZE: usize = 1 << 20;
+    let (reader, writer) = UnixStream::pair()?;
+    // the kernel cuts the size to its own maximum
+    rustix::net::sockopt::set_socket_send_buffer_size(&writer, SIZE)?;
+    // the helper only writes
+    reader.shutdown(std::net::Shutdown::Write)?;
+    Ok((reader, writer))
+}
+
 /// Starts the helper with `args`. The writer is there for [`Input::Stream`].
 pub fn start(args: &[String], input: Input) -> io::Result<(Helper, Option<PipeWriter>)> {
     let (stdin, writer): (OwnedFd, _) = match input {
@@ -154,7 +168,7 @@ pub fn start(args: &[String], input: Input) -> io::Result<(Helper, Option<PipeWr
             (reader.into(), Some(writer))
         }
     };
-    let (output, stdout) = io::pipe()?;
+    let (output, stdout) = picture_channel()?;
     let null = File::options().write(true).open("/dev/null")?;
     let running = helper::start(
         args.iter().map(Into::into),
@@ -313,6 +327,18 @@ mod tests {
 
     fn record(header: Header, data: &[u8]) -> Vec<u8> {
         [header.encode().as_slice(), data].concat()
+    }
+
+    /// A new pipe of a user with many pipes has only 8 KB.
+    #[test]
+    fn the_picture_channel_is_not_a_small_pipe() {
+        let (_reader, mut writer) = picture_channel().unwrap();
+        writer.set_nonblocking(true).unwrap();
+        let mut held = 0;
+        while let Ok(size) = writer.write(&[0; 4096]) {
+            held += size;
+        }
+        assert!(held >= 128 << 10, "{held} bytes");
     }
 
     #[test]
