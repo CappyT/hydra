@@ -2607,6 +2607,7 @@
     "steamgriddb_key_required": "Aggiungi la tua chiave API di SteamGridDB in Impostazioni, Integrazioni, per cercare le immagini.",
     "classic_needs_save_folder": "Scegli prima la cartella dei salvataggi di questo gioco.",
     "backup_needs_sandbox": "I backup dei giochi Linux nativi richiedono la sandbox del gioco.",
+    "emulator_saves": "Salvataggi emulatore",
     "backup_game_runs": "Chiudi prima il gioco.",
     "saves_kept_both": "{{device}} aveva salvataggi più recenti. Ora sono attivi. Quelli di questo dispositivo sono in un backup protetto.",
     "saves_kept_local": "{{device}} ha salvataggi più recenti, ma non è stato possibile fare il backup di quelli di questo dispositivo. Nulla è cambiato.",

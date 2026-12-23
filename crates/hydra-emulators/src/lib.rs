@@ -39,6 +39,7 @@ pub mod import;
 pub mod install;
 pub mod known;
 pub mod launch;
+pub mod local_store;
 pub mod memcard;
 pub mod param_sfo;
 pub mod paths;

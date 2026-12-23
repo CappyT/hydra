@@ -672,7 +672,8 @@ pub fn render_section(
         &[]
     };
     let groups = groups(saves);
-    let subscribed = crate::services::library_sync::has_active_subscription();
+    let subscribed =
+        hydra_core::fork::ACCOUNTLESS || crate::services::library_sync::has_active_subscription();
     let first_group = groups
         .first()
         .map(|g| collapse_id(g.card))

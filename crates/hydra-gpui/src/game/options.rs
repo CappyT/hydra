@@ -114,10 +114,13 @@ fn cloud_availability(shop: &str, object_id: &str) -> CategoryAvailability {
     let subscribed =
         cloud_mock || hydra_cloud_save::ctx::try_ctx().is_some_and(|c| c.has_active_subscription());
     CategoryAvailability {
-        access: visibility::access_action(cloud_mock || app::api().is_logged_in(), subscribed),
+        // without an account only the local saves of the emulators show
+        access: match ACCOUNTLESS {
+            true => AccessAction::Open,
+            false => visibility::access_action(cloud_mock || app::api().is_logged_in(), subscribed),
+        },
         show_v2: !ACCOUNTLESS && visibility.show_v2,
-        show_emulation_saves: !ACCOUNTLESS
-            && crate::emulation_saves::game_platform(shop, object_id).is_some(),
+        show_emulation_saves: crate::emulation_saves::game_platform(shop, object_id).is_some(),
         // Epic cloud settings for the page's Epic member
         show_epic_cloud: crate::game::epic_cloud_available(),
         show_downloads: shop != "custom",

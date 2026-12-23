@@ -109,9 +109,9 @@ pub fn mock() -> bool {
     std::env::var("HYDRA_DEV_EMULATION_SAVES").is_ok_and(|v| v == "fixture")
 }
 
-/// The user has an active Hydra Cloud subscription.
+/// The backups are usable: they are local, or there is a subscription.
 pub fn subscribed(cx: &App) -> bool {
-    mock() || app::session(cx).read(cx).has_subscription
+    hydra_core::fork::ACCOUNTLESS || mock() || app::session(cx).read(cx).has_subscription
 }
 
 /// The save's key.

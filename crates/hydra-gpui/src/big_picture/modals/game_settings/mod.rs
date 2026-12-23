@@ -408,10 +408,8 @@ impl GameSettingsModal {
             && hydra_cloud_save::eligibility::is_v2_eligible(shop, platform, game.object_id())
             && signed_in
             && subscribed;
-        let emulation = !ACCOUNTLESS
-            && emulation_saves::emulation_platform(game).is_some()
-            && signed_in
-            && subscribed;
+        let emulation = emulation_saves::emulation_platform(game).is_some()
+            && (ACCOUNTLESS || (signed_in && subscribed));
         // the main window's own check (Linux, or
         // `HYDRA_DEV_SHOW_COMPATIBILITY` to see its layout)
         let compatibility = crate::game::compat::available();
@@ -434,7 +432,10 @@ impl GameSettingsModal {
         if emulation {
             tabs.push((
                 TabId::EmulationSaves,
-                tr("game_details.settings_category_hydra_cloud"),
+                tr(match ACCOUNTLESS {
+                    true => "fork.emulator_saves",
+                    false => "game_details.settings_category_hydra_cloud",
+                }),
             ));
         }
         if ACCOUNTLESS {

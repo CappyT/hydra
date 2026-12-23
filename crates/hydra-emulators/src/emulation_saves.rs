@@ -12,14 +12,16 @@ use std::path::Path;
 
 use hydra_core::api::{ApiError, HydraApi, Options};
 use hydra_core::dry_run;
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_db::Db;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::local_store::LocalStore;
 use crate::memcard::{self, Console, FormatState, records};
 use crate::{config, file_saves, import};
 
-const SAVE_KIND: &str = "game_save";
+pub(crate) const SAVE_KIND: &str = "game_save";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +80,12 @@ impl std::fmt::Display for Error {
             Error::DryRun => f.write_str(dry_run::CLOUD_SAVE_DRY_RUN_ERROR),
             Error::Other(e) => f.write_str(e),
         }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Other(e.to_string())
     }
 }
 
@@ -159,6 +167,10 @@ pub fn transfer_client() -> reqwest::blocking::Client {
 pub fn list(api: &HydraApi, db: &Db, platform: &str, object_id: Option<&str>) -> Vec<CloudSave> {
     let attempt = || -> Result<Vec<CloudSave>, Error> {
         let emulator = emulator_for(db, platform)?;
+        if ACCOUNTLESS {
+            let object_id = object_id.filter(|o| !o.is_empty());
+            return Ok(LocalStore::open(db)?.list(platform, &emulator, object_id));
+        }
         ensure_subscription(api, db)?;
         let mut query = vec![
             ("platform", platform.to_string()),
@@ -204,6 +216,9 @@ pub fn upload(
     http: &reqwest::blocking::Client,
     input: UploadInput,
 ) -> Result<CloudSave, Error> {
+    if ACCOUNTLESS {
+        return Ok(LocalStore::open(db)?.add(input)?);
+    }
     if dry_run::skip_cloud_save(&format!(
         "emulation save upload ({} {})",
         input.platform, input.save_identity
@@ -265,6 +280,9 @@ pub fn download_bytes(
     http: &reqwest::blocking::Client,
     id: &str,
 ) -> Result<Vec<u8>, Error> {
+    if ACCOUNTLESS {
+        return Ok(LocalStore::open(db)?.read(id)?);
+    }
     if dry_run::skip_cloud_save(&format!("emulation save download ({id})")) {
         return Err(Error::DryRun);
     }
@@ -287,6 +305,9 @@ pub fn download_bytes(
 }
 
 pub fn delete(api: &HydraApi, db: &Db, id: &str) -> Result<(), Error> {
+    if ACCOUNTLESS {
+        return Ok(LocalStore::open(db)?.delete(id)?);
+    }
     if dry_run::skip_cloud_save(&format!("emulation save deletion ({id})")) {
         return Err(Error::DryRun);
     }
@@ -299,6 +320,9 @@ pub fn delete(api: &HydraApi, db: &Db, id: &str) -> Result<(), Error> {
 }
 
 pub fn update_label(api: &HydraApi, db: &Db, id: &str, label: &str) -> Result<CloudSave, Error> {
+    if ACCOUNTLESS {
+        return Ok(LocalStore::open(db)?.rename(id, label)?);
+    }
     if dry_run::skip_cloud_save(&format!("emulation save rename ({id})")) {
         return Err(Error::DryRun);
     }
