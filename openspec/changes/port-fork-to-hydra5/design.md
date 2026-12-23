@@ -93,7 +93,7 @@ Alternative: run the TypeScript code of the reference. Rejected: every launch th
 
 Check 1 finds porting errors. Check 2 finds errors that both implementations share. Check 3 finds a known route that lost its sandbox. The lint of D4 finds a route that nobody listed.
 
-Checks 2 and 3 need user namespaces, so they do not run in the build container. The canary harness exists before the first route changes, and each route adds its case. CI runs check 3 on the runner itself after it enables user namespaces. The owner runs check 2 on the desktop and on the Steam Deck before a release. A release needs all three.
+Checks 2 and 3 need user namespaces, so they run in the VM of D15 and not in the build container. The canary harness exists before the first route changes, and each route adds its case. CI runs check 3 on the runner itself after it enables user namespaces. The owner runs check 2 on the desktop and on the Steam Deck before a release. A release needs all three.
 
 ### D4. One start function, enforced on the sink
 
@@ -221,7 +221,7 @@ Alternatives: separate copies of the game data, or shared data with a lock in bo
 
 ### D15. Build environment
 
-`tools/dev/Containerfile` holds the Ubuntu 24.04 packages of upstream's CI, FFmpeg from its pinned source and Rust 1.100.1. `tools/dev/run.sh` runs a command in it. The selftest is built there and runs on the host, because nested user namespaces do not work in this container.
+`tools/dev/Containerfile` holds the Ubuntu 24.04 packages of upstream's CI, FFmpeg from its pinned source and Rust 1.100.1. `tools/dev/run.sh` runs a command in it. Nested user namespaces do not work in this container, so live tests of the sandbox run in a throwaway Fedora VM: `tools/dev/vm.sh`. QEMU runs as the user, without a bridge or an open port, and discards the disk changes of each run. The selftest refuses to run outside a VM unless `HYDRA_SELFTEST_ON_HOST=1` is set, because its negative controls can disturb a real network. The owner runs it on real hardware at acceptance.
 
 ### D16. The FuckingFast page in its own binary
 
