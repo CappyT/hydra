@@ -206,3 +206,33 @@ it("rejects a game location symlink that resolves into a hidden home path", () =
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("rejects the folder of the launcher and the desktop folder", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sandbox-paths-"));
+  const before = process.env.APPIMAGE;
+  try {
+    const home = path.join(root, "home");
+    const data = path.join(home, ".config/hydra");
+    for (const dir of [data, "Apps/Foo", "Desktop", "Scrivania/Foo"])
+      fs.mkdirSync(path.resolve(home, dir), { recursive: true });
+    fs.writeFileSync(path.join(home, "Apps/hydra.AppImage"), "");
+    fs.writeFileSync(
+      path.join(home, ".config/user-dirs.dirs"),
+      '# xdg\nXDG_DESKTOP_DIR="$HOME/Scrivania"\n'
+    );
+    process.env.APPIMAGE = path.join(home, "Apps/hydra.AppImage");
+    for (const bad of ["Apps", "Desktop", "Scrivania"])
+      assert.throws(
+        () => assertSafeSandboxPath(path.join(home, bad), home, data),
+        bad
+      );
+    for (const good of ["Apps/Foo", "Scrivania/Foo"])
+      assert.doesNotThrow(() =>
+        assertSafeSandboxPath(path.join(home, good), home, data)
+      );
+  } finally {
+    if (before === undefined) delete process.env.APPIMAGE;
+    else process.env.APPIMAGE = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

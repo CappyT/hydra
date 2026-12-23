@@ -50,6 +50,34 @@ const HIDDEN_HOME_GAME_DIRS = [
   ".var/app/com.valvesoftware.Steam/data/Steam/steamapps",
 ];
 
+/** The desktop folder: its usual name and the one that the user set. */
+const desktopFolders = (home: string): string[] => {
+  let settings = "";
+  try {
+    settings = fs.readFileSync(
+      path.join(home, ".config/user-dirs.dirs"),
+      "utf8"
+    );
+  } catch {
+    // no such file: the usual name is enough
+  }
+  const own = /^\s*XDG_DESKTOP_DIR="?(.*?)"?\s*$/m.exec(settings)?.[1];
+  return [
+    path.join(home, "Desktop"),
+    ...(own ? [own.replace(/^\$HOME(?=\/|$)/, home)] : []),
+  ].filter((folder) => path.isAbsolute(folder));
+};
+
+/** The files that start the launcher the next time. */
+const launcherFiles = (): string[] =>
+  [process.env.APPIMAGE, process.execPath].flatMap((file) => {
+    try {
+      return file ? [fs.realpathSync(file)] : [];
+    } catch {
+      return [];
+    }
+  });
+
 /** Reject broad mounts and credential/tool roots, including symlink aliases. */
 export const assertSafeSandboxPath = (
   target: string,
@@ -95,10 +123,16 @@ export const assertSafeSandboxPath = (
     canonical("/tmp"),
     ...systemTrees,
     run,
+    // shortcuts are here, and a click starts them without the sandbox
+    ...desktopFolders(hostHome).map(canonical),
   ];
   if (roots.some((root) => within(candidate, root)))
     throw new SandboxUnavailableError(
       `Sandbox refuses broad host directory: ${target}`
+    );
+  if (launcherFiles().some((file) => within(candidate, file)))
+    throw new SandboxUnavailableError(
+      `Hydra itself is in this folder, and a game could replace it. Move the game to a folder of its own: ${target}`
     );
   const secrets = [
     ".ssh",
