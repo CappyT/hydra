@@ -8,10 +8,12 @@ publish.workspace = true
 
 [dependencies]
 log.workspace = true
+[target.'cfg(target_os = "linux")'.dependencies]
+hydra-sandbox = { path = "../hydra-sandbox" }
+
+# Linux has it in hydra-helper
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 # src/in_place_extraction.rs. The `rar` feature compiles UnRAR's C++ source,
 # which is under its own license (LICENSE-UNRAR, in this folder): free for
 # extracting RAR archives, not for building a RAR compressor.
 hatchzip-core = { version = "=0.1.8", features = ["rar"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-hydra-sandbox = { path = "../hydra-sandbox" }

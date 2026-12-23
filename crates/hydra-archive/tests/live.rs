@@ -87,6 +87,37 @@ fn archives_are_made_listed_and_read() {
     assert!(capture(&args, &archive, 3, None).is_err());
 }
 
+#[test]
+fn in_place_extraction_uses_up_the_archive() {
+    let Some(dir) = setup("in-place") else { return };
+    let (make, own) = (dir.0.join("make"), dir.0.join("download"));
+    std::fs::create_dir(&own).unwrap();
+    std::fs::write(make.join("game.bin"), vec![7; 3 << 20]).unwrap();
+    pack(&own.join("game.zip"), &make);
+    symlink(dir.0.join("victim"), own.join("planted")).unwrap();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let request = hydra_archive::Request {
+        file: &own.join("game.zip"),
+        output: &own.join("game"),
+        in_place: true,
+        resume: false,
+        in_place_enabled: true,
+    };
+    let done = hydra_archive::extract_archive(
+        request,
+        &|| steps.borrow_mut().push("start"),
+        &|| steps.borrow_mut().push("forget"),
+        &|_| {},
+    );
+    assert_eq!(done, Ok(true));
+    assert_eq!(*steps.borrow(), ["start"], "7-Zip did the work instead");
+    let size = own.join("game/game.bin").metadata().unwrap().len();
+    assert_eq!(size, 3 << 20);
+    let left = own.join("game.zip").metadata().map_or(0, |meta| meta.len());
+    assert!(left < 1 << 10, "the archive still has {left} bytes");
+    assert!(!own.join("planted").is_symlink());
+}
+
 /// Puts a program in the place of 7-Zip and gives the old one back at the end.
 struct Replaced(PathBuf);
 
@@ -113,7 +144,7 @@ fn a_listing_is_bounded() {
     std::fs::write(&archive, "").unwrap();
     for (script, reason, seconds) in [
         ("exec yes 'Path = x'", "limit", 20),
-        ("exec sleep 300", "in time", 40),
+        ("exec sleep 300", "in time", 20),
     ] {
         let _tool = Replaced::new(script);
         let start = Instant::now();

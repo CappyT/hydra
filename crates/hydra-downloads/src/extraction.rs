@@ -214,6 +214,15 @@ impl Extraction {
         self.last_value.set(0.0);
     }
 
+    /// In place, the extractor can write the folder of the archive. That must be
+    /// the folder of this download, not the one that holds the other games.
+    fn has_own_folder(&self, file: &Path) -> bool {
+        let download = self.download();
+        let base = download.and_then(|download| text(&download, "downloadPath"));
+        base.zip(file.parent())
+            .is_some_and(|(base, folder)| folder != Path::new(&base) && folder.starts_with(&base))
+    }
+
     fn extract_one(
         &self,
         file: &Path,
@@ -222,6 +231,7 @@ impl Extraction {
         resume: bool,
         on_progress: &dyn Fn(f64),
     ) -> Result<bool, String> {
+        let in_place = in_place && self.has_own_folder(file);
         let enabled = in_place && !resume && self.in_place_enabled();
         hydra_archive::extract_archive(
             hydra_archive::Request {
