@@ -1,0 +1,22 @@
+#!/bin/sh
+# Steam's gaming mode preloads gameoverlayrenderer.so into each program that it
+# starts. The overlay is for games and can crash the launcher at its start, so
+# this start removes it and keeps every other preload (mangohud).
+if [ -n "${LD_PRELOAD+x}" ]; then
+  kept=$(
+    printf '%s\n' "$LD_PRELOAD" | tr ': ' '\n\n' | while IFS= read -r entry; do
+      case "$entry" in
+        '' | *gameoverlayrenderer*) ;;
+        *) printf '%s ' "$entry" ;;
+      esac
+    done
+  )
+  kept=${kept% }
+  if [ -n "$kept" ]; then
+    export LD_PRELOAD="$kept"
+  else
+    unset LD_PRELOAD
+  fi
+  unset kept
+fi
+exec "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/usr/bin/hydra" "$@"

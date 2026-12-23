@@ -348,6 +348,7 @@ if want appimage; then
       --library "$APPDIR/usr/lib/libhydra_torrent_bridge.so" \
       --desktop-file "$APPDIR/usr/share/applications/hydra-neo.desktop" \
       --icon-file "$APPDIR/usr/share/icons/hicolor/256x256/apps/hydra-neo.png" \
+      --custom-apprun "$REPO/packaging/linux/AppRun" \
       "${args[@]}" \
       --output appimage
   )
