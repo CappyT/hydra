@@ -28,11 +28,13 @@ Hydra executable.
   packages: epic/), derived from umu-database: GPL-3.0-only. Hydra reads it
   at run time. Text and notice beside it: UMU-DATABASE-LICENSE and
   UMU-DATABASE-NOTICE.md.
-- 7-Zip (binaries/7z.exe and 7z.dll: 26.06; 7zzs and 7zz: 24.09):
+- 7-Zip (binaries/7z.exe and 7z.dll: 26.06; 7zzs: 26.02; 7zz: 24.09):
   LGPL-2.1-or-later with the unRAR license restriction, and BSD-3-Clause and
   BSD-2-Clause parts. Text: binaries/7-Zip-License-<version>.txt,
   7-Zip-NOTICE.txt and LGPL-2.1.txt (packages: licenses/7-Zip-License.txt,
   7-Zip-NOTICE.txt and LGPL-2.1.txt).
+- ludusavi 0.29.0 (Linux packages): MIT. Text: resources/ludusavi/LICENSE
+  (packages: licenses/ludusavi/).
 - UnRAR, compiled into the executable through hatchzip-core's "rar" feature
   (crates/hydra-archive): the UnRAR license. Text:
   crates/hydra-archive/LICENSE-UNRAR (packages: licenses/LICENSE-UNRAR).
@@ -42,11 +44,12 @@ Hydra executable.
   (licenses/<port>-copyright.txt). Linux: FFmpeg 8.0.1 under
   LGPL-2.1-or-later, built by tools/package/build-ffmpeg-linux.sh
   (licenses/FFmpeg-NOTICE.txt and FFmpeg-LGPL-2.1.txt).
-- The torrent bridge's libraries (crates/hydra-torrent/bridge/prebuilt/):
+- The torrent bridge's libraries (crates/hydra-torrent/bridge/):
   libtorrent (BSD-3-Clause, with some files under the other terms listed
   there), usrsctp (BSD-3-Clause), Boost (BSL-1.0), OpenSSL (Apache-2.0),
   libdatachannel and libjuice (MPL-2.0), nlohmann-json and plog (MIT). Text:
-  prebuilt/<platform>/THIRD_PARTY_NOTICES.txt (packages:
+  prebuilt/<platform>/THIRD_PARTY_NOTICES.txt, on Linux
+  build/x64-linux/THIRD_PARTY_NOTICES.txt (packages:
   licenses/torrent-bridge-THIRD_PARTY_NOTICES.txt).
 - The Noto Sans and Space Grotesk fonts, embedded in the executable
   (crates/hydra-gpui/assets/fonts/): SIL Open Font License 1.1. Text: OFL.txt

@@ -43,6 +43,10 @@
 # Usage: tools/package/package-linux.sh [--out <dir>] [--target <dir>]
 #          [--skip-build] [--skip-vulkan-layer] [--skip-legendary] [--debug] [--formats appimage,deb]
 #          [--deb-level <0-9>] [--licenses-html <path>]
+#   Run tools/package/build-torrent-bridge.sh first.
+#   HYDRA_APPIMAGE_NAME sets the file name. linuxdeploy's appimage plugin reads
+#   LDAI_UPDATE_INFORMATION and LDAI_RUNTIME_FILE. Without the second it
+#   downloads the newest AppImage runtime, which is not pinned.
 #   --debug packages target/debug/hydra (build or not): for checking the
 #   packaging itself, never for sharing.
 set -euo pipefail
@@ -159,8 +163,11 @@ BIN="$TARGET/$PROFILE/hydra"
 [ -x "$BIN" ] || { echo "no $PROFILE build at $BIN" >&2; exit 1; }
 
 LAYER="$TARGET/$LAYER_TARGET/$PROFILE/libhydra_overlay_vulkan.so"
-[ -f "$LAYER" ] || { echo "no overlay Vulkan layer at $LAYER" >&2; exit 1; }
-bash "$HERE/check-glibc.sh" "$LAYER" "$LAYER_GLIBC"
+# The fork ships no overlay: --skip-vulkan-layer leaves the layer out.
+if [ "$SKIP_VULKAN_LAYER" = 0 ]; then
+  [ -f "$LAYER" ] || { echo "no overlay Vulkan layer at $LAYER" >&2; exit 1; }
+  bash "$HERE/check-glibc.sh" "$LAYER" "$LAYER_GLIBC"
+fi
 
 # the app's version: root VERSION file
 VERSION=$(tr -d '[:space:]' < "$REPO/VERSION")
@@ -175,26 +182,33 @@ mkdir -p "$WORK"
 PAYLOAD="$WORK/payload"
 mkdir -p "$PAYLOAD"
 cp "$BIN" "$PAYLOAD/hydra"
-cp "$REPO/crates/hydra-torrent/bridge/prebuilt/x64-linux/lib/libhydra_torrent_bridge.so" "$PAYLOAD/"
-cp "$LAYER" "$PAYLOAD/"
+BRIDGE="$REPO/crates/hydra-torrent/bridge/build/x64-linux"
+cp "$BRIDGE/lib/libhydra_torrent_bridge.so" "$PAYLOAD/"
+[ "$SKIP_VULKAN_LAYER" = 1 ] || cp "$LAYER" "$PAYLOAD/"
 # umu-run and 7zzs are found beside the executable first
+bash "$REPO/tools/fetch-binaries.sh"
 cp "$REPO/binaries/umu/umu-run" "$REPO/binaries/7zzs" "$PAYLOAD/"
+# in a folder of its own: linuxdeploy rewrites the ELF files of usr/bin itself
+mkdir -p "$PAYLOAD/ludusavi"
+cp "$REPO/binaries/ludusavi/ludusavi" "$PAYLOAD/ludusavi/"
 # Hydra's license and notice (Apache 2.0, sections 4(a) and 4(d))
 cp "$REPO/LICENSE" "$REPO/NOTICE" "$PAYLOAD/"
 mkdir -p "$PAYLOAD/licenses" "$PAYLOAD/lib"
 cp "$FFMPEG_PREFIX"/licenses/* "$PAYLOAD/licenses/"
 # The other third-party license texts, beside FFmpeg's (NOTICE lists them).
 # Legendary's are in legendary/ below.
-# 7-Zip (7zzs is 24.09), and the LGPL text its license points to
-cp "$REPO/binaries/7-Zip-License-24.09.txt" "$PAYLOAD/licenses/7-Zip-License.txt"
+# 7-Zip (7zzs is 26.02), and the LGPL text its license points to
+cp "$REPO/binaries/7-Zip-License-26.06.txt" "$PAYLOAD/licenses/7-Zip-License.txt"
 cp "$REPO/binaries/7-Zip-NOTICE.txt" "$REPO/binaries/LGPL-2.1.txt" "$PAYLOAD/licenses/"
 # umu-run (GPL 3) and the libraries in its zipapp
 mkdir -p "$PAYLOAD/licenses/umu"
 cp "$REPO/resources/umu/LICENSE" "$REPO/resources/umu/NOTICE.md" "$PAYLOAD/licenses/umu/"
+mkdir -p "$PAYLOAD/licenses/ludusavi"
+cp "$REPO/resources/ludusavi/LICENSE" "$PAYLOAD/licenses/ludusavi/"
 # UnRAR, compiled into the executable (hydra-archive's rar feature)
 cp "$REPO/crates/hydra-archive/LICENSE-UNRAR" "$PAYLOAD/licenses/"
 # the torrent bridge's libraries
-cp "$REPO/crates/hydra-torrent/bridge/prebuilt/x64-linux/THIRD_PARTY_NOTICES.txt" \
+cp "$BRIDGE/THIRD_PARTY_NOTICES.txt" \
   "$PAYLOAD/licenses/torrent-bridge-THIRD_PARTY_NOTICES.txt"
 # the fonts embedded in the executable (SIL Open Font License)
 cp "$REPO/crates/hydra-gpui/assets/fonts/OFL.txt" "$PAYLOAD/licenses/OFL-NotoSans.txt"
@@ -221,7 +235,7 @@ cp "$REPO/crates/hydra-epic/data/epic-umu-map.json" "$REPO/crates/hydra-epic/dat
 for lib in "${ffmpeg_libs[@]}"; do
   cp -a "$FFMPEG_PREFIX"/lib/lib"$lib".so.* "$PAYLOAD/lib/"
 done
-executables=(hydra umu-run 7zzs)
+executables=(hydra umu-run 7zzs ludusavi/ludusavi)
 # Legendary and the Epic prerequisite runner, in legendary/ and epic/ beside
 # the executable, where Hydra looks for them
 if [ "$SKIP_LEGENDARY" = 0 ]; then
@@ -310,7 +324,7 @@ if want appimage; then
   for pattern in "${EXCLUDES[@]}"; do args+=(--exclude-library "$pattern"); done
 
   # no FUSE needed (containers, CI): AppImages extract themselves and run
-  OUTPUT="$NAME-x86_64.AppImage"
+  OUTPUT="${HYDRA_APPIMAGE_NAME:-$NAME-x86_64.AppImage}"
   # linuxdeploy only looks at usr/bin's own files (not legendary/)
   (
     cd "$WORK"
@@ -329,6 +343,8 @@ if want appimage; then
   # scan only usr/lib for libraries newly bundled by linuxdeploy ($PAYLOAD in usr/bin was already checked above)
   python3 -I "$HERE/check-package.py" "$APPDIR/usr/lib" "$HOME_DIR"
   mv "$WORK/$OUTPUT" "$OUT/"
+  # with LDAI_UPDATE_INFORMATION
+  [ ! -f "$WORK/$OUTPUT.zsync" ] || mv "$WORK/$OUTPUT.zsync" "$OUT/"
   results+=("$OUT/$OUTPUT ($(du -m "$OUT/$OUTPUT" | cut -f1) MB, $(ls "$APPDIR/usr/lib" | wc -l) bundled libraries)")
 fi
 
