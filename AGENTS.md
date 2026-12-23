@@ -7,9 +7,10 @@ deep operational detail lives in [docs/FORK.md](docs/FORK.md).
 
 A **personal, Linux-only fork** of [hydralauncher/hydra](https://github.com/hydralauncher/hydra)
 (Electron game launcher). Upstream replaced the Electron app with Hydra 5, a
-native Rust/GPUI app, in v5.0. The fork stays on Electron and maintains that
-code base itself, from upstream's last Electron state (see "Upstream status
-and releases" below). This fork layers on top, in priority order:
+native Rust/GPUI app, in v5.0. The fork's Hydra 5 line is on branch `main`.
+This branch, `electron`, maintains the Electron code base from upstream's last
+Electron state (see "Upstream status and releases" below). This fork layers on
+top, in priority order:
 
 1. **Sandboxing of launched games** (bubblewrap) — the owner runs untrusted
    Windows games via Wine/Proton and treats every game binary as hostile.
@@ -65,7 +66,7 @@ Target hardware: Fedora desktop (AMD/Wayland/GNOME) and a Steam Deck
 
 ## What the fork has implemented
 
-All of this is on `main` and shipped; docs/FORK.md has the operational detail.
+All of this is on `electron` and shipped; docs/FORK.md has the operational detail.
 
 - **bwrap sandbox** per game: isolated home per game
   (`<userData>/sandbox-homes/`), env-var scrub allowlist (no host secrets leak
@@ -150,7 +151,7 @@ All of this is on `main` and shipped; docs/FORK.md has the operational detail.
   environment rejects chained/multi-line commit commands).
 - Commits: conventional-commits, entirely lowercase, subject line only,
   in English, atomic. No co-author trailers.
-- Work directly on `main` (single-owner fork). Use a detached worktree only
+- Work directly on `electron` (single-owner fork). Use a detached worktree only
   for isolated local AppImage builds (recipe in docs/FORK.md; never symlink
   extraResources — electron-builder packages dangling symlinks).
 - The committed `.env` is intentional (public endpoints, no secrets).
@@ -159,18 +160,19 @@ All of this is on `main` and shipped; docs/FORK.md has the operational detail.
 
 Upstream replaced the Electron app with Hydra 5, a native Rust/GPUI app, in
 commit `d8f48f2e6` (tags `v5.0.1` and later; the license also changed from MIT
-to Apache-2.0 with the Commons Clause). The fork stays on Electron. It merged
-`d8f48f2e6~1`, the last Electron state of upstream `main`. A port to Hydra 5
-is an open evaluation: docs/FORK.md, section "Hydra 5", records the facts.
+to Apache-2.0 with the Commons Clause). This branch merged `d8f48f2e6~1`, the
+last Electron state of upstream `main`. The fork's port to Hydra 5 is on branch
+`main` and has its own history.
 
-- **Never merge `upstream/main` or a `v5.x` tag**: the merge deletes `src/`.
+- **Never merge `main`, `upstream/main` or a `v5.x` tag**: the merge deletes
+  `src/`.
 - **Do not merge the `release/v4.4.x` branches.** Upstream adds there the
   neo-migration screen, which takes over the launcher at every start and
   installs Hydra 5, and a Hydra Recap banner.
 - An upstream Electron fix that lands later on a `release/v4.4.x` branch
   comes in with `git cherry-pick -x <sha>`, after the screening below. Find
   candidates with `git fetch upstream` and
-  `git log --oneline --no-merges main..upstream/release/v4.4.3`; the list
+  `git log --oneline --no-merges electron..upstream/release/v4.4.3`; the list
   keeps the skipped neo-migration and Recap commits.
 
 **Release policy.** The fork releases its own patch versions above the last
@@ -188,7 +190,7 @@ Screening for each upstream commit that comes in:
    `showHydraCloudModal`, new upsell strings. *New* logged-in functionality →
    stop and discuss with the owner before proceeding. Existing-feature fixes
    and inert (auth-guarded) additions can proceed, but any new upsell UI
-   must be gated behind `ACCOUNTLESS` in a follow-up commit on `main`.
+   must be gated behind `ACCOUNTLESS` in a follow-up commit on `electron`.
    Also diff the `Feature` enums (`src/renderer/src/hooks/use-feature.ts`,
    `src/big-picture/src/hooks/use-feature.hook.ts`) and read the live
    `GET /features` response: a flag the API serves as on ships the feature
@@ -228,10 +230,12 @@ Release procedure:
 1. Bump the version in `package.json` (`chore: bump version to X.Y.Z`).
 2. Run the gates (typecheck, lint, test). Verify that `ACCOUNTLESS`
    branches still compile and behave in every file that changed.
-3. Push `main`, then cut the release:
-   `git push origin main:release/X.Y.Z` → CI builds a **draft** release
+3. Push `electron`, then cut the release:
+   `git push origin electron:release/X.Y.Z` → CI builds a **draft** release
    tagged `vX.Y.Z` with AppImage + `latest-linux.yml` + blockmap.
-4. Publish: `gh release edit vX.Y.Z -R CappyT/hydra --draft=false --latest`.
+4. Publish: `gh release edit vX.Y.Z -R CappyT/hydra --draft=false --latest=false`.
+   The latest release is the Hydra 5 line. With `--latest`, the updaters would
+   offer the Electron version again.
    To replace a bad release: `gh release delete vX.Y.Z --yes` +
    `git push origin :refs/tags/vX.Y.Z`, fast-forward the `release/X.Y.Z`
    branch, let CI rebuild.

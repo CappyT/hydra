@@ -3,8 +3,9 @@
 ## What this fork is
 
 This is a personal, Linux-only fork of [hydralauncher/hydra](https://github.com/hydralauncher/hydra).
-Upstream replaced the Electron app with Hydra 5, a native Rust/GPUI app, in v5.0. The fork
-stays on Electron and maintains it from upstream's last Electron state. It layers
+Upstream replaced the Electron app with Hydra 5, a native Rust/GPUI app, in v5.0. The fork's
+Hydra 5 line is on branch `main`. This branch, `electron`, maintains the Electron app from
+upstream's last Electron state. It layers
 Linux-focused changes (sandboxing, local saves/achievements, de-accounting) on top. The
 release policy is in AGENTS.md, section "Upstream status and releases".
 
@@ -27,13 +28,13 @@ To keep cherry-picks of upstream Electron fixes cheap, divergence follows a few 
 
 ## Upstream fixes
 
-Never merge `upstream/main` or a `v5.x` tag: Hydra 5 deletes `src/`. Never merge the
+Never merge `main`, `upstream/main` or a `v5.x` tag: Hydra 5 deletes `src/`. Never merge the
 `release/v4.4.x` branches: they carry the neo-migration screen, which takes over the
 launcher and installs Hydra 5. An upstream Electron fix comes in as a cherry-pick:
 
 ```bash
 git fetch upstream
-git log --oneline --no-merges main..upstream/release/v4.4.3
+git log --oneline --no-merges electron..upstream/release/v4.4.3
 git cherry-pick -x <sha>
 ```
 
@@ -64,7 +65,7 @@ git remote add upstream https://github.com/hydralauncher/hydra.git
 
 The fork's CI is kept lean for fast release turnaround:
 
-- **`build.yml`** — a single build-smoke job on PRs and `main` pushes (the upstream
+- **`build.yml`** — a single build-smoke job on PRs and `electron` pushes (the upstream
   second `build-production` job was removed; release artifacts come from `release.yml`).
 - **`release.yml`** — triggered by pushing a `release/**` branch; builds the AppImage,
   embeds the standard AppImage update information (`gh-releases-zsync|CappyT|hydra|latest|…`
@@ -73,7 +74,8 @@ The fork's CI is kept lean for fast release turnaround:
   lets Gear Lever / AppImageUpdate discover updates) and a `.zsync` file, derives the tag
   `v<package.json version>`, and creates a **draft** release with the
   AppImage + `latest-linux.yml` + `.zsync` (all needed for auto-update). Publish the draft
-  manually, or via `gh release edit v<version> --draft=false --latest`.
+  manually, or via `gh release edit v<version> --draft=false --latest=false`: the latest release
+  is the Hydra 5 line.
 
 Both workflows build the native addon during `yarn install` (postinstall runs
 `build:native`). The addon includes the torrent engine: a Rust wrapper around a C++
@@ -83,7 +85,7 @@ source at a pinned baseline (`native/torrent-bridge/vcpkg.json`), so the jobs in
 cache the vcpkg binary packages per runner image. For a local build on Fedora, install
 `gcc-c++ cmake ninja-build autoconf automake libtool perl`.
 
-To cut a release: `git push origin main:release/<version>` (fast-forward), let the workflow
+To cut a release: `git push origin electron:release/<version>` (fast-forward), let the workflow
 build the draft, then publish it. To replace a bad release, delete the release + tag first
 (`gh release delete v<version> --yes`; `git push origin :refs/tags/v<version>`).
 
@@ -97,30 +99,6 @@ yarn lint
 
 Resolve conflicts favoring **upstream for product code and dependencies**, and **the fork for
 CI, packaging, and platform-gating**. Commit only once typecheck and lint are green.
-
-## Hydra 5
-
-A port of the fork to Hydra 5 is an open evaluation. The facts, measured on `v5.0.2`:
-
-- **Code base.** A desktop app in Rust with GPUI (`crates/`) and a web app (`web/`). Upstream
-  imported it as one commit, `d8f48f2e6`. `src/` does not exist there.
-- **License.** Apache-2.0 with the Commons Clause, where the Electron code was MIT. The
-  clause forbids selling the software or a service whose value comes from it.
-- **Linux.** Games launch through umu-run (`crates/hydra-launch/src/umu.rs`). Upstream
-  ships an AUR `PKGBUILD` (`packaging/aur/`).
-- **No sandbox.** The crates have no bwrap, seccomp or namespace code. Every protection of
-  the fork (bwrap, seccomp, pasta, egress policy, permissions, extraction sandbox) is new
-  Rust code in a port.
-- **Code inside the game process.** The overlay injector loads a hook library into the
-  running game (`crates/hydra-launch/src/overlay/injector.rs`), and the achievement hook
-  ships a Wine helper (`crates/hydra-achievement-hook`). A port must audit both against the
-  sandbox, or keep them off.
-- **Saves.** `crates/hydra-cloud-save` is Hydra Cloud and reads Ludusavi manifest rules. The
-  fork's local save sync is new code in a port.
-- **Size of the fork.** The fork adds ~27k lines in 333 files under `src/` over upstream's
-  last Electron `main`.
-
-A port starts as an OpenSpec change, not as a merge.
 
 ## Environment configuration
 
