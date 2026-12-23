@@ -60,6 +60,19 @@ done
 [ "$_ready" = 1 ] || _fail_closed "pasta failed to configure the isolated network"
 kill -0 "$_pasta_pid" 2>/dev/null || _fail_closed "pasta exited during setup"
 
+# The interface exists before its route, and a program that starts between the
+# two has no network. The policy below does not depend on the route, so a route
+# that never comes is no reason to refuse.
+_default_route='^[^[:space:]]+[[:space:]]+00000000[[:space:]]+([^[:space:]]+[[:space:]]+){5}00000000[[:space:]]'
+if /usr/bin/grep -qE "$_default_route" /proc/net/route; then
+  for ((i = 0; i < 100; i++)); do
+    kill -0 "$_pasta_pid" 2>/dev/null || _fail_closed "pasta exited during setup"
+    /usr/bin/nsenter --net="$_netns" -- /usr/bin/cat /proc/net/route 2>/dev/null \
+      | /usr/bin/grep -qE "$_default_route" && break
+    /usr/bin/sleep 0.05
+  done
+fi
+
 # With a control socket (fd 4) the launcher loads the nft ruleset from outside:
 # seccomp denies NETLINK_NETFILTER in here. A planned nft policy has no fallback
 # to ip rules, because a socket bound to an interface bypasses them.

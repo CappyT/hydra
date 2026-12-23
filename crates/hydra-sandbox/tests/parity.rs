@@ -350,7 +350,10 @@ fn network_wrapper_differs_only_in_the_status_channel() {
             .map(str::to_string)
             .collect()
     };
-    assert_eq!(code(NETWORK_SCRIPT), code(&reference));
+    // EXCEPTION route: the wrapper waits for the default route too.
+    let (before, rest) = NETWORK_SCRIPT.split_once("_default_route=").unwrap();
+    let (_, after) = rest.split_once("\nfi\n").unwrap();
+    assert_eq!(code(&format!("{before}{after}")), code(&reference));
 }
 
 #[test]
