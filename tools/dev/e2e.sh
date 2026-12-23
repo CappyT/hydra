@@ -17,7 +17,7 @@ if [ -z "${1:-}" ]; then
 fi
 work=$(mktemp -d target/e2e.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-cp target/debug/{hydra-sandbox-canary,examples/sample_profile} tools/dev/e2e/job.py "$work/"
+cp target/debug/{hydra-sandbox-canary,examples/sample_profile} tools/dev/e2e/{job,x11}.py "$work/"
 if [ -n "$appimage" ]; then
   # it brings every other program itself
   cp "$appimage" "$work/hydra"

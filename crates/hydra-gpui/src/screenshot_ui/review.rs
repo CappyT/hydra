@@ -590,7 +590,11 @@ pub fn render(
             Place::Top,
         )
     };
-    let upload_button = if uploading {
+    // without an account a screenshot can only be looked at and deleted
+    let accountless = hydra_core::fork::ACCOUNTLESS;
+    let upload_button = if accountless {
+        None
+    } else if uploading {
         Some(
             button(format!("review-upload-{id}"), ButtonTheme::Primary)
                 .disabled(true)
@@ -656,7 +660,7 @@ pub fn render(
                                 .child(format_date_time(s.captured_at)),
                         ),
                 )
-                .when(s.state != "uploaded", |d| {
+                .when(!accountless && s.state != "uploaded", |d| {
                     d.child(
                         div()
                             .self_start()
@@ -671,18 +675,20 @@ pub fn render(
                     )
                 }),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .children(title_field)
-                .child(description)
-                .child(visibility)
-                .children(quality)
-                .child(spoiler)
-                .children(comments),
-        )
+        .when(!accountless, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .children(title_field)
+                    .child(description)
+                    .child(visibility)
+                    .children(quality)
+                    .child(spoiler)
+                    .children(comments),
+            )
+        })
         .when(show_actions, |d| {
             d.child(
                 div()

@@ -21,6 +21,7 @@ use gpui::{
     Styled, Window, div, prelude::*, px,
 };
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_core::screenshots::{Draft, LocalScreenshot};
 
 use crate::app::tr;
@@ -38,7 +39,8 @@ const DRAFT_SAVE_MS: u64 = 400;
 
 /// The screenshot's state lets its review be edited.
 fn editable(s: &LocalScreenshot) -> bool {
-    matches!(s.state.as_str(), "local" | "failed")
+    // the form is for an upload
+    !ACCOUNTLESS && matches!(s.state.as_str(), "local" | "failed")
 }
 
 /// The focus ids of a screenshot's fields.
@@ -73,6 +75,9 @@ fn delete_id(client_id: &str) -> String {
 
 /// The sidebar's entry focus id: the stage's right target.
 pub fn entry_focus_id(s: &LocalScreenshot) -> Option<String> {
+    if ACCOUNTLESS {
+        return Some(delete_id(&s.client_id));
+    }
     if !editable(s) {
         return None;
     }
@@ -518,7 +523,7 @@ pub fn render(
     let undecided = s.state == "local";
     let can_retry = s.state == "failed"
         && hydra_core::screenshots::preferences::is_upload_retryable(s.last_error.as_deref());
-    let can_upload = undecided || can_retry;
+    let can_upload = !ACCOUNTLESS && (undecided || can_retry);
     let pending = STATE.with(|st| st.borrow().action.get(&client_id).copied());
     let busy = pending.is_some();
     let subscribed = crate::services::library_sync::has_active_subscription();
@@ -584,7 +589,7 @@ pub fn render(
                     )),
             )
             // the badge
-            .child(
+            .children((!ACCOUNTLESS).then(|| {
                 div()
                     .flex_none()
                     .self_start()
@@ -596,8 +601,8 @@ pub fn render(
                     .text_size(px(12.))
                     .line_height(theme::normal_line_height(12.))
                     .text_color(theme::text_secondary())
-                    .child(tr(status)),
-            );
+                    .child(tr(status))
+            }));
 
         let fields = has_form.then(|| {
             let after_spoiler = if comments_feature {
@@ -796,7 +801,7 @@ pub fn render(
             col
         });
 
-        let footer = has_form.then(|| {
+        let footer = (has_form || ACCOUNTLESS).then(|| {
             Group::horizontal(format!("local-screenshot-sidebar-actions:{client_id}")).scope(|| {
                 let upload_button = shows_upload.then(|| {
                     let shot = s.clone();
@@ -843,7 +848,14 @@ pub fn render(
                                 },
                             )
                             .with(FocusDirection::Right, block())
-                            .with(FocusDirection::Up, item(&last_field)),
+                            .with(
+                                FocusDirection::Up,
+                                if ACCOUNTLESS {
+                                    block()
+                                } else {
+                                    item(&last_field)
+                                },
+                            ),
                     )
                     .on_click({
                         let client_id = client_id.clone();

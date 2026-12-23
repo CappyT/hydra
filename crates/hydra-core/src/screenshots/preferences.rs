@@ -425,7 +425,8 @@ pub fn resolve(preferences: &Map<String, Value>) -> ScreenshotPreferences {
             .unwrap_or("PUBLIC")
             .to_string(),
         show_sensitive: flag(preferences, "showSensitiveScreenshots", false),
-        hide_community: flag(preferences, "hideCommunityScreenshots", false),
+        hide_community: crate::fork::ACCOUNTLESS
+            || flag(preferences, "hideCommunityScreenshots", false),
     }
 }
 

@@ -82,6 +82,9 @@ fn fetch(service: &Service) -> bool {
 
 /// Fetch the flag again (blocking; concurrent callers share one request).
 pub fn refresh(service: &Service) -> bool {
+    if hydra_core::fork::feature_is_local(FEATURE) {
+        return true;
+    }
     let started = Instant::now();
     let _guard = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
     // someone else refreshed while this call waited
@@ -96,6 +99,9 @@ pub fn refresh(service: &Service) -> bool {
 /// The cached value (refreshed in the background once stale), or a
 /// blocking first fetch.
 pub fn is_enabled(service: &Service) -> bool {
+    if hydra_core::fork::feature_is_local(FEATURE) {
+        return true;
+    }
     let cached = CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())

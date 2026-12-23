@@ -16,6 +16,7 @@ use gpui::{
 use hydra_bp_data::toast::{FallbackVisual, ToastOptions};
 use hydra_bp_nav::screen_actions::{ScreenActionDefinition, ScreenActions};
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_core::screenshots::preferences as sp;
 use serde_json::{Value, json};
 
@@ -301,7 +302,8 @@ pub fn render(width: f32, window: &mut Window) -> AnyElement {
     }
     folder_row.push(FOLDER_OPEN.into());
     let inactive = |id: &str| {
-        (settings_disabled && [HOTKEY, HOTKEY_RESET, DEFAULT_VISIBILITY].contains(&id))
+        (ACCOUNTLESS && [DEFAULT_VISIBILITY, HIDE_COMMUNITY].contains(&id))
+            || (settings_disabled && [HOTKEY, HOTKEY_RESET, DEFAULT_VISIBILITY].contains(&id))
             || (settings_disabled && [GAMEPAD_ENABLED, CAPTURE_SOUND, TOAST].contains(&id))
             || (combo_disabled
                 && (combo_row.iter().any(|c| c == id) || combo_actions.iter().any(|c| c == id)))
@@ -759,14 +761,15 @@ pub fn render(width: f32, window: &mut Window) -> AnyElement {
                 settings_disabled,
                 "screenshotToastEnabled",
             ))
-            .child(visibility)
-            .child(checkbox(
-                HIDE_COMMUNITY,
-                "screenshots_settings_hide_community",
-                p.hide_community,
-                false,
-                "hideCommunityScreenshots",
-            ))
+            .when(!ACCOUNTLESS, |content| {
+                content.child(visibility).child(checkbox(
+                    HIDE_COMMUNITY,
+                    "screenshots_settings_hide_community",
+                    p.hide_community,
+                    false,
+                    "hideCommunityScreenshots",
+                ))
+            })
             .child(folder_row)
             .into_any_element()
     });

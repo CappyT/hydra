@@ -939,31 +939,33 @@ impl SettingsPage {
                         cx,
                     )),
             )
-            .child(
-                group(t("screenshots_upload_group")).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .h(px(19.))
-                                .flex()
-                                .items_center()
-                                .text_color(hex(theme::BODY))
-                                .child(t("screenshots_default_visibility")),
-                        )
-                        .child(div().w(px(visibility_width)).child(visibility_select)),
-                ),
-            )
-            .child(group(t("screenshots_community_group")).child(check(
-                "screenshots-hide-community",
-                "hideCommunityScreenshots",
-                t("screenshots_hide_community"),
-                resolved.hide_community,
-                false,
-                cx,
-            )))
+            .when(!hydra_core::fork::ACCOUNTLESS, |page| {
+                page.child(
+                    group(t("screenshots_upload_group")).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .h(px(19.))
+                                    .flex()
+                                    .items_center()
+                                    .text_color(hex(theme::BODY))
+                                    .child(t("screenshots_default_visibility")),
+                            )
+                            .child(div().w(px(visibility_width)).child(visibility_select)),
+                    ),
+                )
+                .child(group(t("screenshots_community_group")).child(check(
+                    "screenshots-hide-community",
+                    "hideCommunityScreenshots",
+                    t("screenshots_hide_community"),
+                    resolved.hide_community,
+                    false,
+                    cx,
+                )))
+            })
             .child(group(t("screenshots_folder_group")).child(folder_row))
             .into_any_element()
     }

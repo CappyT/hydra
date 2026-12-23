@@ -545,6 +545,7 @@ impl Render for ScreenshotsModal {
                 (Tab::Community, t("community_screenshots_tab")),
             ]
             .into_iter()
+            .filter(|(id, _)| *id == Tab::Mine || !hydra_core::fork::ACCOUNTLESS)
             .map(|(id, label)| {
                 let active = id == tab;
                 let weak = weak.clone();

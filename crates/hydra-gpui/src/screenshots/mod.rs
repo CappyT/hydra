@@ -321,6 +321,9 @@ static FLUSHING: Mutex<()> = Mutex::new(());
 /// POST /screenshots/telemetry in batches of 50;
 /// a retryable failure puts the rest back for the next flush.
 fn flush_telemetry() {
+    if !hydra_core::fork::TELEMETRY {
+        return;
+    }
     if hydra_core::test_mode::skip("screenshot telemetry (POST /screenshots/telemetry)") {
         return;
     }

@@ -549,7 +549,7 @@ pub fn render(
     let viewport = window.viewport_size();
     let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
     let width = 1280f32.min(vw - 96.);
-    let has_community = state.community_shop != "custom";
+    let has_community = !hydra_core::fork::ACCOUNTLESS && state.community_shop != "custom";
     let blocked = super::my_screenshots::community_hidden() && !state.proceeded;
     let tab = if has_community { state.tab } else { Tab::Mine };
 

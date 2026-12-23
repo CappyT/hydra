@@ -33,6 +33,9 @@ fn cached() -> Vec<String> {
 
 /// Whether a flag is on (the cached flags until the request returns).
 pub fn enabled(name: &str) -> bool {
+    if hydra_core::fork::feature_is_local(name) {
+        return true;
+    }
     FEATURES.with(|f| {
         let mut f = f.borrow_mut();
         f.get_or_insert_with(cached).iter().any(|n| n == name)

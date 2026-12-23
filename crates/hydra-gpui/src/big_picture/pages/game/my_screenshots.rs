@@ -614,10 +614,11 @@ const PUBLISHED_WAIT_MS: f32 = 1500.;
 
 /// The user hides community screenshots.
 pub fn community_hidden() -> bool {
-    crate::app::preferences()
-        .get("hideCommunityScreenshots")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    hydra_core::fork::ACCOUNTLESS
+        || crate::app::preferences()
+            .get("hideCommunityScreenshots")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
 }
 
 /// My Screenshots, at navigation order 0.5 in the sidebar.
@@ -654,7 +655,7 @@ pub fn render(
     let partial = status == Status::Partial;
     let all = merged(local_items, mine_items);
     let items: Vec<Entry> = all.iter().take(COUNT).copied().collect();
-    let has_community = community_shop != "custom";
+    let has_community = !hydra_core::fork::ACCOUNTLESS && community_shop != "custom";
     let falls_back = has_community
         && !community_hidden()
         && mine_loaded

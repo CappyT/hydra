@@ -177,6 +177,9 @@ pub fn enqueue(
     client_id: &str,
     options: UploadOptions,
 ) -> Result<LocalScreenshot, String> {
+    if hydra_core::fork::ACCOUNTLESS {
+        return Err("user not logged in".into());
+    }
     let owner = service
         .owner_id()
         .filter(|_| service.api.is_logged_in())

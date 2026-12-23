@@ -5,7 +5,7 @@ a script with the canary. A second start hands a deep link to the first one. The
 game must run in the sandbox, its save must be backed up at its end, and a newer
 backup must be restored before the next start.
 """
-import glob, json, os, re, signal, socket, subprocess, sys, threading, time
+import glob, importlib.util, json, os, re, signal, socket, struct, subprocess, sys, threading, time
 
 home = os.environ["HOME"]
 here = os.getcwd()
@@ -81,6 +81,7 @@ mkdir -p "$save"
 cat "$save/slot" > seen 2>/dev/null
 echo "$1" > "$save/slot"
 ./canary > /dev/null
+python3 -I x11.py window-id 2> window-error &
 touch started
 sleep "$2"
 """
@@ -97,6 +98,7 @@ def profile(name, slot, seconds, storage=None, marker=None, saved=None):
         file.write(GAME)
     os.chmod(f"{folder}/run.sh", 0o755)
     subprocess.run(["cp", f"{here}/hydra-sandbox-canary", f"{folder}/canary"], check=True)
+    subprocess.run(["cp", f"{here}/x11.py", folder], check=True)
     if saved:
         path = f"{data}/sandbox-homes/steam_1/.local/share/Game"
         os.makedirs(path)
@@ -148,6 +150,29 @@ def judge(folder):
     check("HYDRA_SECRET_CANARY" not in report["environment"], "the game sees no secret of the launcher")
 
 
+def size(path):
+    """The width and the height of a JPEG file."""
+    data, at = open(path, "rb").read(), 2
+    while data[at + 1] not in (0xC0, 0xC2):
+        at += 2 + struct.unpack_from(">H", data, at + 2)[0]
+    return struct.unpack_from(">HH", data, at + 5)[::-1]
+
+
+def screenshot(folder):
+    """F10 over the window of the sandboxed game stores a local picture of it."""
+    spec = importlib.util.spec_from_file_location("x11", f"{here}/x11.py")
+    x11 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(x11)
+    if not wait("the window of the game", lambda: os.path.exists(f"{folder}/window-id") and open(f"{folder}/window-id").read(), 10):
+        return print(open(f"{folder}/window-error").read())
+    os.environ["DISPLAY"] = env["DISPLAY"]
+    x11.press_f10_in(int(open(f"{folder}/window-id").read()))
+    found = wait("a screenshot of the sandboxed game", lambda: glob.glob(f"{home}/Pictures/Hydra/**/*.jpeg", recursive=True), 15)
+    if found:
+        # the size of the window: the rest of the screen is not in the picture
+        check(size(found[0]) == (640, 400), f"the screenshot has only the window of the game {size(found[0])}")
+
+
 def run(name, slot, seconds, **options):
     data, folder = profile(name, slot, seconds, **options)
     app = launcher(data, "--hidden")
@@ -187,6 +212,7 @@ try:
     seen = open(f"{folder}/seen").read().strip()
     check(seen == "first", f"the newer backup is restored before the start (saw {seen!r})")
     judge(folder)
+    screenshot(folder)
 
     # the end of this session makes no backup, so the saves must stay marked
     def marked():
