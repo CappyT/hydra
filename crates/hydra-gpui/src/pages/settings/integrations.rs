@@ -99,8 +99,12 @@ fn update(cx: &mut App, f: impl FnOnce(&mut Integrations, &mut Context<Integrati
 /// The Integrations tab opened (the cards mount): fetch every status.
 pub fn refresh(cx: &mut App) {
     update(cx, |s, _| s.started = Instant::now());
-    steam::refresh_on_mount(cx);
-    epic::refresh(true, cx);
+    if !ACCOUNTLESS {
+        steam::refresh_on_mount(cx);
+    }
+    if hydra_core::fork::EPIC {
+        epic::refresh(true, cx);
+    }
     ra_refresh(false, false, cx);
 }
 
@@ -1023,12 +1027,17 @@ impl SettingsPage {
         let (cards, started, note_width, loading) = match entity(cx) {
             Some(e) => {
                 let s = e.read(cx);
+                let mut cards = Vec::new();
+                // Steam needs a Hydra account
+                if !ACCOUNTLESS {
+                    cards.push(steam::card(s, signed_in));
+                }
+                if hydra_core::fork::EPIC {
+                    cards.push(epic::card(s, signed_in));
+                }
+                cards.push(ra_card(s, local_features(signed_in)));
                 (
-                    vec![
-                        steam::card(s, signed_in),
-                        epic::card(s, signed_in),
-                        ra_card(s, local_features(signed_in)),
-                    ],
+                    cards,
                     s.started,
                     s.note_width.clone(),
                     s.ra.loading || steam::animating(s, signed_in) || epic::animating(s),

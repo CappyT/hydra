@@ -1151,7 +1151,7 @@ impl GamePage {
                             .into_any_element(),
                     );
                 }
-                if cfg!(any(windows, target_os = "linux")) {
+                if cfg!(any(windows, target_os = "linux")) && hydra_core::fork::OVERLAY {
                     sections.push(
                         div()
                             .flex()
@@ -1176,6 +1176,7 @@ impl GamePage {
                     );
                 }
                 if cfg!(any(windows, target_os = "linux"))
+                    && hydra_core::fork::ACHIEVEMENT_HOOK
                     && hydra_launch::achievement_hook::applies_to(&game)
                 {
                     sections.push(
