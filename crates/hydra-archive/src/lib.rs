@@ -7,6 +7,8 @@
 //! since part of it is gone: hatchzip finishes it.
 
 /// In-place extraction through hatchzip.
+#[cfg(target_os = "linux")]
+mod contained;
 mod in_place_extraction;
 pub mod seven_zip;
 
@@ -52,6 +54,17 @@ pub fn extract_archive(
             on_progress(p / 100.0)
         })
     };
+    // hatchzip parses the archive inside this process. It stays off until it
+    // runs in the sandbox.
+    if cfg!(target_os = "linux") {
+        if request.resume {
+            return Err(format!(
+                "{} was partly extracted in place and cannot be continued. Download it again.",
+                request.file.display()
+            ));
+        }
+        return seven_zip();
+    }
     let allow_fresh = request.in_place && !request.resume && request.in_place_enabled;
     if !request.resume && !allow_fresh {
         return seven_zip();

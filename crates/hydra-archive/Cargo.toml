@@ -12,3 +12,6 @@ log.workspace = true
 # which is under its own license (LICENSE-UNRAR, in this folder): free for
 # extracting RAR archives, not for building a RAR compressor.
 hatchzip-core = { version = "=0.1.8", features = ["rar"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+hydra-sandbox = { path = "../hydra-sandbox" }

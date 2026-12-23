@@ -1,0 +1,321 @@
+//! 7-Zip in the sandbox: no network, no home folder, the archive read-only and
+//! only the destination writable. Without the sandbox nothing runs.
+
+use std::ffi::OsString;
+use std::io::{self, PipeReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use hydra_sandbox::launch::{self, Output};
+use hydra_sandbox::links;
+use hydra_sandbox::profile::{Bind, Closed};
+use hydra_sandbox::registry::Running;
+
+use crate::seven_zip::{binary, failure_message, password_error};
+
+const LIST_MAX_BYTES: u64 = 8 << 20;
+const CAPTURE_LIMIT: Duration = Duration::from_secs(30);
+/// Text of 7-Zip that is kept for an error message.
+const MAX_TEXT: u64 = 64 << 10;
+
+fn absolute(path: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The archive and the files beside it with the same name up to the first dot:
+/// the other volumes of a set (`.7z.001`, `.part2.rar`, `.r00`). The rest of
+/// the folder stays out, because it can be a folder of the user.
+fn volumes(archive: &Path) -> Vec<Bind> {
+    let mut paths = vec![archive.to_path_buf()];
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(dot) = name.char_indices().skip(1).find(|(_, c)| *c == '.') {
+        let stem = &name[..=dot.0];
+        let folder = archive.parent().unwrap_or(Path::new("/"));
+        let entries = folder.read_dir().into_iter().flatten().flatten();
+        paths.extend(
+            entries
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(stem))
+                .map(|entry| entry.path())
+                .filter(|path| path != archive),
+        );
+    }
+    paths
+        .into_iter()
+        .map(|path| Bind {
+            path,
+            writable: false,
+        })
+        .collect()
+}
+
+struct Started {
+    running: Arc<Running>,
+    stdout: PipeReader,
+    stderr: std::thread::JoinHandle<String>,
+}
+
+fn start(args: Vec<OsString>, binds: Vec<Bind>, chdir: &Path) -> Result<Started, String> {
+    let program = binary();
+    let program = program
+        .canonicalize()
+        .map_err(|error| format!("7-Zip is missing at {}: {error}", program.display()))?;
+    let pipes = io::pipe().and_then(|out| Ok((out, io::pipe()?)));
+    let ((stdout, out), (mut errors, err)) = pipes.map_err(|error| error.to_string())?;
+    let running = launch::spawn_closed(
+        Closed {
+            payload: std::iter::once(program.into_os_string())
+                .chain(args)
+                .collect(),
+            binds,
+            chdir: chdir.to_path_buf(),
+        },
+        "7-zip".into(),
+        Output::Streams {
+            stdout: out.into(),
+            stderr: err.into(),
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let stderr = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = errors.by_ref().take(MAX_TEXT).read_to_end(&mut text);
+        // the rest is read too, so that 7-Zip never blocks on a full pipe
+        let _ = io::copy(&mut errors, &mut io::sink());
+        String::from_utf8_lossy(&text).into_owned()
+    });
+    Ok(Started {
+        running,
+        stdout,
+        stderr,
+    })
+}
+
+/// Ends the program when the caller returns early.
+struct EndOnDrop(Arc<Running>);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        self.0.kill();
+    }
+}
+
+/// Runs a command that only reads the archive, with a limit on time and output.
+/// `--` and the archive are added to `args`.
+pub fn capture(
+    args: &[&str],
+    archive: &Path,
+    max_bytes: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<u8>, String> {
+    let archive = absolute(archive)?;
+    let mut words: Vec<OsString> = args.iter().map(Into::into).collect();
+    words.extend(["--".into(), archive.clone().into_os_string()]);
+    let folder = archive.parent().unwrap_or(Path::new("/"));
+    let started = start(words, volumes(&archive), folder)?;
+    let _end = EndOnDrop(started.running.clone());
+
+    let stdout = started.stdout;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout
+            .take(max_bytes + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let deadline = Instant::now() + CAPTURE_LIMIT;
+    // The reader stops at the limit, and closes the pipe of an endless writer.
+    let code = loop {
+        if let Some(code) = started.running.wait_timeout(Duration::from_millis(20)) {
+            break code;
+        }
+        if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+            return Err("cancelled".into());
+        }
+        if Instant::now() > deadline {
+            return Err("7-Zip did not finish in time".into());
+        }
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| "the reader stopped".to_string())?
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > max_bytes {
+        return Err("7-Zip printed more than the limit".into());
+    }
+    match code {
+        0 => Ok(bytes),
+        code => {
+            let text = started.stderr.join().unwrap_or_default();
+            Err(failure_message(&archive, Some(code), &text))
+        }
+    }
+}
+
+/// Every entry's path (folders included), as 7-Zip lists them.
+pub fn list_files(archive: &Path) -> Result<Vec<String>, String> {
+    let args = ["l", "-slt", "-ba", "-spd", "-p"];
+    let bytes = capture(&args, archive, LIST_MAX_BYTES, None)?;
+    Ok(String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| line.strip_prefix("Path = "))
+        .map(str::to_string)
+        .collect())
+}
+
+/// Zips everything in `source`, recursive.
+pub fn create_zip(source: &Path, destination: &Path) -> Result<(), String> {
+    let (source, destination) = (absolute(source)?, absolute(destination)?);
+    let folder = destination.parent().unwrap_or(Path::new("/"));
+    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    let bind = |path: &Path, writable| Bind {
+        path: path.to_path_buf(),
+        writable,
+    };
+    let mut args: Vec<OsString> = vec!["a".into(), destination.clone().into()];
+    args.extend([".", "-y", "-r", "-spd"].map(OsString::from));
+    let mut started = start(
+        args,
+        vec![bind(folder, true), bind(&source, false)],
+        &source,
+    )?;
+    let _ = io::copy(&mut started.stdout, &mut io::sink());
+    match started.running.wait() {
+        0 => Ok(()),
+        _ => Err(format!(
+            "7-Zip could not create {}: {}",
+            destination.display(),
+            started.stderr.join().unwrap_or_default().trim()
+        )),
+    }
+}
+
+fn sweep(output: &Path) -> Result<(), String> {
+    links::remove_escaping(output)
+        .map(drop)
+        .map_err(|error| format!("cannot check the links in {}: {error}", output.display()))
+}
+
+/// Ok(true) when 7-Zip finished, Err after every password failed.
+/// `on_progress` gets the percentage (0..100). No link that leaves `output`
+/// exists before or after a step.
+pub fn extract(
+    file: &Path,
+    output: &Path,
+    passwords: &[String],
+    on_progress: &dyn Fn(f64),
+) -> Result<bool, String> {
+    let (file, output) = (absolute(file)?, absolute(output)?);
+    std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
+    let empty = [String::new()];
+    let attempts = if passwords.is_empty() {
+        &empty[..]
+    } else {
+        passwords
+    };
+    let mut failure = String::new();
+    for password in attempts {
+        sweep(&output)?;
+        let mut binds = volumes(&file);
+        binds.push(Bind {
+            path: output.clone(),
+            writable: true,
+        });
+        let mut args: Vec<OsString> = vec!["x".into(), file.clone().into()];
+        args.extend(["-o.", "-y", "-bsp1", "-bb3", "-spd"].map(OsString::from));
+        // 7-Zip asks for a password otherwise; an empty -p never asks
+        args.push(format!("-p{password}").into());
+        let mut started = start(args, binds, &output)?;
+        read_progress(&mut started.stdout, on_progress);
+        let code = started.running.wait();
+        sweep(&output)?;
+        if code == 0 {
+            log::info!("Successfully extracted {}", file.display());
+            return Ok(true);
+        }
+        let text = started.stderr.join().unwrap_or_default();
+        failure = failure_message(&file, Some(code), &text);
+        log::error!("{failure}");
+        if !password_error(&text) {
+            break;
+        }
+    }
+    Err(failure)
+}
+
+/// `-bsp1` prints "  42% 13 - path" between backspaces and carriage returns.
+fn read_progress(stdout: &mut impl Read, on_progress: &dyn Fn(f64)) {
+    let mut pending = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let read = match stdout.read(&mut buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => return,
+            Ok(read) => read,
+        };
+        for byte in &buffer[..read] {
+            if !matches!(byte, b'\r' | b'\n' | 8) {
+                // a line that is longer is a file name, not a percentage
+                if pending.len() < 64 {
+                    pending.push(*byte);
+                }
+                continue;
+            }
+            let percent = std::str::from_utf8(&pending)
+                .ok()
+                .and_then(|line| line.trim().split_once('%'))
+                .and_then(|(percent, _)| percent.trim().parse::<f64>().ok());
+            if let Some(percent) = percent {
+                on_progress(percent);
+            }
+            pending.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_volumes_of_a_set_are_bound() {
+        let dir = std::env::temp_dir().join(format!("hydra-volumes-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("game.d")).unwrap();
+        for name in [
+            "game.part1.rar",
+            "game.part2.rar",
+            "gamer.rar",
+            "notes.txt",
+            "single",
+        ] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        std::os::unix::fs::symlink("/etc/passwd", dir.join("game.r00")).unwrap();
+        let names = |archive: &str| {
+            let binds = volumes(&dir.join(archive));
+            assert!(binds.iter().all(|bind| !bind.writable));
+            let mut names: Vec<_> = binds
+                .iter()
+                .map(|bind| bind.path.file_name().unwrap().to_str().unwrap().to_string())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names("game.part1.rar"),
+            ["game.part1.rar", "game.part2.rar"]
+        );
+        assert_eq!(names("single"), ["single"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn progress_is_read_between_separators() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let mut output: &[u8] = b"  0%\x08\x08 42% 13 - a/50% off\r- file\n100%\r";
+        read_progress(&mut output, &|percent| seen.borrow_mut().push(percent));
+        assert_eq!(*seen.borrow(), [0.0, 42.0, 100.0]);
+    }
+}

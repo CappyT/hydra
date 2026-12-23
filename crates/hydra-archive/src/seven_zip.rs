@@ -2,8 +2,10 @@
 //! from the output folder with progress, yes to every prompt and no
 //! wildcards, trying each password.
 
+#[cfg(not(target_os = "linux"))]
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -35,14 +37,14 @@ pub fn binary() -> PathBuf {
 }
 
 /// Whether 7-Zip failed because of the password.
-fn password_error(output: &str) -> bool {
+pub(crate) fn password_error(output: &str) -> bool {
     let text = output.to_lowercase();
     text.contains("wrong password")
         || text.contains("can not open encrypted archive")
         || text.contains("data error in encrypted file")
 }
 
-fn failure_message(file: &Path, code: Option<i32>, stderr: &str) -> String {
+pub(crate) fn failure_message(file: &Path, code: Option<i32>, stderr: &str) -> String {
     const LIMIT: usize = 400;
     let reason = stderr
         .lines()
@@ -65,8 +67,12 @@ fn failure_message(file: &Path, code: Option<i32>, stderr: &str) -> String {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use crate::contained::{capture, create_zip, extract, list_files};
+
 /// Ok(true) when 7-Zip finished, Err after every password failed.
 /// `on_progress` gets the percentage (0..100).
+#[cfg(not(target_os = "linux"))]
 pub fn extract(
     file: &Path,
     output: &Path,
@@ -176,6 +182,7 @@ pub fn extract(
     Err(format!("Failed to extract file: {}", file.display()))
 }
 
+#[cfg(not(target_os = "linux"))]
 fn command() -> Command {
     let mut command = Command::new(binary());
     command
@@ -193,6 +200,7 @@ fn command() -> Command {
 
 /// Zips everything in `source`: run from `source`, recursive, yes to every
 /// prompt, no wildcards.
+#[cfg(not(target_os = "linux"))]
 pub fn create_zip(source: &Path, destination: &Path) -> Result<(), String> {
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -219,6 +227,7 @@ pub fn create_zip(source: &Path, destination: &Path) -> Result<(), String> {
 }
 
 /// Every entry's path (folders included), as 7-Zip lists them.
+#[cfg(not(target_os = "linux"))]
 pub fn list_files(archive: &Path) -> Result<Vec<String>, String> {
     let output = command()
         .arg("l")
