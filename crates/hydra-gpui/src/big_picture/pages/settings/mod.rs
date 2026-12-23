@@ -9,13 +9,16 @@
 //! The Screenshots tab always shows: Hydra has no feature list yet.
 
 mod account_privacy;
+mod backup;
 mod bigpicture;
 mod compatibility;
+mod containment;
 mod content;
 mod downloads;
 mod emulation;
 mod general;
 mod integrations;
+mod keys;
 mod language_modal;
 mod notifications;
 mod screenshots;
@@ -55,6 +58,7 @@ const ALL_TABS: &[(&str, &str)] = &[
     ("emulation", "Emulation"),
     ("integrations", "Integrations"),
     ("compatibility", "Compatibility"),
+    ("backup", "Backup"),
     ("account-privacy", "Account and Privacy"),
 ];
 
@@ -80,6 +84,10 @@ pub struct SettingsPage {
     emulation: emulation::EmulationState,
     integrations: integrations::IntegrationsState,
     compatibility: compatibility::CompatibilityState,
+    /// While the Backup tab is mounted.
+    backup: Option<backup::BackupState>,
+    /// While the Integrations tab is mounted.
+    keys: Option<keys::KeysState>,
     account_privacy: account_privacy::AccountPrivacyState,
     language: language_modal::LanguageModalState,
     /// Add Directory's `FileExplorerModal`.
@@ -105,6 +113,8 @@ impl SettingsPage {
             emulation: Default::default(),
             integrations: Default::default(),
             compatibility: Default::default(),
+            backup: None,
+            keys: None,
             account_privacy: Default::default(),
             language: Default::default(),
             file_picker: crate::big_picture::modals::file_explorer::FileExplorerModal::new(
@@ -242,9 +252,16 @@ impl SettingsPage {
                 self.integrations.inputs = (0..4)
                     .map(|_| crate::big_picture::components::input::InputState::new(cx))
                     .collect();
+                self.keys = Some(keys::KeysState::new(cx));
             }
         } else if !self.integrations.inputs.is_empty() {
             self.integrations = Default::default();
+            self.keys = None;
+        }
+        if self.shown.as_deref() != Some("backup") {
+            self.backup = None;
+        } else if self.backup.is_none() {
+            self.backup = Some(backup::BackupState::new(cx));
         }
         // Compatibility: the common redistributables' check on mount, then every 5s
         if self.shown.as_deref() == Some("compatibility") {
@@ -326,6 +343,7 @@ impl SettingsPage {
         let integrations_state = &self.integrations;
         let compatibility_state = &self.compatibility;
         let account_privacy_state = &self.account_privacy;
+        let (backup_state, keys_state) = (&self.backup, &self.keys);
         // an active subscription (the Content tab's souvenirs)
         let subscribed = {
             let session = crate::app::session(cx).read(cx);
@@ -374,7 +392,17 @@ impl SettingsPage {
                     "screenshots" => screenshots::render(content_w, window),
                     "big-picture" => bigpicture::render(content_w, window),
                     "emulation" => emulation::render(emulation_state, content_w, window),
-                    "integrations" => integrations::render(integrations_state, window, app),
+                    "integrations" => {
+                        let keys = keys_state
+                            .as_ref()
+                            .map(|state| keys::render(state, window, app));
+                        integrations::render(integrations_state, keys, window, app)
+                    }
+                    "backup" => match backup_state {
+                        Some(state) => backup::render(state, window, app),
+                        None => div().into_any_element(),
+                    },
+                    "compatibility" if cfg!(target_os = "linux") => containment::render(window),
                     "compatibility" => compatibility::render(compatibility_state, window),
                     "account-privacy" => {
                         account_privacy::render(account_privacy_state, content_w, window)
@@ -498,6 +526,8 @@ fn initial_focus(tab: &str) -> Option<String> {
         "big-picture" => Some(bigpicture::ENABLE_VIRTUAL_KEYBOARD.into()),
         "emulation" => Some(emulation::card_focus_id("ps1")),
         "integrations" => Some(integrations::FIRST_CHECKBOX.into()),
+        "backup" => Some(backup::BACKEND_SELECT_ID.into()),
+        "compatibility" if cfg!(target_os = "linux") => containment::first_focus(),
         "compatibility" => Some(compatibility::COMMON_REDIST_BUTTON_ID.into()),
         "account-privacy" => crate::app::user_details()
             .is_some()

@@ -9,6 +9,7 @@ pub mod checkbox;
 pub mod chip;
 pub mod confetti;
 pub mod context_menu;
+pub mod control_list;
 pub mod controller_button_glyph;
 pub mod diagnostics;
 pub mod divider;

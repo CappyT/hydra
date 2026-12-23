@@ -216,8 +216,18 @@ fn item(id: &str) -> FocusOverrideTarget {
     FocusOverrideTarget::item(id)
 }
 
+fn with_down(mut overrides: FocusOverrides, down: Option<FocusOverrideTarget>) -> FocusOverrides {
+    overrides.set(FocusDirection::Down, down);
+    overrides
+}
+
 /// The Integrations settings section.
-pub fn render(state: &IntegrationsState, window: &mut Window, cx: &App) -> AnyElement {
+pub fn render(
+    state: &IntegrationsState,
+    keys: Option<AnyElement>,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
     let prefs = crate::app::preferences();
     let sections: Vec<AnyElement> = PROVIDERS
         .iter()
@@ -227,10 +237,8 @@ pub fn render(state: &IntegrationsState, window: &mut Window, cx: &App) -> AnyEl
                 0 => header_return(),
                 _ => item(PROVIDERS[index - 1].checkbox_id),
             };
-            let down = match PROVIDERS.get(index + 1) {
-                Some(next) => item(next.checkbox_id),
-                None => FocusOverrideTarget::Block,
-            };
+            // from the last provider the focus goes to the keys below
+            let down = PROVIDERS.get(index + 1).map(|next| item(next.checkbox_id));
             let saved = prefs
                 .get(provider.token_key)
                 .and_then(Value::as_str)
@@ -246,6 +254,7 @@ pub fn render(state: &IntegrationsState, window: &mut Window, cx: &App) -> AnyEl
         .gap(px(theme::spacing(8.)))
         .w_full()
         .children(sections)
+        .children(keys)
         .into_any_element()
 }
 
@@ -256,7 +265,7 @@ fn render_provider(
     provider: &'static Provider,
     saved: Option<String>,
     up: FocusOverrideTarget,
-    down: FocusOverrideTarget,
+    down: Option<FocusOverrideTarget>,
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
@@ -298,12 +307,11 @@ fn render_provider(
         let checkbox = Checkbox::new(provider.checkbox_id, enabled)
             .label(provider.checkbox_label)
             .block(true)
-            .navigation_overrides(FocusOverrides::new().with(FocusDirection::Up, up).with(
-                FocusDirection::Down,
-                if enabled {
-                    item(provider.input_id)
-                } else {
-                    down.clone()
+            .navigation_overrides(with_down(
+                FocusOverrides::new().with(FocusDirection::Up, up),
+                match enabled {
+                    true => Some(item(provider.input_id)),
+                    false => down.clone(),
                 },
             ))
             // the status back to idle; unchecked clears the saved token (the
@@ -345,12 +353,12 @@ fn render_provider(
                     focus_id: provider.input_id,
                     placeholder: "API Token".into(),
                     icon_left: None,
-                    navigation_overrides: Some(
+                    navigation_overrides: Some(with_down(
                         FocusOverrides::new()
                             .with(FocusDirection::Up, item(provider.checkbox_id))
-                            .with(FocusDirection::Right, item(provider.save_id))
-                            .with(FocusDirection::Down, down.clone()),
-                    ),
+                            .with(FocusDirection::Right, item(provider.save_id)),
+                        down.clone(),
+                    )),
                     collapsed: false,
                 },
                 extras: InputExtras {
@@ -370,12 +378,12 @@ fn render_provider(
             .loading(loading)
             .disabled(save_disabled)
             .full_width()
-            .navigation_overrides(
+            .navigation_overrides(with_down(
                 FocusOverrides::new()
                     .with(FocusDirection::Up, item(provider.checkbox_id))
-                    .with(FocusDirection::Left, item(provider.input_id))
-                    .with(FocusDirection::Down, down.clone()),
-            )
+                    .with(FocusDirection::Left, item(provider.input_id)),
+                down.clone(),
+            ))
             .on_click({
                 let token = token.trim().to_string();
                 Handler::new(move |_, cx| {
