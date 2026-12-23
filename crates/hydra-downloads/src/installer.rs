@@ -419,8 +419,21 @@ pub fn search_and_bind_installed_executable(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let download_path = text(&download, "downloadPath").unwrap_or_default();
+    // the installer can put a link to a folder of the user in the prefix
+    let inside = |directory: &PathBuf| {
+        let Some(prefix) = wine_prefix.filter(|prefix| directory.starts_with(prefix)) else {
+            return true;
+        };
+        let real = directory
+            .canonicalize()
+            .ok()
+            .zip(prefix.canonicalize().ok());
+        real.is_some_and(|(directory, prefix)| directory.starts_with(prefix))
+    };
+    let mut directories = installer_target_directories(download_path, wine_prefix);
+    directories.retain(inside);
     let folders = folders_changed_since(
-        &installer_target_directories(download_path, wine_prefix),
+        &directories,
         installer_started_at,
         &[PathBuf::from(download_path)],
     );

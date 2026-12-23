@@ -136,6 +136,30 @@ fn report(key: &str, progress: Progress) {
     });
 }
 
+/// The folder of a game, or `None` when it is not certain. Upstream guesses it
+/// from the content of the parent folders, which the game can arrange so that
+/// a folder of the user wins; a move then deletes that folder.
+pub fn game_root(db: &hydra_db::Db, key: &str, executable: &str) -> Option<PathBuf> {
+    let guess = hydra_cloud_save::game_root::find_game_root_from_exe(executable).map(PathBuf::from);
+    #[cfg(target_os = "linux")]
+    {
+        let program = Path::new(executable);
+        let kind = hydra_sandbox::registry::Kind::Game;
+        let own = hydra_launch::contain::Contained::new(db, kind, key, program).game_dir;
+        let dirs = hydra_launch::contain::host_dirs().ok()?;
+        hydra_sandbox::paths::check(&own, &dirs)
+            .inspect_err(|error| log::warn!("{key}: {error}"))
+            .ok()?;
+        // the folder of the download, or both agree
+        (program.parent() != Some(&own) || guess.as_ref() == Some(&own)).then_some(own)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (db, key);
+        guess
+    }
+}
+
 fn run(
     db: &hydra_db::Db,
     key: &str,
@@ -152,9 +176,11 @@ fn run(
         .filter(|p| !p.is_empty())
         .ok_or(Failure::GameNotFound)?
         .to_string();
-    let game_root = hydra_cloud_save::game_root::find_game_root_from_exe(&executable)
-        .map(PathBuf::from)
-        .ok_or(Failure::RootNotFound)?;
+    let game_root = game_root(db, game_key, &executable).ok_or(Failure::RootNotFound)?;
+    // The game cannot start or change its files during the move.
+    #[cfg(target_os = "linux")]
+    let _quiet = hydra_sandbox::registry::quiet(std::slice::from_ref(&game_root))
+        .ok_or_else(|| Failure::Other("the game runs".into()))?;
     let folder = game_root.file_name().unwrap_or_default().to_os_string();
     let target_root = dest_parent.join(&folder);
     transfer::validate_destination(&game_root, &target_root)?;

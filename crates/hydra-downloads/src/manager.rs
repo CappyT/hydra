@@ -11,6 +11,7 @@
 mod batches;
 mod disk;
 mod epic;
+mod files;
 mod network;
 mod orchestrate;
 mod resolve;
@@ -207,6 +208,8 @@ pub struct Manager {
     /// After a shutdown, requests fail with `torrent_shutdown` until
     /// `initialize_torrent`.
     torrent_closing: AtomicBool,
+    /// Seeds that wait for the end of a sandbox with their files.
+    suspended_seeds: Mutex<std::collections::HashSet<String>>,
     /// The disk space checks (the last check, the queue held for space, …).
     disk: Mutex<disk::DiskState>,
     /// The resolved network interface binding.
@@ -274,6 +277,7 @@ impl Manager {
             torrent: Mutex::new(None),
             torrent_ready: AtomicBool::new(false),
             torrent_closing: AtomicBool::new(false),
+            suspended_seeds: Mutex::default(),
             disk: Mutex::new(disk::DiskState::default()),
             network_binding: Mutex::new(String::new()),
             network: Mutex::new(network::NetworkState::default()),
@@ -651,6 +655,7 @@ impl Manager {
         if downloader == Downloader::Epic {
             return self.start_epic_download(download, &id);
         }
+        files::prepare(download).map_err(DlError::msg)?;
         if downloader == Downloader::Torrent {
             return self.start_torrent_download(download, &id);
         }

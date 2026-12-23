@@ -246,6 +246,8 @@ impl<'a> Mover<'a> {
     pub fn move_game(&self, src: &Path, dest: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
         self.copy_directory(src, dest)?;
+        #[cfg(unix)]
+        copy_links(src, dest, src, dest).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_dir_all(src);
         Ok(())
     }
@@ -322,6 +324,10 @@ impl<'a> Mover<'a> {
             }
         }
         writer.flush().map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if let Ok(meta) = reader.metadata() {
+            let _ = writer.set_permissions(meta.permissions());
+        }
         if let Ok(meta) = std::fs::metadata(src)
             && let Ok(modified) = meta.modified()
         {
@@ -346,6 +352,28 @@ impl<'a> Mover<'a> {
             now.duration_since(self.started),
         ));
     }
+}
+
+/// Copies the links themselves, never what they point to: a native game needs
+/// the links between its libraries. A link to a full path inside the game gets
+/// the new place.
+#[cfg(unix)]
+fn copy_links(src: &Path, dest: &Path, root: &Path, new_root: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let (kind, target) = (entry.file_type()?, dest.join(entry.file_name()));
+        if kind.is_dir() {
+            copy_links(&entry.path(), &target, root, new_root)?;
+        } else if kind.is_symlink() {
+            let link = std::fs::read_link(entry.path())?;
+            let link = match link.strip_prefix(root) {
+                Ok(inside) => new_root.join(inside),
+                Err(_) => link,
+            };
+            std::os::unix::fs::symlink(link, target)?;
+        }
+    }
+    Ok(())
 }
 
 /// The progress numbers after `elapsed`.
@@ -403,5 +431,45 @@ pub fn format_size(bytes: f64) -> String {
         format!("{:.1} MB", bytes / 1e6)
     } else {
         format!("{:.0} KB", bytes / 1e3)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod fork_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn a_move_keeps_links_and_never_copies_their_targets() {
+        let dir = std::env::temp_dir().join(format!("hydra-move-{}", std::process::id()));
+        let (src, dest) = (dir.join("old/game"), dir.join("new/game"));
+        std::fs::create_dir_all(src.join("lib")).unwrap();
+        std::fs::write(dir.join("secret"), "secret").unwrap();
+        std::fs::write(src.join("lib/a.so.1"), "library").unwrap();
+        std::fs::set_permissions(src.join("lib/a.so.1"), PermissionsExt::from_mode(0o755)).unwrap();
+        symlink("a.so.1", src.join("lib/a.so")).unwrap();
+        symlink(src.join("lib"), src.join("full")).unwrap();
+        symlink(dir.join("secret"), src.join("planted")).unwrap();
+        let report = |_: Progress| {};
+        let mover = Mover::new(7, Arc::new(AtomicBool::new(false)), &report);
+        mover.move_game(&src, &dest).unwrap();
+        assert!(!src.exists() && dir.join("secret").exists());
+        assert_eq!(
+            std::fs::read_link(dest.join("lib/a.so")).unwrap(),
+            Path::new("a.so.1")
+        );
+        assert_eq!(std::fs::read(dest.join("full/a.so")).unwrap(), b"library");
+        assert!(
+            dest.join("planted").is_symlink(),
+            "a link, not a copy of the secret"
+        );
+        let mode = dest
+            .join("lib/a.so.1")
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

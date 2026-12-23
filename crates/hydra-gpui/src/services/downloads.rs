@@ -76,6 +76,11 @@ pub fn init(cx: &mut App) {
     // the torrent engine, and its network interface (sent when the engine
     // starts)
     manager.set_torrent_bridge(super::torrent::bridge());
+    #[cfg(target_os = "linux")]
+    {
+        let guard = manager.clone();
+        hydra_launch::contain::set_start_guard(move |folder| guard.before_sandbox(folder));
+    }
     // the managed Epic installs' transfers (built by epic::init)
     manager.set_epic_transfers(super::epic_managed::transfers());
     manager.set_network_interface(super::torrent::stored_binding(&super::prefs::get()));

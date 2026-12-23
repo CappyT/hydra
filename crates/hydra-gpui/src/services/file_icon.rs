@@ -48,7 +48,7 @@ fn load(path: &Path) -> Option<RgbaImage> {
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if (extension == "ico" || extension == "png")
-        && let Ok(image) = image::open(path)
+        && let Some(image) = hydra_media::images::open_path(path)
     {
         return Some(image::imageops::resize(
             &image.to_rgba8(),

@@ -194,7 +194,7 @@ pub fn should_seed(download: &Download, seed_after_download_complete: bool) -> b
 }
 
 /// The folder a torrent download fills.
-fn target_path(download: &Download, folder: Option<&str>) -> Option<std::path::PathBuf> {
+pub(super) fn target_path(download: &Download, folder: Option<&str>) -> Option<std::path::PathBuf> {
     let base = download.get("downloadPath").and_then(Value::as_str)?;
     let folder = folder.or_else(|| download.get("folderName").and_then(Value::as_str))?;
     (!folder.is_empty()).then(|| Path::new(base).join(folder))
@@ -549,6 +549,7 @@ impl Manager {
             let _ = download;
             return Ok(());
         }
+        super::files::prepare(download)?;
         self.torrent_call(
             "action",
             resume_seeding_payload(download),
@@ -603,6 +604,8 @@ impl Manager {
     /// Every 2 seconds: a seeding torrent whose files went missing stops
     /// seeding and turns paused; the UI hears the list.
     pub fn watch_seeds(&self) {
+        #[cfg(target_os = "linux")]
+        self.resume_suspended_seeds();
         let rows = match self.torrent_call_if_started("seed_status", Value::Null) {
             None => return,
             Some(Ok(Value::Array(rows))) => rows,

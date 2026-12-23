@@ -1022,7 +1022,7 @@ fn apply_executable_path(shop: &str, object_id: &str, path: Option<String>, cx: 
             game.insert("automaticCloudSync".into(), json!(false));
         }
     });
-    if environment_changed {
+    if environment_changed && !hydra_core::fork::ACCOUNTLESS {
         super::cloud_saves::sync_environment_changed(shop, object_id);
     }
     if let Some(parsed) = path {
@@ -1030,7 +1030,8 @@ fn apply_executable_path(shop: &str, object_id: &str, path: Option<String>, cx: 
         super::achievements::on_game_opened(&key);
         // the game root's size, stored if the path is still the same
         std::thread::spawn(move || {
-            let Some(root) = hydra_cloud_save::game_root::find_game_root_from_exe(&parsed) else {
+            let found = super::game_transfer::game_root(&db, &key, &parsed);
+            let Some(root) = found.map(|root| root.to_string_lossy().into_owned()) else {
                 log::warn!("Could not determine game root for: {parsed}");
                 return;
             };
