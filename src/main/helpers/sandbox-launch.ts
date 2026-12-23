@@ -49,6 +49,7 @@ import {
   sandboxResolvConfPath,
   sandboxSeccompFilterPath,
 } from "@main/constants";
+import { removePlantedLinks } from "./planted-links";
 import { assertSafeSandboxPath } from "./sandbox-paths";
 import { moveLaunchEnvIntoPayload } from "./sandbox-env";
 import { resolveSystemBinary } from "./resolve-system-binary";
@@ -535,6 +536,18 @@ export const wrapWithSandbox = (
   ensureWinePrefixDir(winePrefix);
 
   const homePersistDir = ensureSandboxHome(gameKey);
+  const home = process.env.HOME;
+  if (homePersistDir && home)
+    removePlantedLinks(homePersistDir, home, [
+      gameDir,
+      winePrefix,
+      protonDir,
+      ...additionalBinds,
+      ...additionalRoBinds,
+      ...(game?.sandboxExtraPaths ?? []),
+      path.join(home, ".Xauthority"),
+      path.join(home, ".config", "MangoHud"),
+    ]);
   const machineIdFile = ensureSandboxMachineId(gameKey);
 
   // Resolve the effective seccomp state (per-game override wins over the global

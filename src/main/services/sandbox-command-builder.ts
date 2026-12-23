@@ -348,6 +348,12 @@ export const isSandboxEnabled = (
  * returned environment is still supplied by the caller's spawn call and
  * inherited by everything inside the sandbox.
  */
+/** Where a set-up tool is inside the sandbox. */
+export const toolPlace = (tool: string): string =>
+  /^\/(usr|bin|sbin)\//.test(tool)
+    ? tool
+    : path.join("/dev/hydra", path.basename(tool));
+
 export const buildSandboxArgs = (
   options: SandboxWrapOptions
 ): { command: string; args: string[] } => {
@@ -416,7 +422,11 @@ export const buildSandboxArgs = (
     // the capability-less game cannot ptrace it.
     bwrapArgs.push("--as-pid-1");
     bwrapArgs.push("--cap-add", "CAP_NET_ADMIN", "--cap-add", "CAP_SYS_ADMIN");
-    bwrapArgs.push("--setenv", "HYDRA_PASTA_BIN", networkIsolation.pastaPath);
+    bwrapArgs.push(
+      "--setenv",
+      "HYDRA_PASTA_BIN",
+      toolPlace(networkIsolation.pastaPath)
+    );
     if (networkIsolation.dnsForwardAddress) {
       bwrapArgs.push(
         "--setenv",
@@ -443,7 +453,7 @@ export const buildSandboxArgs = (
         bwrapArgs.push(
           "--setenv",
           "HYDRA_EGRESS_IP_BIN",
-          egress.ipPath,
+          toolPlace(egress.ipPath),
           "--setenv",
           "HYDRA_EGRESS_IP_RULES",
           egress.ipCommands.map((command) => command.join(" ")).join("\n")
@@ -458,6 +468,42 @@ export const buildSandboxArgs = (
   // flags; it applies to the final exec regardless of position.
   if (typeof seccompFd === "number" && seccompFd >= 0) {
     bwrapArgs.push("--seccomp", String(seccompFd));
+  }
+
+  // What the game names or can write comes before the system. bwrap follows a
+  // link that the game left in its home, so such a bind can land on any path of
+  // the sandbox; every system mount comes later and covers it. When a persistent
+  // per-game home is provided, bind it over $HOME so saves and shader caches
+  // survive; otherwise create an empty $HOME on the tmpfs.
+  bwrapArgs.push("--tmpfs", "/home");
+  if (home) {
+    if (isExistingPath(homePersistDir)) {
+      bwrapArgs.push("--bind", homePersistDir, home);
+    } else {
+      bwrapArgs.push("--dir", home);
+    }
+  }
+
+  const gameBinds = [
+    ...[gameDir, winePrefix, ...extraBinds].map(
+      (target) => ["--bind", target] as const
+    ),
+    ...[
+      protonDir,
+      ...extraRoBinds,
+      ...(hideX11
+        ? []
+        : [env.XAUTHORITY, home ? path.join(home, ".Xauthority") : null]),
+      home ? path.join(home, ".config", "MangoHud") : null,
+    ].map((target) => ["--ro-bind", target] as const),
+  ].filter((bind): bind is readonly ["--bind" | "--ro-bind", string] =>
+    isExistingPath(bind[1])
+  );
+  // /tmp and /run are new, after the system: they hold no link of the game.
+  const isLate = (target: string) => /^\/(tmp|run)\//.test(target);
+  const lateBinds = gameBinds.filter(([, target]) => isLate(target));
+  for (const [kind, target] of gameBinds) {
+    if (!isLate(target)) bwrapArgs.push(kind, target, target);
   }
 
   // Read-only system tree.
@@ -532,19 +578,10 @@ export const buildSandboxArgs = (
     bwrapArgs.push("--ro-bind", "/sys", "/sys");
   }
 
-  // Wipe $HOME and the runtime dir, then re-create the directories. When a
-  // persistent per-game home is provided, bind it over $HOME so saves and
-  // shader caches survive; otherwise re-create an empty $HOME on the tmpfs.
-  bwrapArgs.push("--tmpfs", "/home");
-  if (home) {
-    if (isExistingPath(homePersistDir)) {
-      bwrapArgs.push("--bind", homePersistDir, home);
-    } else {
-      bwrapArgs.push("--dir", home);
-    }
-  }
-
   bwrapArgs.push("--tmpfs", "/run");
+  for (const [kind, target] of lateBinds) {
+    bwrapArgs.push(kind, target, target);
+  }
   if (runtimeDir) {
     bwrapArgs.push("--dir", runtimeDir);
   }
@@ -586,50 +623,34 @@ export const buildSandboxArgs = (
     bwrapArgs.push("--ro-bind", "/dev/null", path.join(runtimeDir, "bus"));
   }
 
-  // Read-write, 1:1 binds. These must come after the tmpfs mounts above so
-  // paths located under $HOME re-appear inside the sandbox.
-  const readWriteBinds: (string | null | undefined)[] = [
-    gameDir,
-    winePrefix,
-    ...extraBinds,
-  ];
-
-  for (const target of readWriteBinds) {
-    if (isExistingPath(target)) {
-      bwrapArgs.push("--bind", target, target);
+  // Set-up tools outside /usr go below bwrap's own /dev: their folder can be in
+  // the home, which the game can write.
+  for (const tool of [
+    networkIsolation?.pastaPath,
+    networkIsolation?.egress?.ipPath,
+  ]) {
+    if (tool && isExistingPath(tool) && toolPlace(tool) !== tool) {
+      bwrapArgs.push("--ro-bind", tool, toolPlace(tool));
     }
   }
 
-  // Read-only, 1:1 binds. The session X11 sockets/cookies are dropped when
-  // hideX11 is set (gamescope hosts a private Xwayland inside the sandbox).
-  const readOnlyBinds: (string | null | undefined)[] = [
-    protonDir,
-    ...extraRoBinds,
-    networkIsolation?.pastaPath,
-    networkIsolation?.egress?.ipPath,
-    ...(hideX11
-      ? []
-      : [
-          env.XAUTHORITY,
-          home ? path.join(home, ".Xauthority") : null,
-          "/tmp/.X11-unix",
-        ]),
-    home ? path.join(home, ".config", "MangoHud") : null,
-  ];
+  // The session X11 sockets/cookies are dropped when hideX11 is set (gamescope
+  // hosts a private Xwayland inside the sandbox).
+  const sockets: string[] = hideX11 ? [] : ["/tmp/.X11-unix"];
 
   if (runtimeDir) {
     for (const socketName of listRuntimeSockets(runtimeDir, env)) {
-      readOnlyBinds.push(path.join(runtimeDir, socketName));
+      sockets.push(path.join(runtimeDir, socketName));
     }
     if (audio && "hostSockets" in audio) {
-      readOnlyBinds.push(path.join(runtimeDir, "pulse", "native"));
+      sockets.push(path.join(runtimeDir, "pulse", "native"));
       if (audio.hostSockets === "all") {
-        readOnlyBinds.push(path.join(runtimeDir, "pipewire-0"));
+        sockets.push(path.join(runtimeDir, "pipewire-0"));
       }
     }
   }
 
-  for (const target of readOnlyBinds) {
+  for (const target of sockets) {
     if (isExistingPath(target)) {
       bwrapArgs.push("--ro-bind", target, target);
     }

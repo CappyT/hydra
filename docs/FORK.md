@@ -225,6 +225,18 @@ folders (`~/Games`) stay the user's choice. A refusal is a
 `SandboxUnavailableError`, which the library, deep link and tray launches show
 in a dialog.
 
+It also refuses the folder that holds the AppImage, because a game could replace
+it, and the desktop folder itself, because the shortcuts there start without the
+sandbox. Subfolders are allowed.
+
+A game can leave a link in its persistent home, and bwrap follows it when it
+mounts a bind below `$HOME`. So the binds that a game names or can write are
+mounted first, and `/usr`, `/etc`, `/proc`, `/dev`, `/tmp` and `/run` come later
+and cover them. A bind below `/tmp` or `/run` comes after these two, and a
+set-up tool outside `/usr` goes to `/dev/hydra`. `planted-links.ts` also removes
+such a link before the start, because bwrap before 0.12 follows it out of the
+sandbox.
+
 The process watcher learns the executable of a game that the user started
 outside Hydra from the running processes. It ignores every process outside the
 launcher's pid namespace (`/proc/<pid>/ns/pid`), and it never takes a Wine

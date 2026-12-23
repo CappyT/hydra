@@ -270,6 +270,33 @@ describe("Sandbox.wrapCommand", () => {
     );
   });
 
+  it("mounts the system after every bind that the game can move", () => {
+    const home = fs.mkdtempSync(path.join(tmpRoot, "order-"));
+    // a game folder outside /tmp and /run
+    const outside = process.cwd();
+    const { args } = buildSandboxArgs({
+      command: "/usr/bin/game",
+      args: [],
+      env: baseEnv,
+      gameDir: outside,
+      protonDir: path.dirname(outside),
+      homePersistDir: home,
+      extraBinds: [extraExisting],
+    });
+    const place = (target: string) => {
+      const found = args.lastIndexOf(target);
+      assert.ok(found > 0, target);
+      return found;
+    };
+    const system = place("/usr");
+    for (const target of [baseEnv.HOME, outside, path.dirname(outside)])
+      assert.ok(place(target) < system, target);
+    for (const tree of ["/etc", "/proc", "/dev", "/tmp", "/run"])
+      assert.ok(place(tree) > system, tree);
+    // extraExisting is below /tmp, which is new and holds no link
+    assert.ok(place(extraExisting) > Math.max(place("/tmp"), place("/run")));
+  });
+
   it("ignores a persistent home dir that does not exist", () => {
     const { args } = buildSandboxArgs({
       command: "/usr/bin/game",

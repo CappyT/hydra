@@ -9,6 +9,7 @@ import * as commandBuilder from "../services/sandbox-command-builder.ts";
 import * as sandboxEgress from "../services/sandbox-egress.ts";
 import * as sandboxPermissions from "../services/sandbox-permissions.ts";
 import * as sandboxEnv from "./sandbox-env.ts";
+import * as plantedLinks from "./planted-links.ts";
 import * as sandboxPaths from "./sandbox-paths.ts";
 import * as sandboxStdio from "./sandbox-stdio.ts";
 
@@ -142,6 +143,7 @@ const loadWrapWithSandbox = (options: {
         return Promise.resolve({ ok: true });
       },
     },
+    "./planted-links": plantedLinks,
     "./sandbox-paths": sandboxPaths,
     "./sandbox-env": sandboxEnv,
     "./resolve-system-binary": { resolveSystemBinary: resolveTool },
