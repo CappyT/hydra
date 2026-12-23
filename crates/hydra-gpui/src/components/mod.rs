@@ -8,6 +8,7 @@ pub mod classic_disc;
 pub mod classics_onboarding;
 pub mod content_report;
 pub mod context_menu;
+pub mod control_rows;
 pub mod cover;
 pub mod download_icon;
 pub mod dropdown;

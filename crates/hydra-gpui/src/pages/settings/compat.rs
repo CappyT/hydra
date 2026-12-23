@@ -3,6 +3,7 @@
 //! and installer.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -13,8 +14,10 @@ use serde_json::{Map, Value, json};
 
 use super::{SettingsPage, group_title};
 use crate::app::{self, tr};
+use crate::components::control_rows::{OnChange, control_rows};
 use crate::components::{ButtonTheme, button};
 use crate::game::compat::{radio_row, tool_toggle};
+use crate::services::containment::{Tools, global_controls};
 use crate::services::prefs;
 use crate::theme::{self, hex};
 use crate::ui_thread;
@@ -247,6 +250,45 @@ pub fn run_common_redist_install(on_done: impl FnOnce(bool, &mut App) + Send + '
 }
 
 impl SettingsPage {
+    fn sandbox_controls(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (protections, permissions) = global_controls(&prefs::get(), Tools::installed());
+        let page = cx.entity().downgrade();
+        let on_change: OnChange = Rc::new(move |key, value, cx| {
+            let _ = page.update(cx, |page, cx| page.set_pref(key, value, cx));
+        });
+        let group = |title: &str, description: &str, rows: Vec<AnyElement>| {
+            div()
+                .pt(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .map(super::group_box)
+                .child(group_title(tr(title)))
+                .child(
+                    div()
+                        .line_height(px(20.))
+                        .text_color(hex(theme::BODY))
+                        .child(tr(description)),
+                )
+                .children(rows)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(group(
+                "settings.sandbox_section_title",
+                "settings.sandbox_section_description",
+                control_rows(&protections, &on_change, window, cx),
+            ))
+            .child(group(
+                "settings.sandbox_permissions",
+                "settings.sandbox_permissions_description",
+                control_rows(&permissions, &on_change, window, cx),
+            ))
+            .into_any_element()
+    }
+
     fn change_wine_prefix(&mut self, cx: &mut Context<Self>) {
         let current = wine_prefix(&prefs::get());
         let weak = cx.entity().downgrade();
@@ -274,7 +316,7 @@ impl SettingsPage {
     /// The Compatibility panel.
     pub(super) fn compat_panel(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !self.compat.loaded {
@@ -458,6 +500,9 @@ impl SettingsPage {
                             )),
                     ),
             );
+        }
+        if cfg!(target_os = "linux") {
+            out = out.child(self.sandbox_controls(window, cx));
         }
         // settings-context-panel__group: h3, the description, the button
         if cfg!(windows) {

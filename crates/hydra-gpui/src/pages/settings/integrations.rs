@@ -13,6 +13,7 @@ use gpui::{
     StyledImage, TextRun, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
 };
 use hydra_core::api::Options;
+use hydra_core::fork::{ACCOUNTLESS, local_features};
 use hydra_core::integrations::{RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT, RaStatus};
 use serde_json::{Map, Value, json};
 
@@ -142,6 +143,11 @@ fn ra_get(cx: &mut App, done: impl FnOnce(Result<RaStatus, String>, &mut App) + 
         done(Ok(mock_status(&mock)), cx);
         return;
     }
+    if ACCOUNTLESS {
+        let status = hydra_emulators::ra_account::integration(&prefs::get());
+        done(Ok(RaStatus::parse(&status)), cx);
+        return;
+    }
     let api = app::api();
     ui_thread::spawn(
         "ra-status",
@@ -160,7 +166,7 @@ fn ra_get(cx: &mut App, done: impl FnOnce(Result<RaStatus, String>, &mut App) + 
 
 /// Reads the RetroAchievements status again (`silent`, `toast_on_connect`).
 fn ra_refresh(silent: bool, toast_on_connect: bool, cx: &mut App) {
-    if !app::session(cx).read(cx).signed_in {
+    if !local_features(app::session(cx).read(cx).signed_in) {
         update(cx, |s, _| {
             s.ra.status = RaStatus::default();
             s.ra.last_checked = None;
@@ -348,18 +354,22 @@ fn ra_disconnect(delete_achievements: bool, cx: &mut App) {
             if delete_achievements {
                 hydra_emulators::ra_sync::reset_local_achievements(true);
             }
-            api.delete(
-                &format!(
-                    "{RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT}?deleteAchievements={delete_achievements}"
+            let disconnected = match ACCOUNTLESS {
+                true => Ok(Value::Null),
+                false => api.delete(
+                    &format!(
+                        "{RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT}?deleteAchievements={delete_achievements}"
+                    ),
+                    Options::default(),
                 ),
-                Options::default(),
-            )
-            .map(|_| {
-                if delete_achievements {
-                    hydra_emulators::ra_sync::reset_local_achievements(false);
-                }
-            })
-            .map_err(|e| e.to_string())
+            };
+            disconnected
+                .map(|_| {
+                    if delete_achievements {
+                        hydra_emulators::ra_sync::reset_local_achievements(false);
+                    }
+                })
+                .map_err(|e| e.to_string())
         },
         |result, cx| {
             match result {
@@ -1017,7 +1027,7 @@ impl SettingsPage {
                     vec![
                         steam::card(s, signed_in),
                         epic::card(s, signed_in),
-                        ra_card(s, signed_in),
+                        ra_card(s, local_features(signed_in)),
                     ],
                     s.started,
                     s.note_width.clone(),
@@ -1051,6 +1061,7 @@ impl SettingsPage {
             .child(column)
             // settings-context-panel__divider
             .child(div().h(px(1.)).flex_none().bg(theme::border()))
+            .child(super::steamgriddb::panel(window, cx))
             .child(self.debrid_panel(now, cx))
             .into_any_element()
     }

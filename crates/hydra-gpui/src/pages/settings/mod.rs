@@ -3,6 +3,7 @@
 
 pub(crate) mod account;
 mod appearance;
+pub(crate) mod backup;
 pub(crate) mod compat;
 mod debrid;
 pub(crate) mod emulation;
@@ -13,6 +14,7 @@ mod logic;
 pub(crate) mod replacement;
 pub(crate) mod screenshots;
 mod sources;
+pub(crate) mod steamgriddb;
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -63,6 +65,7 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)>
     }
     list.push(("integrations", tr("settings.integrations"), ""));
     list.push(("compatibility", tr("settings.compatibility"), ""));
+    list.push(("backup", tr("settings.backup"), ""));
     if app::session(cx).read(cx).signed_in {
         list.push((
             "account_privacy",
@@ -84,6 +87,7 @@ fn category_icon(id: &str) -> &'static str {
         "screenshots" => "camera",
         "integrations" => "cloud",
         "compatibility" => "wrench",
+        "backup" => "history",
         "account_privacy" => "shield-check",
         _ => "gamepad-2",
     }
@@ -2175,6 +2179,7 @@ impl Render for SettingsPage {
             "integrations" => Some(self.integrations_panel(now, window, cx)),
             "emulation" => Some(self.emulation_panel(window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),
+            "backup" => Some(self.backup_panel(window, cx)),
             "screenshots" => Some(self.screenshots_panel(window, cx)),
             _ => None,
         };
