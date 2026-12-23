@@ -1747,6 +1747,13 @@ impl GamePage {
 
 /// `downloadsPath`'s default: the system Downloads folder.
 pub fn default_downloads_path() -> String {
+    // The sandbox gives a game its folder read-write, so it must not be among
+    // the files of the user.
+    let own = hydra_db::paths::native_user_data().filter(|_| cfg!(target_os = "linux"));
+    if let Some(folder) = own.map(|dir| dir.join("Downloads")) {
+        let _ = std::fs::create_dir_all(&folder);
+        return folder.to_string_lossy().into_owned();
+    }
     dirs::download_dir()
         .or_else(|| {
             if cfg!(target_os = "linux") {

@@ -2,16 +2,23 @@
 
 use std::path::PathBuf;
 
-/// The Electron app's `userData` folder. Only `HYDRA_ELECTRON_USER_DATA` gives
-/// it: upstream takes `~/.config/hydralauncher` at every first start without a
-/// question, and the fork's import is one-way and needs a confirmation.
-pub fn electron_user_data() -> Option<PathBuf> {
-    std::env::var_os("HYDRA_ELECTRON_USER_DATA").map(PathBuf::from)
+/// Where an Electron profile can be: `HYDRA_ELECTRON_USER_DATA`, else
+/// `hydralauncher` in the config folder. Only the import looks here.
+pub fn electron_candidate() -> Option<PathBuf> {
+    std::env::var_os("HYDRA_ELECTRON_USER_DATA")
+        .map(PathBuf::from)
+        .or_else(|| platform_config_dir().map(|dir| dir.join("hydralauncher")))
 }
 
-/// Where the Electron fork keeps its data. Imported games stay there.
+/// The Electron profile that this launcher took over. Its games, prefixes and
+/// sandbox homes stay in their place. `None` before the import.
+pub fn electron_user_data() -> Option<PathBuf> {
+    crate::takeover::imported_from(&native_user_data()?)
+}
+
+/// [`electron_user_data`]
 pub fn electron_profile() -> Option<PathBuf> {
-    electron_user_data().or_else(|| platform_config_dir().map(|dir| dir.join("hydralauncher")))
+    electron_user_data()
 }
 
 /// Hydra's data folder, next to the Electron app's so uninstalling one never

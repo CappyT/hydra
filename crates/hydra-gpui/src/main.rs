@@ -254,6 +254,18 @@ fn main() {
         startup::fatal(reason);
         return;
     }
+    // Before the first write: the user may refuse the takeover.
+    let db_name = hydra_db::paths::database_name(&hydra_core::config::api_url());
+    let candidate = hydra_db::paths::electron_candidate();
+    let taken_over = match startup::electron_profile(&user_data, candidate.as_deref(), db_name) {
+        Ok(db) => db,
+        Err(reason) => {
+            if let Some(reason) = reason {
+                startup::fatal(&reason);
+            }
+            return;
+        }
+    };
     startup::set_logs(user_data.join(hydra_core::logger::logs_dir_name()));
     startup::install_panic_hook();
     // <userData>/logs, before anything else logs
@@ -283,9 +295,10 @@ fn main() {
     let epic_data = user_data.clone();
     // FFmpeg's OpenSSL needs the Windows certificate store as a PEM file (trailers).
     hydra_media::video::prepare_tls(&user_data);
-    let db_name = hydra_db::paths::database_name(&hydra_core::config::api_url());
-    let electron = hydra_db::paths::electron_user_data();
-    let opened = hydra_db::import::open_or_import(&user_data, electron.as_deref(), db_name);
+    let opened = match taken_over {
+        Some(db) => Ok((db, hydra_db::import::Origin::Existing)),
+        None => hydra_db::import::open_or_import(&user_data, None, db_name),
+    };
     let db = match opened {
         Ok((db, origin)) => {
             eprintln!("data: {} ({origin:?})", db.path().display());

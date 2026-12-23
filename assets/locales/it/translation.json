@@ -2603,7 +2603,11 @@
     "backup_game_runs": "Chiudi prima il gioco.",
     "saves_kept_both": "{{device}} aveva salvataggi più recenti. Ora sono attivi. Quelli di questo dispositivo sono in un backup protetto.",
     "saves_kept_local": "{{device}} ha salvataggi più recenti, ma non è stato possibile fare il backup di quelli di questo dispositivo. Nulla è cambiato.",
-    "saves_superseded": "{{device}} ha creato un backup durante questa sessione. È protetto nell'elenco dei backup."
+    "saves_superseded": "{{device}} ha creato un backup durante questa sessione. È protetto nell'elenco dei backup.",
+    "electron_runs": "La versione Electron di Hydra è aperta sullo stesso profilo. Chiudila prima.",
+    "import_question": "Hydra ha trovato il profilo della versione Electron in {{folder}}.\n\nHydra 5 prende in carico libreria, impostazioni, prefix Wine, salvataggi e backup. Non si torna indietro: dopo questo passo non usare più la versione Electron.\n\nSe rifiuti, Hydra si chiude e non cambia nulla.",
+    "import_yes": "Prendi in carico",
+    "import_no": "Chiudi"
   },
   "classics_onboarding": {
     "step3_body_accountless": "Hydra Classics funziona con un'ampia gamma di emulatori. Avvia qualsiasi gioco riconosciuto con un clic. Esegui il backup dei salvataggi in locale, su tutti gli emulatori supportati.",

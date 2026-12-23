@@ -202,3 +202,106 @@ pub fn prepare_ca_certificates() {
         }
     }
 }
+
+/// Skips the question of the takeover, for a system without a dialog tool.
+const ACCEPT_IMPORT: &str = "--accept-electron-import";
+
+/// `Some(true)`: yes. `None`: no tool could ask.
+#[cfg(target_os = "linux")]
+fn ask(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
+    use hydra_core::process::Tool;
+    let args = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>()
+    };
+    let tries = [
+        (
+            Tool::Zenity,
+            args(&[
+                "--question",
+                "--no-markup",
+                "--width=480",
+                "--default-cancel",
+                "--title",
+                title,
+                "--text",
+                text,
+                "--ok-label",
+                yes,
+                "--cancel-label",
+                no,
+            ]),
+        ),
+        (
+            Tool::Kdialog,
+            args(&[
+                "--title",
+                title,
+                "--yes-label",
+                yes,
+                "--no-label",
+                no,
+                "--yesno",
+                text,
+            ]),
+        ),
+    ];
+    tries.into_iter().find_map(|(tool, args)| {
+        let status = hydra_core::process::host_tool(tool)
+            .and_then(|mut tool| tool.args(&args).env_remove("LD_LIBRARY_PATH").status())
+            .ok()?;
+        match status.code()? {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    })
+}
+
+/// Takes over an Electron profile after the user agreed. `Err(None)` when the
+/// user refused: nothing was written and the launcher ends.
+pub fn electron_profile(
+    native: &std::path::Path,
+    candidate: Option<&std::path::Path>,
+    db_name: &str,
+) -> Result<Option<hydra_db::Db>, Option<String>> {
+    use hydra_db::takeover::{self, Need};
+    let language = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+        .unwrap_or_default();
+    let language = language.split('.').next().unwrap_or("en").replace('_', "-");
+    let i18n = hydra_i18n::I18n::new(&language);
+    match takeover::need(native, candidate, db_name) {
+        Need::Nothing => Ok(None),
+        Need::InUse(_) => Err(Some(i18n.t("fork.electron_runs"))),
+        Need::Import(profile) => {
+            let text = i18n.t_with(
+                "fork.import_question",
+                &[("folder", profile.display().to_string().as_str().into())],
+            );
+            let accepted = std::env::args().any(|arg| arg == ACCEPT_IMPORT);
+            #[cfg(target_os = "linux")]
+            let answer = match accepted {
+                true => Some(true),
+                false => ask(
+                    "Hydra",
+                    &text,
+                    &i18n.t("fork.import_yes"),
+                    &i18n.t("fork.import_no"),
+                ),
+            };
+            #[cfg(not(target_os = "linux"))]
+            let answer = accepted.then_some(true);
+            match answer {
+                Some(true) => takeover::take_over(native, &profile, db_name)
+                    .map(Some)
+                    .map_err(|error| Some(error.to_string())),
+                Some(false) => Err(None),
+                None => Err(Some(format!("{text}\n\nhydra {ACCEPT_IMPORT}"))),
+            }
+        }
+    }
+}

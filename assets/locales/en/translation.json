@@ -4157,6 +4157,10 @@
     "backup_game_runs": "Close the game first.",
     "saves_kept_both": "{{device}} had newer saves. They are active now. The saves of this device are kept as a protected backup.",
     "saves_kept_local": "{{device}} has newer saves, but the saves of this device could not be backed up. Nothing was changed.",
-    "saves_superseded": "{{device}} made a backup during this session. It is protected in the backup list."
+    "saves_superseded": "{{device}} made a backup during this session. It is protected in the backup list.",
+    "electron_runs": "The Electron version of Hydra is running on the same profile. Close it first.",
+    "import_question": "Hydra found the profile of the Electron version in {{folder}}.\n\nHydra 5 takes over its library, settings, Wine prefixes, saves and backups. This cannot be undone: do not use the Electron version after this step.\n\nIf you refuse, Hydra closes and changes nothing.",
+    "import_yes": "Take over",
+    "import_no": "Close"
   }
 }
