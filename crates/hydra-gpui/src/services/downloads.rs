@@ -291,7 +291,16 @@ fn cancel_counted(manager: &Arc<Manager>, shop: &str, object_id: &str) {
 fn on_event(event: Event, cx: &mut App) {
     match event {
         Event::Failed { game_id, error } => {
-            track(&game_id, DownloadStage::Failed, Some(failure_code(&error)))
+            track(&game_id, DownloadStage::Failed, Some(failure_code(&error)));
+            // nobody waits for this answer, so the reason would be in the log only
+            let game = app::db().get_in::<Value>(hydra_db::keys::GAMES, &game_id);
+            let title = game.as_ref().and_then(|game| game.get("title")?.as_str());
+            let title = title.unwrap_or("Hydra").to_string();
+            let reason = match error.starts_with("download_error_") {
+                true => tr(&format!("game_details.{error}")),
+                false => error.into(),
+            };
+            toast::error_with(title, reason, toast::DEFAULT_MS, cx);
         }
         Event::Progress(packet) => {
             // the taskbar button shows the active download
@@ -347,6 +356,9 @@ fn on_event(event: Event, cx: &mut App) {
                     tr("downloads.extraction_failed_title"),
                     tr("downloads.extraction_pkg_keys_unavailable_description"),
                 ),
+                Failure::Refused(reason) => {
+                    (tr("downloads.extraction_failed_title"), reason.into())
+                }
                 Failure::Other => (
                     tr("downloads.extraction_failed_title"),
                     tr("downloads.extraction_failed_description"),
@@ -601,6 +613,7 @@ pub fn cancel_and_remove(shop: &str, object_id: &str) {
         |result, cx| {
             if let Err(error) = result {
                 log::error!("Failed to remove the files of a cancelled download: {error}");
+                toast::error(error, cx);
             }
             touch(cx);
             shell::reload_library(cx);

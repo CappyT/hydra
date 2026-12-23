@@ -1053,10 +1053,11 @@ impl HttpDownloader {
             .or_else(|| filename::filename_from_path(url));
         let used_fallback = extracted.is_none();
         let name = extracted.unwrap_or_else(|| "download".into());
+        // first: the record keeps the name, and a removal deletes what it names
+        self.enter(save_path, &name)?;
         s.folder_name = name.clone();
         let file = save_path.join(&name);
         s.output_file = Some(file.clone());
-        self.enter(save_path, &name)?;
         std::fs::create_dir_all(save_path).map_err(|e| e.to_string())?;
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

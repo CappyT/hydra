@@ -52,52 +52,105 @@ fn install(game: &Value, download: Option<&Value>) -> Option<PathBuf> {
     Some(game_dir::resolve(program, download.and_then(folder)))
 }
 
-/// Whether a downloads folder of the launcher or the download of another game than
-/// `key` is in `folder`, or a program in or around it that runs without the sandbox. A
-/// contained game below it does not count: a launcher in the top folder of a game
-/// is often an entry of its own.
+/// Whether a move of `folder` would take a download or a game without the sandbox
+/// with it that is not the one of `key`.
 pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
+    conflict(db, key, folder, false).is_some()
+}
+
+/// What else the game `key` could change when it can write `folder`: a downloads
+/// folder, the download of another game, or a program that runs without the
+/// sandbox. A contained game does not count: a launcher in the top folder of a
+/// game is often an entry of its own. `around`: also a program above `folder`,
+/// which loads what is below it.
+pub fn conflict(db: &Db, key: &str, folder: &Path, around: bool) -> Option<String> {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     let own = real(folder);
+    let home = crate::wine::home();
     let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
-    let inside = |path: &str| real(path.as_ref()).starts_with(&own);
     let added = preferences.get("downloadDirectories");
     let added = added.and_then(Value::as_array).into_iter().flatten();
-    let mut chosen = added
+    let roots: Vec<PathBuf> = added
         .filter_map(|directory| text(directory, "path"))
-        .chain(text(&preferences, "downloadsPath"));
-    if chosen.any(inside) {
-        return true;
+        .chain(text(&preferences, "downloadsPath"))
+        .map(|path| real(path.as_ref()))
+        .collect();
+    let downloads: std::collections::HashMap<String, Value> = db
+        .entries::<Value>(keys::DOWNLOADS)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let others = downloads.iter().filter(|(id, _)| *id != key);
+    let others = others.filter_map(|(_, download)| text(download, "downloadPath"));
+    let others = others.map(|path| real(path.as_ref()));
+    if let Some(root) = roots
+        .iter()
+        .cloned()
+        .chain(others)
+        .find(|root| root.starts_with(&own))
+    {
+        return Some(format!("the downloads in {}", root.display()));
     }
-    let downloads = db.entries::<Value>(keys::DOWNLOADS).unwrap_or_default();
-    let mut others = downloads.iter().filter(|(id, _)| id != key);
-    if others.any(|(_, download)| text(download, "downloadPath").is_some_and(inside)) {
-        return true;
-    }
-    let below = |path: &Path| path.exists() && real(path) != own && real(path).starts_with(&own);
+    let below = |path: &Path| real(path) != own && real(path).starts_with(&own);
     let free = |game: &Value| !Settings::resolve(&preferences, game).sandbox;
     let ports = db.entries::<String>(keys::RECOMPILATION_INSTALLS);
     let mut ports = ports.unwrap_or_default().into_iter();
-    if free(&Value::Null) && ports.any(|(_, path)| below(path.as_ref())) {
-        return true;
+    if free(&Value::Null)
+        && let Some((_, path)) = ports.find(|(_, path)| below(path.as_ref()))
+    {
+        return Some(format!(
+            "the port in {path}, which runs without the sandbox"
+        ));
     }
-    let downloads: std::collections::HashMap<_, _> = downloads.into_iter().collect();
-    let games = db.entries::<Value>(keys::GAMES).unwrap_or_default();
+    let mut games = db.entries::<Value>(keys::GAMES).unwrap_or_default();
+    games.retain(|(_, game)| game.get("isDeleted") != Some(&Value::Bool(true)));
     let program = |game: &Value| text(game, "executablePath").map(|path| real(path.as_ref()));
     let this = games.iter().find(|(id, _)| id == key);
     let this = this.and_then(|(_, game)| program(game));
-    games.iter().any(|(id, game)| {
-        let prefix = text(game, "winePrefixPath").map(PathBuf::from);
-        let mut folders = install(game, downloads.get(id)).into_iter().chain(prefix);
-        id != key
-            && game.get("isDeleted") != Some(&Value::Bool(true))
-            && free(game)
-            // two entries can be one program
-            && folders.any(|folder| {
-                // it also loads what is below its folder
-                below(&folder) || (own.starts_with(real(&folder)) && program(game) != this)
+    // A folder with several games, such as the home or a disk: a program there
+    // does not load the files of the others.
+    let library = |top: &Path| {
+        let part = |path: &Path| Some(path.strip_prefix(top).ok()?.iter().next()?.to_owned());
+        top == real(&home)
+            || roots.iter().any(|root| root == top)
+            || is_mount(top)
+            || games.iter().any(|(id, game)| {
+                let folder = install(game, downloads.get(id)).map(|folder| real(&folder));
+                let other = folder.and_then(|folder| part(&folder));
+                id != key && other.is_some() && other != part(&own)
             })
-    })
+    };
+    let conflicts = |id: &String, game: &Value| {
+        // two entries can be one program
+        let other = || this.is_none() || program(game) != this;
+        let shares = |path: &Path| {
+            let path = real(path);
+            // the game could make a missing program there
+            below(&path) || (path == own && other())
+        };
+        let prefix = text(game, "winePrefixPath");
+        let prefix = prefix.map(|prefix| crate::wine::named_prefix_path(prefix, &home));
+        let folder = install(game, downloads.get(id));
+        let loads = |path: &PathBuf| {
+            let path = real(path);
+            around && own != path && own.starts_with(&path) && other() && !library(&path)
+        };
+        let there = program(game).is_some_and(|program| program.exists());
+        folder.iter().chain(&prefix).any(|path| shares(path))
+            || (there && folder.iter().chain(&prefix).any(loads))
+    };
+    let (_, game) = games
+        .iter()
+        .find(|(id, game)| id != key && free(game) && conflicts(id, game))?;
+    let title = text(game, "title").unwrap_or("another game");
+    Some(format!("\"{title}\", which runs without the sandbox"))
+}
+
+fn is_mount(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let device = |path: &Path| path.metadata().map(|found| found.dev()).ok();
+    let parent = folder.parent();
+    parent.is_none_or(|parent| device(parent) != device(folder))
 }
 
 fn folder(download: &Value) -> Option<(&Path, &str)> {
@@ -160,7 +213,8 @@ mod tests {
         let db = Db::open(dir.join("db")).unwrap();
         let top = dir.join("Skyrim");
         std::fs::create_dir_all(top.join("bin")).unwrap();
-        let shared = |key, folder: &Path| holds_other_downloads(&db, key, folder);
+        std::fs::write(top.join("L.exe"), "").unwrap();
+        let shared = |key, folder: &Path| conflict(&db, key, folder, true).is_some();
         let game = |off: bool| {
             let program = top.join("bin/Skyrim.exe");
             let record = json!({ "executablePath": program, "sandboxDisabled": off });
@@ -184,10 +238,32 @@ mod tests {
             .unwrap();
         game(false);
         assert!(shared("steam:1", &top.join("bin")));
+        assert!(!holds_other_downloads(&db, "steam:1", &top.join("bin")));
+        // the same prefix
+        let prefix = dir.join("pfx");
+        let free = json!({ "winePrefixPath": prefix, "sandboxDisabled": true, "title": "Free" });
+        db.put_in(keys::GAMES, "custom:prefix", &free).unwrap();
+        assert!(
+            conflict(&db, "steam:2", &prefix, true)
+                .unwrap()
+                .contains("Free")
+        );
+        db.delete_in(keys::GAMES, "custom:prefix").unwrap();
+        // a loose program in the folder of all games
+        for (id, folder) in [("custom:c", "C"), ("custom:d", "D")] {
+            let game = json!({ "executablePath": dir.join(folder).join("g.exe") });
+            db.put_in(keys::GAMES, id, &game).unwrap();
+        }
+        std::fs::write(dir.join("loose.exe"), "").unwrap();
+        let loose = json!({ "executablePath": dir.join("loose.exe"), "sandboxDisabled": true });
+        db.put_in(keys::GAMES, "custom:loose", &loose).unwrap();
+        assert!(!shared("custom:c", &dir.join("C")) && shared("custom:d", &dir));
+        db.delete_in(keys::GAMES, "custom:loose").unwrap();
         db.delete_in(keys::GAMES, "custom:launcher").unwrap();
         game(true);
+        // it could make the missing program
         std::fs::remove_dir_all(top.join("bin")).unwrap();
-        assert!(!shared("custom:launcher", &top));
+        assert!(shared("custom:launcher", &top));
         let added = json!({ "downloadDirectories": [{ "path": "/mnt/more" }] });
         db.put(keys::USER_PREFERENCES, &added).unwrap();
         assert!(shared("custom:a", Path::new("/mnt/more")));

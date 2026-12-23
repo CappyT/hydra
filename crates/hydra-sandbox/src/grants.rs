@@ -121,6 +121,37 @@ fn hold(path: &Path, real: impl Fn() -> Result<PathBuf, String>) -> Result<regis
     }
 }
 
+/// Whether nothing is at `path`, or something that Hydra or a game made.
+pub fn is_ours(path: &Path) -> io::Result<bool> {
+    let found = match path.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        found => found?,
+    };
+    if found.is_dir() && path.read_dir()?.next().is_none() {
+        return Ok(true);
+    }
+    let state = own_state().ok_or_else(|| io::Error::other("the data folder is not known"))?;
+    let real = path.canonicalize()?;
+    Ok(all(&state)?.iter().any(|folder| {
+        let known = folder.canonicalize();
+        path == folder || known.is_ok_and(|known| real.starts_with(known))
+    }))
+}
+
+/// Before the launcher writes to a name that a server or a torrent chose: it
+/// must not be a folder of the user. A removal deletes only what [`is_ours`].
+pub fn claim(path: &Path) -> Result<(), String> {
+    let failed = |error: io::Error| format!("{}: {error}", path.display());
+    if !is_ours(path).map_err(failed)? {
+        return Err(format!(
+            "{} is there already and is not from Hydra. Rename it or choose another folder.",
+            path.display()
+        ));
+    }
+    let state = own_state().ok_or("The data folder is not known")?;
+    remember(&state, &[path.to_path_buf()]).map_err(failed)
+}
+
 /// Adds `folders` to the list.
 pub fn remember(state: &Path, folders: &[PathBuf]) -> io::Result<()> {
     let known: std::collections::HashSet<PathBuf> = all(state)?.into_iter().collect();

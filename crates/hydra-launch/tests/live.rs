@@ -689,6 +689,18 @@ fn a_program_beside_other_downloads_does_not_start() {
     put("steam:7", "Other").unwrap();
     let error = bench.launch("single", &root.join("canary")).unwrap_err();
     assert!(error.contains("a folder of its own"), "{error}");
+
+    // a game without the sandbox loads the libraries of the same prefix
+    let prefix = bench.folder("shared-pfx");
+    let own = bench.canary("contained");
+    bench.game("contained", json!({"winePrefixPath": prefix}));
+    bench.launch("contained", &own.join("canary")).unwrap();
+    bench.game(
+        "free",
+        json!({"winePrefixPath": prefix, "sandboxDisabled": true, "title": "Free"}),
+    );
+    let error = bench.launch("contained", &own.join("canary")).unwrap_err();
+    assert!(error.contains("\"Free\""), "{error}");
 }
 
 /// One native game of the system in the library stops every emulator.

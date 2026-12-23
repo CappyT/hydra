@@ -186,6 +186,27 @@ fn remove(path: &Path, directory: bool) -> Result<(), String> {
     ))
 }
 
+/// Whether the download made its folder. A torrent or a server chooses the name,
+/// and a folder of the user can have it.
+fn owned(download: &Map<String, Value>, folder: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let base = download.get("downloadPath").and_then(Value::as_str);
+        let first = base
+            .and_then(|base| folder.strip_prefix(base).ok())
+            .and_then(|inside| inside.components().next());
+        let top = base
+            .zip(first)
+            .map(|(base, first)| Path::new(base).join(first));
+        hydra_sandbox::grants::is_ours(top.as_deref().unwrap_or(folder)).unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (download, folder);
+        true
+    }
+}
+
 /// Removes a Hydra download's files (Epic installs are a TODO).
 pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Result<(), String> {
     // a PS4 PKG extraction of these files stops first
@@ -199,11 +220,16 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         return Err("TODO(downloads): removing Epic installations".into());
     }
     let folder = folder_path(&download);
+    let mut foreign = None;
     if let Some(folder) = &folder {
         // a game can have put a link in the way to it
         let _held = reach(folder)?;
-        remove(folder, true)?;
-        remove(Path::new(&format!("{}.meta", folder.display())), false)?;
+        if owned(&download, folder) {
+            remove(folder, true)?;
+            remove(Path::new(&format!("{}.meta", folder.display())), false)?;
+        } else {
+            foreign = Some(folder.clone());
+        }
     }
     let volumes = if delete_source_archive {
         source_archive(&download)
@@ -265,7 +291,13 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
             }
         }
     });
-    Ok(())
+    match foreign {
+        Some(folder) => Err(format!(
+            "{} is not from Hydra, so its files stay.",
+            folder.display()
+        )),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -314,6 +346,34 @@ mod fork_tests {
                 "{folder}"
             );
         }
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A refused download has the name of a folder of the user.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_removal_keeps_a_folder_of_the_user() {
+        if hydra_sandbox::grants::own_state().is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hydra-foreign-{}", std::process::id()));
+        let own = dir.join("Games/Hades");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("save"), "x").unwrap();
+        let db = Db::open(dir.join("db")).unwrap();
+        let record = json!({"downloadPath": dir.join("Games"), "folderName": "Hades"});
+        db.put_in(keys::DOWNLOADS, "steam:1", &record).unwrap();
+        let error = delete_game_folder(&db, "steam:1", false).unwrap_err();
+        assert!(error.contains("not from Hydra") && own.join("save").exists());
+        assert!(db.get_in::<Value>(keys::DOWNLOADS, "steam:1").is_none());
+        // the same folder from a download
+        std::fs::remove_file(own.join("save")).unwrap();
+        drop(crate::folder_hold::enter(&dir.join("Games"), Path::new("Hades")).unwrap());
+        std::fs::write(own.join("save"), "x").unwrap();
+        db.put_in(keys::DOWNLOADS, "steam:1", &record).unwrap();
+        delete_game_folder(&db, "steam:1", false).unwrap();
+        assert!(!own.exists());
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }

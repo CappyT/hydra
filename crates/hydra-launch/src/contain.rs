@@ -88,8 +88,8 @@ pub struct Contained {
     use_gamescope: Option<bool>,
     /// The folders of all games.
     library: Vec<PathBuf>,
-    /// [`hydra_core::game_folders::holds_other_downloads`]
-    shared: bool,
+    /// [`hydra_core::game_folders::conflict`], and the folder of it.
+    shared: Option<(PathBuf, String)>,
 }
 
 /// One start of a [`Contained`].
@@ -121,8 +121,17 @@ impl Contained {
                 .as_ref()
                 .map(|(root, folder)| (Path::new(root), folder.as_str())),
         );
+        let prefix = text(&game, "winePrefixPath");
+        let prefix = prefix
+            .map(|prefix| hydra_core::wine::named_prefix_path(&prefix, &hydra_core::wine::home()));
+        let shared = std::iter::once(&game_dir)
+            .chain(&prefix)
+            .find_map(|folder| {
+                let other = hydra_core::game_folders::conflict(db, key, folder, true)?;
+                Some((folder.clone(), other))
+            });
         Contained {
-            shared: hydra_core::game_folders::holds_other_downloads(db, key, &game_dir),
+            shared,
             kind,
             key: key.to_string(),
             settings: Settings::resolve(&preferences, &game),
@@ -144,7 +153,7 @@ impl Contained {
             home: None,
             use_gamescope: None,
             library: hydra_core::game_folders::all(db),
-            shared: false,
+            shared: None,
         }
     }
 
@@ -159,7 +168,7 @@ impl Contained {
             home: None,
             use_gamescope: None,
             library: Vec::new(),
-            shared: false,
+            shared: None,
         }
     }
 
@@ -194,12 +203,13 @@ impl Contained {
                 "Big Picture test run: no launch".into(),
             ));
         }
-        if self.shared && self.sandboxed() {
+        if let Some((folder, other)) = &self.shared
+            && self.sandboxed()
+        {
             return Err(SandboxError::Refused(format!(
-                "{} is shared with other downloads or with a game that runs without the sandbox, \
-                 and a game can change its whole folder. Move this program to a folder of its own, \
-                 or turn the sandbox on for the other game.",
-                self.game_dir.display()
+                "This game could change {other}, because it gets the whole folder {}. \
+                 It needs a folder of its own and a prefix of its own.",
+                folder.display()
             )));
         }
         // a second start of a game replaces the first

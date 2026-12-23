@@ -25,6 +25,8 @@ pub enum Failure {
     /// `pkg-keys-unavailable`: a PS4 PKG couldn't be opened without the
     /// keys (offline on the first extraction).
     Ps4PkgKeysUnavailable,
+    /// The text for the user.
+    Refused(String),
     Other,
 }
 
@@ -269,7 +271,8 @@ impl Extraction {
         match held {
             Ok(held) => Some(held),
             Err(error) => {
-                self.fail(&error, Some(&base.join(&folder)), Failure::Other);
+                let reason = Failure::Refused(error.clone());
+                self.fail(&error, Some(&base.join(&folder)), reason);
                 None
             }
         }

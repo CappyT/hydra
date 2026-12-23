@@ -1054,6 +1054,14 @@ fn target_directory(
 fn enter_install(dir: &Path) -> Result<registry::Held, InstallError> {
     let failed = |e: String| InstallError(format!("install_failed: {e}"));
     let held = grants::enter(dir).map_err(failed)?;
+    // The server chooses the name, and an uninstall deletes the folder. A marker
+    // is from an earlier install.
+    if !dir.join(INSTALL_MARKER_FILE).is_file() {
+        grants::claim(dir).map_err(|error| {
+            log::error!("{error}");
+            InstallError("install_folder_unwritable".into())
+        })?;
+    }
     fs::create_dir_all(dir).map_err(|e| failed(e.to_string()))?;
     hydra_sandbox::links::sanitize(dir).map_err(|e| failed(e.to_string()))?;
     Ok(held)
@@ -3233,6 +3241,9 @@ mod planted {
         fs::remove_file(&install).unwrap();
         drop(enter_install(&install).unwrap());
         assert!(install.is_dir());
+        // a folder of the user with the name of the port
+        assert!(enter_install(&user).is_err());
+        assert_eq!(fs::read_to_string(user.join("thesis")).unwrap(), "years");
         fs::remove_dir_all(&dir).unwrap();
     }
 
