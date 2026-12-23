@@ -100,6 +100,7 @@ The first start asks before it writes anything. The import copies the database, 
 | `tools/dev/run.sh cargo test --workspace` | logic, and byte parity of the sandbox with the Electron fork |
 | `node crates/hydra-sandbox/tests/golden/generate.mjs` | writes the parity fixtures from commit `bbf5bba42` |
 | `tools/dev/matrix.sh` | each route starts a canary, which must be inside the sandbox |
+| `tools/dev/e2e.sh` | the real launcher: a deep link starts a game in the sandbox, its save is backed up and restored, and nothing outlives the launcher |
 | `hydra-sandbox-selftest` | the protections against [hydra-sandbox-probe](https://github.com/CappyT/hydra-sandbox-probe), and that each broken protection is noticed |
 | `tools/lint/starts.sh` and clippy | no program starts outside the reviewed places |
 

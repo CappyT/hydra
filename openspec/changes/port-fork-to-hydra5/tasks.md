@@ -8,7 +8,7 @@ Do each group after the groups before it. Until group 4 is done, a build of this
 
 - [x] 1.1 Add `tools/dev/Containerfile` and `tools/dev/run.sh`, and remove the use of `hydra-save-stats`. Verify that `cargo check --workspace --all-targets --locked` passes in the container
 - [x] 1.2 Turn off upstream's automatic import (`crates/hydra-gpui/src/main.rs:283`). Verify that a start with a generated Electron user data folder reads nothing from it
-- [ ] 1.3 Set the public endpoints of the reference in `.env`. Verify that a debug build opens Home on the host with `HYDRA_USER_DATA` and `HYDRA_ELECTRON_USER_DATA` set to empty folders
+- [x] 1.3 Set the public endpoints of the reference in `.env`. Verify that a debug build opens Home on the host with `HYDRA_USER_DATA` and `HYDRA_ELECTRON_USER_DATA` set to empty folders
 - [x] 1.4 Port the pinned downloads of the reference `scripts/postinstall.cjs` to `tools/fetch-binaries.sh` for umu, 7-Zip and ludusavi. Verify that a wrong hash fails and that development builds use these files
 - [x] 1.5 Replace `.github/workflows` with one job for format, lint and tests on `hydra5` and pull requests. Verify with `actionlint`, a green run, and a red run with a broken test
 - [x] 1.6 Write `AGENTS.md` and `docs/FORK.md` for this line: policies, build, checks, merge review. Verify that every path they name exists
@@ -57,7 +57,7 @@ Each task that changes a route adds its case to the matrix.
 
 - [x] 5.1 Force the signed-out state in `HydraApi`, stored user details and subscription checks. Verify that an imported session sends no token
 - [x] 5.2 Filter `/features` in `HydraApi`. Verify that, with every known flag served as on, only the allowlisted flags are on
-- [ ] 5.3 Turn off analytics, update health reports, Recap, support chat and account web windows, and put WebKitGTK behind a cargo feature. Verify that `ldd` shows no WebKitGTK, and that a start with the analytics variables set contacts only hosts listed in `docs/FORK.md`
+- [x] 5.3 Turn off analytics, update health reports, Recap, support chat and account web windows, and put WebKitGTK behind a cargo feature. Verify that `ldd` shows no WebKitGTK, and that a start with the analytics variables set contacts only hosts listed in `docs/FORK.md`
 - [ ] 5.4 Hide account elements on desktop screens. Verify that a screenshot of each screen, in English and Italian, shows no element that the accountless-mode spec forbids
 - [ ] 5.5 Hide account elements on Big Picture screens. Verify as in 5.4
 - [x] 5.6 Add the local branch of collections (design D17), and make pins, favourites, download sources and SteamGridDB work signed out. Verify that the first four survive a restart and that an artwork search returns images
@@ -70,13 +70,13 @@ Each task that changes a route adds its case to the matrix.
 ## 7. Local saves
 
 - [x] 7.1 Port planner, artifact checks, retention and both backends to `hydra-local-save`. Verify all reference tests of these modules
-- [ ] 7.2 Run ludusavi in the scan profile and port the restore on `hostile_fs`, with the folder rule for classics. Verify the reference restore tests, that the target of a link outside the save folder is not in the backup, and that each app restores a backup of the other
-- [ ] 7.3 Connect restore-before-launch and backup-after-close to the registry. Verify each scenario of the local-saves spec with the canary as the game, also for a custom game
+- [x] 7.2 Run ludusavi in the scan profile and port the restore on `hostile_fs`, with the folder rule for classics. Verify the reference restore tests, that the target of a link outside the save folder is not in the backup, and that each app restores a backup of the other
+- [x] 7.3 Connect restore-before-launch and backup-after-close to the registry. Verify each scenario of the local-saves spec with the canary as the game, also for a custom game
 - [ ] 7.4 Add backup screens and settings to desktop and Big Picture. Verify that each setting of the reference is visible and changes its stored value
 
 ## 8. Settings and migration
 
-- [ ] 8.1 Add the controls of the sandbox, seccomp, network, permissions, gamescope, shared IPC and extra paths, with the texts of the reference, on desktop and Big Picture. Verify that each control changes the built sandbox profile
+- [x] 8.1 Add the controls of the sandbox, seccomp, network, permissions, gamescope, shared IPC and extra paths, with the texts of the reference, on desktop and Big Picture. Verify that each control changes the built sandbox profile
 - [x] 8.2 Show the import dialog before the database opens, and check the Electron lock at the import, after the copy and at every start. Verify that nothing is written before the confirmation or after a refusal, and that a held lock stops the start
 - [x] 8.3 Import database, device id, ludusavi configuration and backup location, store the existing sandbox home in each game record, and write the completion marker last. Verify on a generated Electron profile that every fork setting applies, that a native save is found, that the first launch creates no conflict, and that an interrupted import repeats
 - [ ] 8.4 Add `--no-tray`, the Steam shortcut target, the host-dependency check and the gaming-mode wrapper of the reference. Verify the flags, that the shortcut starts its game, and that the check names a missing tool
@@ -98,7 +98,7 @@ Each task that changes a route adds its case to the matrix.
 
 ## 11. Acceptance
 
-- [ ] 11.1 Run the full matrix in CI. Verify that every route of design D3 has a case
+- [x] 11.1 Run the full matrix in CI. Verify that every route of design D3 has a case
 - [ ] 11.2 Run the selftest on the host and on the owner's Steam Deck. Verify exit code 0 and that each skipped check has a named reason. Needs the owner
 - [ ] 11.3 Compare listeners, contacted hosts, linked libraries and child processes of the final build with the reference. Verify that each addition has an entry in `docs/FORK.md`
 - [ ] 11.4 Give the final diff to reviewers who wrote none of it, with the task to pass a limit of the policy table. Verify that no such way stays open

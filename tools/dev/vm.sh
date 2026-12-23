@@ -58,7 +58,7 @@ users:
   - name: tester
     uid: 1000
     lock_passwd: true
-packages: [bubblewrap, passt, nftables, iproute, util-linux, pipewire-pulseaudio, wireplumber, pulseaudio-utils, webkit2gtk4.1, xorg-x11-server-Xvfb]
+packages: [bubblewrap, passt, nftables, iproute, util-linux, pipewire-pulseaudio, wireplumber, pulseaudio-utils, webkit2gtk4.1, xorg-x11-server-Xvfb, mesa-vulkan-drivers, libxkbcommon-x11, alsa-lib, gtk3, dejavu-sans-fonts]
 write_files:
   # Stand-ins for programs that a route starts by name: they run the canary of
   # the working folder. xdg-open only records its call.
