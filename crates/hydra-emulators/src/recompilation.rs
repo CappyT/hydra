@@ -13,21 +13,25 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use hydra_core::api::{HydraApi, Options};
 use hydra_core::library_actions;
 use hydra_db::{Db, keys};
+use hydra_launch::args::LaunchCommand;
 use hydra_launch::watcher;
+use hydra_sandbox::SandboxError;
+use hydra_sandbox::launch::Output;
+use hydra_sandbox::registry::{self, Running};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::recompilation_port::{self as port, Port, Quiet, rom_files};
+
 const INSTALL_MARKER_FILE: &str = ".hydra-recompilation.json";
-const ROM_CHOICE_FILE: &str = ".hydra-recompilation-rom.json";
 const EXTRACTED_ROM_FOLDER: &str = ".hydra-rom";
 const ARCHIVE_EXTENSIONS: [&str; 3] = [".zip", ".7z", ".rar"];
 const ROM_SCAN_DEPTH: usize = 2;
@@ -111,6 +115,8 @@ pub enum Event {
     /// An error toast (rom_update_required, a port that refuses other game
     /// versions): the port's name and the game version it needs.
     RomUpdateRequired { name: String, version: String },
+    /// The sandbox refused the start of a port, with the reason for the user.
+    LaunchRefused(String),
 }
 
 static LISTENER: OnceLock<Box<dyn Fn(Event) + Send + Sync>> = OnceLock::new();
@@ -339,13 +345,14 @@ pub struct Marker {
 }
 
 pub fn read_marker(dir: &Path) -> Option<Marker> {
-    serde_json::from_str(&fs::read_to_string(dir.join(INSTALL_MARKER_FILE)).ok()?).ok()
+    serde_json::from_slice(&port::read_in(dir, INSTALL_MARKER_FILE)?).ok()
 }
 
 fn write_marker(dir: &Path, marker: &Marker) -> std::io::Result<()> {
-    fs::write(
-        dir.join(INSTALL_MARKER_FILE),
-        serde_json::to_string_pretty(marker).unwrap_or_default(),
+    port::write_in(
+        dir,
+        INSTALL_MARKER_FILE,
+        &serde_json::to_vec_pretty(marker).unwrap_or_default(),
     )
 }
 
@@ -374,10 +381,20 @@ pub fn base_directory(install: &Path) -> PathBuf {
 /// Expands <base>, <home>, <winLocalAppData>, <winAppData>, <xdgData>,
 /// <xdgConfig>, <appData> and {romName}.
 pub fn resolve_path(template: &str, base: &Path, rom_name: &str) -> PathBuf {
-    let home = crate::paths::home();
+    resolve_path_in(template, base, rom_name, None)
+}
+
+/// [`resolve_path`] with the home of a port in the place of the user's.
+pub(crate) fn resolve_path_in(
+    template: &str,
+    base: &Path,
+    rom_name: &str,
+    own_home: Option<&Path>,
+) -> PathBuf {
+    let home = own_home.map_or_else(crate::paths::home, Path::to_path_buf);
     let xdg_dir = |variable: &str, fallback: PathBuf| {
         std::env::var_os(variable)
-            .filter(|v| !v.is_empty() && crate::paths::test_home().is_none())
+            .filter(|v| !v.is_empty() && own_home.is_none() && crate::paths::test_home().is_none())
             .map(PathBuf::from)
             .unwrap_or(fallback)
     };
@@ -491,19 +508,21 @@ fn collect_executables(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A link that leaves the root changes nothing.
 #[cfg(unix)]
-fn make_executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = fs::metadata(path) {
-        let _ = fs::set_permissions(
-            path,
-            fs::Permissions::from_mode(meta.permissions().mode() | 0o111),
-        );
+fn make_executable(root: &Path, path: &Path) {
+    let change = || -> std::io::Result<()> {
+        let (root, path) = (root.canonicalize()?, path.canonicalize()?);
+        let inside = path.strip_prefix(&root).map_err(std::io::Error::other)?;
+        hydra_sandbox::hostile_fs::Root::open(&root)?.add_execute(inside)
+    };
+    if let Err(error) = change() {
+        log::warn!("cannot make {} executable: {error}", path.display());
     }
 }
 
 #[cfg(not(unix))]
-fn make_executable(_path: &Path) {}
+fn make_executable(_root: &Path, _path: &Path) {}
 
 /// The override (or AppRun) inside the root.
 pub fn declared_entry(root: &Path, override_name: Option<&str>) -> Option<PathBuf> {
@@ -517,7 +536,7 @@ pub fn declared_entry(root: &Path, override_name: Option<&str>) -> Option<PathBu
             continue;
         }
         if path.is_file() {
-            make_executable(&path);
+            make_executable(root, &path);
             return Some(path);
         }
     }
@@ -563,7 +582,7 @@ pub fn find_executable(
 }
 
 #[cfg(unix)]
-fn restore_executable_bits(dir: &Path, depth: usize) {
+fn restore_executable_bits(root: &Path, dir: &Path, depth: usize) {
     if depth > EXECUTABLE_SCAN_DEPTH {
         return;
     }
@@ -573,15 +592,17 @@ fn restore_executable_bits(dir: &Path, depth: usize) {
     for entry in entries.flatten() {
         let path = entry.path();
         match entry.file_type() {
-            Ok(t) if t.is_dir() => restore_executable_bits(&path, depth + 1),
-            Ok(t) if t.is_file() && looks_like_linux_executable(&path) => make_executable(&path),
+            Ok(t) if t.is_dir() => restore_executable_bits(root, &path, depth + 1),
+            Ok(t) if t.is_file() && looks_like_linux_executable(&path) => {
+                make_executable(root, &path)
+            }
             _ => {}
         }
     }
 }
 
 #[cfg(not(unix))]
-fn restore_executable_bits(_dir: &Path, _depth: usize) {}
+fn restore_executable_bits(_root: &Path, _dir: &Path, _depth: usize) {}
 
 // ---- install state
 
@@ -656,24 +677,8 @@ pub fn install_state(db: &Db, r: &Ref, downloads: &Path) -> InstallState {
     }
 }
 
-/// The file can't be opened for writing.
-fn is_in_use(executable: Option<&str>) -> bool {
-    let Some(executable) = executable else {
-        return false;
-    };
-    match fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(executable)
-    {
-        Ok(_) => false,
-        // EBUSY / ETXTBSY; on Windows a sharing violation (32)
-        Err(e) => matches!(e.raw_os_error(), Some(16 | 26 | 32)),
-    }
-}
-
-fn is_port_running(r: &Ref, executable: Option<&str>) -> bool {
-    set_has(&LAUNCHING, &r.slug) || is_running(r) || is_in_use(executable)
+fn is_port_running(r: &Ref, install: &Path) -> bool {
+    set_has(&LAUNCHING, &r.slug) || is_running(r) || registry::holds(install)
 }
 
 fn pick_asset(assets: &[Value]) -> Option<&Value> {
@@ -906,45 +911,17 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 
 const APPIMAGE_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// Some AppImages (Nix-built ones like bbport's) hold a compressed stream
-/// before the image that 7-Zip opens instead, and symlinks 7-Zip refuses. The
-/// AppImage's own extractor handles both; it lands in `squashfs-root`. Killed
-/// after 10 minutes.
-fn extract_appimage_with_itself(appimage: &Path, staging: &Path) -> Result<(), String> {
-    let mut cmd = hydra_core::process::command(appimage);
-    cmd.arg("--appimage-extract")
-        .current_dir(staging)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // without Hydra's own AppImage variables
-    for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
-        cmd.env_remove(key);
-    }
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + APPIMAGE_EXTRACT_TIMEOUT;
-    loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) if status.success() => return Ok(()),
-            Some(status) => {
-                return Err(format!(
-                    "--appimage-extract exited with {:?}",
-                    status.code()
-                ));
-            }
-            None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("--appimage-extract timed out".into());
-            }
-            None => std::thread::sleep(Duration::from_millis(200)),
-        }
-    }
-}
-
 /// 7-Zip, else (Linux, an AppImage 7-Zip can't open) the AppImage's own
 /// extractor.
-fn extract_release_archive(archive: &Path, asset_name: &str, staging: &Path) -> Result<(), String> {
+/// Some AppImages (Nix-built ones like bbport's) hold a compressed stream
+/// before the image that 7-Zip opens instead, and symlinks 7-Zip refuses.
+fn extract_release_archive(
+    db: &Db,
+    slug: &str,
+    archive: &Path,
+    asset_name: &str,
+    staging: &Path,
+) -> Result<(), String> {
     let error = match hydra_archive::seven_zip::extract(archive, staging, &[], &|_| {}) {
         Ok(_) => return Ok(()),
         Err(error) => error,
@@ -963,11 +940,13 @@ fn extract_release_archive(archive: &Path, asset_name: &str, staging: &Path) -> 
         fs::set_permissions(archive, fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
     }
-    extract_appimage_with_itself(archive, staging)
+    Port::unpack(db, slug, archive, staging, APPIMAGE_EXTRACT_TIMEOUT)
 }
 
 /// Extracts into `<install>.partial`, then copies over the install folder.
 fn extract_release(
+    db: &Db,
+    slug: &str,
     archive: &Path,
     asset_name: &str,
     install: &Path,
@@ -988,7 +967,7 @@ fn extract_release(
             let name = Path::new(asset_name).file_name().unwrap_or_default();
             fs::copy(archive, staging.join(name)).map_err(|e| failed(e.to_string()))?;
         } else {
-            extract_release_archive(archive, asset_name, &staging).map_err(failed)?;
+            extract_release_archive(db, slug, archive, asset_name, &staging).map_err(failed)?;
         }
         for _ in 0..MAX_NESTED_ARCHIVES {
             let Some(entry) = single_entry(&staging) else {
@@ -1002,11 +981,12 @@ fn extract_release(
                 .map_err(failed)?;
             let _ = fs::remove_file(entry.path());
         }
+        hydra_sandbox::links::sanitize(&staging).map_err(|e| failed(e.to_string()))?;
         let root = match single_entry(&staging) {
             Some(e) if e.file_type().is_ok_and(|t| t.is_dir()) => e.path(),
             _ => staging.clone(),
         };
-        restore_executable_bits(&root, 0);
+        restore_executable_bits(&root, &root, 0);
         let executable = find_executable(&root, port_name, override_name)
             .ok_or_else(|| InstallError("no_executable".into()))?;
         fs::create_dir_all(install).map_err(|e| failed(e.to_string()))?;
@@ -1092,7 +1072,7 @@ pub fn install(ctx: &Ctx, r: &Ref, parent: Option<&str>) -> ActionResult {
     let mut archive: Option<PathBuf> = None;
     let mut install_dir: Option<PathBuf> = None;
     let mut preparing = false;
-    let result = if is_port_running(r, current.executable_path.as_deref()) {
+    let result = if is_port_running(r, &install_directory(ctx.db, &r.slug, ctx.downloads)) {
         set_remove(&INSTALLING, &r.slug);
         return ActionResult::fail("running");
     } else {
@@ -1161,7 +1141,17 @@ pub fn install(ctx: &Ctx, r: &Ref, parent: Option<&str>) -> ActionResult {
                 .and_then(Value::as_str)
                 .unwrap_or(&r.slug)
                 .to_string();
+            // The port cannot start while its files change, and what it left
+            // in its folder must not redirect a write.
+            fs::create_dir_all(&dir).map_err(|e| InstallError(format!("install_failed: {e}")))?;
+            // Not its home: a release that unpacks itself runs there.
+            let _quiet = registry::quiet(std::slice::from_ref(&dir))
+                .ok_or_else(|| InstallError("install_failed: the port is running".into()))?;
+            hydra_sandbox::links::sanitize(&dir)
+                .map_err(|e| InstallError(format!("install_failed: {e}")))?;
             let executable = extract_release(
+                ctx.db,
+                &r.slug,
                 &path,
                 &release.asset_name,
                 &dir,
@@ -1249,14 +1239,14 @@ pub fn install(ctx: &Ctx, r: &Ref, parent: Option<&str>) -> ActionResult {
 
 pub fn uninstall(db: &Db, r: &Ref, downloads: &Path) -> ActionResult {
     let dir = install_directory(db, &r.slug, downloads);
-    let Some(marker) = read_marker(&dir).filter(|m| m.slug == r.slug) else {
+    if read_marker(&dir).is_none_or(|m| m.slug != r.slug) {
         remove_disc(db, r);
         return ActionResult::fail("not_installed");
-    };
+    }
     if set_has(&INSTALLING, &r.slug) {
         return ActionResult::fail("already_installing");
     }
-    if is_port_running(r, marker.executable_path.as_deref()) {
+    if is_port_running(r, &dir) {
         return ActionResult::fail("running");
     }
     if let Err(e) = fs::remove_dir_all(&dir) {
@@ -1264,6 +1254,7 @@ pub fn uninstall(db: &Db, r: &Ref, downloads: &Path) -> ActionResult {
         return ActionResult::fail("uninstall_failed");
     }
     let _ = db.delete_in(keys::RECOMPILATION_INSTALLS, &r.slug);
+    let _ = db.delete_in(keys::RECOMPILATION_ROM_CHOICES, &choice_key(&dir));
     remove_disc(db, r);
     ActionResult::ok()
 }
@@ -1396,6 +1387,7 @@ pub fn reconcile_discs(db: &Db, api: &HydraApi) {
                         .get("iconUrl")
                         .and_then(Value::as_str)
                         .map(str::to_string);
+                    let _quiet = registry::quiet(std::slice::from_ref(&dir));
                     let _ = write_marker(
                         &dir,
                         &Marker {
@@ -1471,18 +1463,21 @@ struct RomChoice {
     checked_from: Option<String>,
 }
 
-fn read_choice(install: &Path) -> Option<RomChoice> {
-    let choice: RomChoice =
-        serde_json::from_str(&fs::read_to_string(install.join(ROM_CHOICE_FILE)).ok()?).ok()?;
-    (choice.source == "library" || choice.source == "file").then_some(choice)
+fn choice_key(install: &Path) -> String {
+    let path = std::path::absolute(install).unwrap_or_else(|_| install.to_path_buf());
+    path.to_string_lossy().into_owned()
 }
 
-fn write_choice(install: &Path, choice: &RomChoice) -> std::io::Result<()> {
-    fs::create_dir_all(install)?;
-    fs::write(
-        install.join(ROM_CHOICE_FILE),
-        serde_json::to_string_pretty(choice).unwrap_or_default(),
-    )
+fn read_choice(db: &Db, install: &Path) -> Option<RomChoice> {
+    db.get_in(keys::RECOMPILATION_ROM_CHOICES, &choice_key(install))
+        .filter(|choice: &RomChoice| choice.source == "library" || choice.source == "file")
+}
+
+fn write_choice(db: &Db, install: &Path, choice: &RomChoice) {
+    let key = choice_key(install);
+    if let Err(error) = db.put_in(keys::RECOMPILATION_ROM_CHOICES, &key, choice) {
+        log::error!("cannot save the ROM choice of {key}: {error}");
+    }
 }
 
 fn has_extension(path: &str, extensions: &[String]) -> bool {
@@ -1707,25 +1702,27 @@ pub struct RomState {
     pub extensions: Vec<String>,
 }
 
-fn copy_target(meta: &RomMeta, base: &Path, rom_name: &str) -> Option<PathBuf> {
+fn copy_target(meta: &RomMeta, port: &Port, rom_name: &str) -> Option<PathBuf> {
     meta.copy_to
         .get(platform_key())
-        .map(|t| resolve_path(t, base, rom_name))
+        .map(|t| port.resolve(t, rom_name))
 }
 
 /// An imported file exists, or the copied ROM is in place.
-fn is_port_ready(meta: &RomMeta, base: &Path, choice: Option<&RomChoice>) -> bool {
+fn is_port_ready(meta: &RomMeta, port: &Port, choice: Option<&RomChoice>) -> bool {
     let imported = meta
         .imported
         .as_ref()
         .and_then(|i| i.get(platform_key()))
         .cloned()
         .unwrap_or_default();
-    if imported.iter().any(|t| resolve_path(t, base, "").is_file()) {
+    if imported.iter().any(|t| port.is_file(&port.resolve(t, ""))) {
         return true;
     }
-    copy_target(meta, base, "").is_some()
-        && is_file(choice.and_then(|c| c.prepared_target.as_deref()))
+    copy_target(meta, port, "").is_some()
+        && choice
+            .and_then(|c| c.prepared_target.as_deref())
+            .is_some_and(|target| port.is_file(Path::new(target)))
 }
 
 pub fn rom_state(db: &Db, r: &Ref, downloads: &Path) -> RomState {
@@ -1733,7 +1730,7 @@ pub fn rom_state(db: &Db, r: &Ref, downloads: &Path) -> RomState {
     // an empty ROM kind without the port's metadata
     let kind = meta.clone().unwrap_or_default();
     let dir = install_directory(db, &r.slug, downloads);
-    let choice = read_choice(&dir);
+    let choice = read_choice(db, &dir);
     let extensions = kind.extensions.clone();
     let library = library_rom_path(db, &r.object_id, &kind);
     let rom_path = match choice.as_ref().map(|c| c.source.as_str()) {
@@ -1744,7 +1741,7 @@ pub fn rom_state(db: &Db, r: &Ref, downloads: &Path) -> RomState {
         _ => None,
     };
     let is_ready = meta.as_ref().is_some_and(|m| {
-        is_port_ready(m, &base_directory(&dir), choice.as_ref())
+        is_port_ready(m, &Port::new(db, &r.slug, &dir), choice.as_ref())
             || (m.prepare_on_update
                 && rom_path.is_some()
                 && choice.as_ref().and_then(|c| c.prepared_from.clone()) == rom_path
@@ -1862,7 +1859,7 @@ fn to_chosen_path(path: Option<&str>, meta: &RomMeta) -> Option<String> {
 /// The game folder chosen for a folder port (the library's or a picked one),
 /// when it is one.
 fn chosen_game_folder(db: &Db, r: &Ref, meta: &RomMeta, downloads: &Path) -> Option<String> {
-    let choice = read_choice(&install_directory(db, &r.slug, downloads))?;
+    let choice = read_choice(db, &install_directory(db, &r.slug, downloads))?;
     let folder = match choice.source.as_str() {
         "library" => library_rom_path(db, &r.object_id, meta),
         "file" => choice.path,
@@ -2046,7 +2043,7 @@ pub fn set_rom(
     }
     let path = rom_path.as_deref();
     let dir = install_directory(db, &r.slug, downloads);
-    let previous = read_choice(&dir);
+    let previous = read_choice(db, &dir);
     let chosen = if source == "file" {
         path.map(str::to_string)
     } else {
@@ -2055,7 +2052,8 @@ pub fn set_rom(
     let checked = chosen
         .as_deref()
         .is_some_and(|p| is_folder_rom(&meta) || !is_archive(p));
-    let _ = write_choice(
+    write_choice(
+        db,
         &dir,
         &RomChoice {
             prepared_from: previous.as_ref().and_then(|p| p.prepared_from.clone()),
@@ -2159,35 +2157,18 @@ fn unpack_rom(rom: &str, install: &Path, extensions: &[String]) -> Result<String
         .ok_or_else(|| "rom_not_found".to_string())
 }
 
-fn write_rom_file(source: &str, destination: &Path, format: Option<&str>) -> std::io::Result<()> {
-    if format == Some("z64") {
-        let data = fs::read(source)?;
-        let converted = to_z64(&data).ok_or_else(|| std::io::Error::other("not_n64_rom"))?;
-        if converted != data {
-            return fs::write(destination, converted);
-        }
-    }
-    if fs::hard_link(source, destination).is_err() {
-        fs::copy(source, destination)?;
-    }
-    Ok(())
-}
-
-fn copy_rom(source: &str, target: &Path, format: Option<&str>) -> std::io::Result<()> {
+/// The port gets a copy, never the file of the user.
+fn copy_rom(port: &Port, source: &str, target: &Path, format: Option<&str>) -> std::io::Result<()> {
     if Path::new(source) == target {
         return Ok(());
     }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+    let quiet = port.quiet()?;
+    if format == Some("z64") {
+        let data = fs::read(source)?;
+        let converted = to_z64(&data).ok_or_else(|| std::io::Error::other("not_n64_rom"))?;
+        return quiet.write(target, &converted);
     }
-    let partial = PathBuf::from(format!("{}.hydra-partial", target.to_string_lossy()));
-    let _ = fs::remove_file(&partial);
-    let result = write_rom_file(source, &partial, format).and_then(|_| {
-        let _ = fs::remove_file(target);
-        fs::rename(&partial, target)
-    });
-    let _ = fs::remove_file(&partial);
-    result
+    quiet.copy(&mut fs::File::open(source)?, target)
 }
 
 fn fill(value: &str, rom: &str) -> String {
@@ -2198,12 +2179,12 @@ fn fill(value: &str, rom: &str) -> String {
     value.replace("{rom}", rom).replace("{romName}", &name)
 }
 
-fn rom_target(meta: &RomMeta, install: &Path, base: &Path, rom: &str) -> Option<PathBuf> {
+fn rom_target(meta: &RomMeta, port: &Port, rom: &str) -> Option<PathBuf> {
     let name = Path::new(rom)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if let Some(target) = copy_target(meta, base, &name) {
+    if let Some(target) = copy_target(meta, port, &name) {
         return Some(target);
     }
     if meta.format.as_deref() != Some("z64") || rom.to_lowercase().ends_with(".z64") {
@@ -2214,21 +2195,22 @@ fn rom_target(meta: &RomMeta, install: &Path, base: &Path, rom: &str) -> Option<
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     Some(
-        install
+        port.install
             .join(EXTRACTED_ROM_FOLDER)
             .join(format!("{stem}.z64")),
     )
 }
 
 fn run_installer(
+    port: &Port,
     command: &[String],
-    install: &Path,
     rom: &str,
     on_step: &mut dyn FnMut(PrepareStep),
 ) -> Result<(), String> {
     if hydra_core::test_mode::block("recompilation installer") {
         return Err("Big Picture test run: no install".into());
     }
+    let install = port.install.as_path();
     let (name, args) = command.split_first().ok_or("empty installer")?;
     let executable = if name == "{exe}" {
         read_marker(install)
@@ -2245,43 +2227,70 @@ fn run_installer(
             .map(|c| install.join(c))
             .find(|p| p.exists())
     }
+    .filter(|p| is_inside(p, install))
     .ok_or_else(|| format!("ROM installer {name} not found"))?;
-    let mut cmd = hydra_core::process::command(&executable);
-    cmd.args(args.iter().map(|a| fill(a, rom)))
-        .current_dir(install)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let (stdout, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    let null = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/null")
+        .map_err(|e| e.to_string())?;
+    let inside = port.inside(Path::new(rom)).to_string_lossy().into_owned();
+    let running = port
+        .start(
+            LaunchCommand {
+                command: executable.to_string_lossy().into_owned(),
+                args: args.iter().map(|a| fill(a, &inside)).collect(),
+                env: Default::default(),
+            },
+            install,
+            &rom_files(Path::new(rom)),
+            Output::Streams {
+                stdout: writer.into(),
+                stderr: null.into(),
+            },
+        )
+        .map_err(refused)?;
     let mut current = PrepareStep::default();
-    if let Some(stdout) = child.stdout.take() {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(next) = read_installer_event(line.trim(), &current) {
-                current = next.clone();
-                on_step(next);
-            }
+    // a tool without line breaks must not fill the memory
+    let mut lines = BufReader::new(stdout);
+    loop {
+        let mut line = Vec::new();
+        match (&mut lines).take(64 << 10).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&line);
+        if let Some(next) = read_installer_event(line.trim(), &current) {
+            current = next.clone();
+            on_step(next);
         }
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("ROM installer exited with {:?}", status.code()))
+    match running.wait() {
+        0 => Ok(()),
+        code => Err(format!("ROM installer exited with {code}")),
     }
+}
+
+/// Shows the reason of the sandbox to the user.
+fn refused(error: hydra_sandbox::SandboxError) -> String {
+    if error.is_refusal() {
+        emit(Event::LaunchRefused(error.to_string()));
+    }
+    error.to_string()
 }
 
 /// The ROM path at a key path in a JSON settings file, or as a `key=value` line
 /// of a .ini file (its last key).
-fn write_rom_config(config: &RomConfig, base: &Path, rom: &str) -> std::io::Result<()> {
+fn write_rom_config(
+    config: &RomConfig,
+    port: &Port,
+    quiet: &Quiet,
+    rom: &str,
+) -> std::io::Result<()> {
     let Some(template) = config.file.pick() else {
         return Ok(());
     };
-    let file = resolve_path(template, base, "");
+    let file = port.resolve(template, "");
     let is_ini = file
         .extension()
         .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("ini"));
@@ -2290,12 +2299,15 @@ fn write_rom_config(config: &RomConfig, base: &Path, rom: &str) -> std::io::Resu
             return Ok(());
         };
         return crate::recompilation_port_settings::write_ini_values(
+            port,
+            quiet,
             &file,
             &BTreeMap::from([(key.clone(), rom.to_string())]),
         );
     }
     // decoded lossily; an unreadable file or invalid JSON starts from {}
-    let mut root: Value = crate::recompilation_port_settings::read_utf8(&file)
+    let mut root: Value = port
+        .read_text(&file)
         .and_then(|s| serde_json::from_str(&s).ok())
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
@@ -2311,19 +2323,15 @@ fn write_rom_config(config: &RomConfig, base: &Path, rom: &str) -> std::io::Resu
     if let (Some(map), Some(last)) = (node.as_object_mut(), config.key.last()) {
         map.insert(last.clone(), json!(rom));
     }
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(
-        file,
-        serde_json::to_string_pretty(&root).unwrap_or_default(),
-    )
+    quiet.write(&file, &serde_json::to_vec_pretty(&root).unwrap_or_default())
 }
 
 /// The arguments and environment a prepared port starts with.
 pub struct Launch {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// The files of the ROM: read-only for the port.
+    pub roms: Vec<PathBuf>,
 }
 
 /// The marker's name, else the install folder's.
@@ -2340,24 +2348,19 @@ fn port_name(install: &Path) -> String {
 
 /// Each setting's `key=value` lines, its file seeded from the port's defaults
 /// first when it doesn't exist yet.
-fn write_port_settings(meta: &RomMeta, base: &Path) -> std::io::Result<()> {
+fn write_port_settings(meta: &RomMeta, port: &Port, quiet: &Quiet) -> std::io::Result<()> {
     for setting in meta.path.iter().flat_map(|p| &p.settings) {
         let Some(template) = setting.file.pick() else {
             continue;
         };
-        let file = resolve_path(template, base, "");
+        let file = port.resolve(template, "");
         if let Some(seed) = &setting.seed_from
-            && !file.is_file()
+            && !port.is_file(&file)
+            && let Ok(mut seed) = port.open(&port.resolve(seed, ""))
         {
-            let seed = resolve_path(seed, base, "");
-            if seed.is_file() {
-                if let Some(parent) = file.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(&seed, &file)?;
-            }
+            quiet.copy(&mut seed, &file)?;
         }
-        crate::recompilation_port_settings::write_ini_values(&file, &setting.values)?;
+        crate::recompilation_port_settings::write_ini_values(port, quiet, &file, &setting.values)?;
     }
     Ok(())
 }
@@ -2386,16 +2389,22 @@ fn prepare_rom(
         return Ok(Launch {
             args: Vec::new(),
             env: BTreeMap::new(),
+            roms: Vec::new(),
         });
     };
     let state = rom_state(db, r, downloads);
-    let choice = read_choice(install);
+    let choice = read_choice(db, install);
+    let port = Port::new(db, &r.slug, install);
     let is_new_rom = state.rom_path.is_some()
         && choice.as_ref().and_then(|c| c.prepared_from.clone()) != state.rom_path;
     if state.is_ready && !is_new_rom && !meta.prepare_on_update {
         return Ok(Launch {
             args: Vec::new(),
             env: BTreeMap::new(),
+            roms: state
+                .rom_path
+                .map(|rom| rom_files(Path::new(&rom)))
+                .unwrap_or_default(),
         });
     }
     let (Some(source_rom), Some(choice)) = (state.rom_path.clone(), choice) else {
@@ -2421,6 +2430,8 @@ fn prepare_rom(
     }
     let mut online_env = BTreeMap::new();
     let prepared = (|| -> Result<(String, Option<PathBuf>), String> {
+        // before the first read: the port may have left links or pipes
+        drop(port.quiet().map_err(|e| e.to_string())?);
         let mut rom = source_rom.clone();
         if is_folder_rom(&meta) {
             // A game folder is used where it is: nothing to unpack or copy.
@@ -2433,12 +2444,11 @@ fn prepare_rom(
                 None => unpack_rom(&source_rom, install, &meta.extensions)?,
             };
         }
-        let base = base_directory(install);
-        let target = rom_target(&meta, install, &base, &rom);
+        let target = rom_target(&meta, &port, &rom);
         if let Some(target) = &target
-            && (!is_prepared || !target.is_file())
+            && (!is_prepared || !port.is_file(target))
         {
-            copy_rom(&rom, target, meta.format.as_deref()).map_err(|e| e.to_string())?;
+            copy_rom(&port, &rom, target, meta.format.as_deref()).map_err(|e| e.to_string())?;
         }
         let unpacked = rom.clone();
         if let Some(target) = &target {
@@ -2453,21 +2463,24 @@ fn prepare_rom(
             && Path::new(previous) != Path::new(&unpacked)
             && is_inside(Path::new(previous), install)
         {
-            let _ = fs::remove_file(previous);
+            let quiet = port.quiet().map_err(|e| e.to_string())?;
+            let _ = quiet.remove(Path::new(previous));
         }
         if let Some(installer) = meta.path.as_ref().and_then(|p| p.installer.clone())
             && (!is_prepared || meta.imported.is_some())
         {
-            run_installer(&installer, install, &rom, on_step)?;
+            run_installer(&port, &installer, &rom, on_step)?;
         }
+        let quiet = port.quiet().map_err(|e| e.to_string())?;
         if let Some(config) = meta.path.as_ref().and_then(|p| p.config.as_ref()) {
-            write_rom_config(config, &base, &rom).map_err(|e| e.to_string())?;
+            let inside = port.inside(Path::new(&rom)).to_string_lossy().into_owned();
+            write_rom_config(config, &port, &quiet, &inside).map_err(|e| e.to_string())?;
         }
-        write_port_settings(&meta, &base).map_err(|e| e.to_string())?;
+        write_port_settings(&meta, &port, &quiet).map_err(|e| e.to_string())?;
         if let Some(online) = meta.path.as_ref().and_then(|p| p.online.as_ref()) {
             online_env = crate::recompilation_port_settings::online_launch_env(
                 online,
-                |template| resolve_path(template, &base, ""),
+                |template| port.read_text(&port.resolve(template, "")),
                 hydra_display_name(db, api).as_deref(),
             );
         }
@@ -2481,7 +2494,8 @@ fn prepare_rom(
             || needs_check
             || target.as_ref().map(|t| t.to_string_lossy().into_owned()) != choice.prepared_target
         {
-            let _ = write_choice(
+            write_choice(
+                db,
                 install,
                 &RomChoice {
                     checked_from: Some(source_rom.clone()),
@@ -2499,6 +2513,10 @@ fn prepare_rom(
         log::error!("Failed to prepare the ROM for {}: {e}", r.slug);
         "rom_prepare_failed".to_string()
     })?;
+    // the settings of the port can name the ROM of the user
+    let mut roms = rom_files(Path::new(&source_rom));
+    roms.extend(rom_files(Path::new(&rom)));
+    let rom = port.inside(Path::new(&rom)).to_string_lossy().into_owned();
     let pass_rom = meta.imported.is_some() || !(meta.once && is_prepared && choice.launched);
     let path = meta.path.clone().unwrap_or_default();
     Ok(Launch {
@@ -2518,12 +2536,14 @@ fn prepare_rom(
         .into_iter()
         .chain(online_env)
         .collect(),
+        roms,
     })
 }
 
-fn mark_launched(install: &Path) {
-    if let Some(choice) = read_choice(install).filter(|c| !c.launched) {
-        let _ = write_choice(
+fn mark_launched(db: &Db, install: &Path) {
+    if let Some(choice) = read_choice(db, install).filter(|c| !c.launched) {
+        write_choice(
+            db,
             install,
             &RomChoice {
                 launched: true,
@@ -2634,72 +2654,18 @@ pub fn prepare(db: &Db, api: &HydraApi, r: &Ref, downloads: &Path) -> ActionResu
 
 // ---- launching
 
-/// Hides the port's console window once it shows up.
-const HIDE_CONSOLE_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public static class HydraPortConsole { delegate bool EnumProc(IntPtr h, IntPtr l); [DllImport(\"user32.dll\")] static extern bool EnumWindows(EnumProc f, IntPtr l); [DllImport(\"user32.dll\")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport(\"user32.dll\")] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h); [DllImport(\"user32.dll\")] static extern bool ShowWindow(IntPtr h, int c); public static int Hide(uint pid) { int hidden = 0; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != pid || !IsWindowVisible(h)) return true; var name = new StringBuilder(64); GetClassName(h, name, 64); if (name.ToString() == \"ConsoleWindowClass\") { ShowWindow(h, 0); hidden++; } return true; }, IntPtr.Zero); return hidden; } }'; $portId = [uint32][Console]::In.ReadLine(); $deadline = (Get-Date).AddSeconds(20); while ((Get-Date) -lt $deadline) { if (-not (Get-Process -Id $portId -ErrorAction SilentlyContinue)) { break }; if ([HydraPortConsole]::Hide($portId) -gt 0) { $deadline = (Get-Date).AddSeconds(2) }; Start-Sleep -Milliseconds 50 }";
-
-fn start_console_hider() -> Option<Child> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let mut cmd = hydra_core::process::command("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        HIDE_CONSOLE_SCRIPT,
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.spawn()
-        .map_err(|e| log::warn!("Failed to start the port console hider: {e}"))
-        .ok()
-}
-
-/// `HYDRA_DEV_STAND_IN_EMULATOR=<executable>` names a port's executable: a
-/// test run may start that one stand-in (a fake port), so a scripted window
-/// can hold a port session; every other launch stays blocked.
-fn is_dev_stand_in(executable: &Path) -> bool {
-    std::env::var_os("HYDRA_DEV_STAND_IN_EMULATOR")
-        .is_some_and(|path| !path.is_empty() && Path::new(&path) == executable)
-}
-
-/// Detached, in the executable's folder, without Hydra's AppImage env.
-fn spawn_port(executable: &Path, launch: &Launch) -> std::io::Result<Child> {
-    let stand_in = is_dev_stand_in(executable);
-    if !stand_in && hydra_core::test_mode::block("recompilation port launch") {
-        return Err(std::io::Error::other("Big Picture test run: no launch"));
-    }
-    let mut cmd = if stand_in {
-        std::process::Command::new(executable)
-    } else {
-        hydra_core::process::command(executable)
+fn spawn_port(
+    port: &Port,
+    executable: &Path,
+    launch: Launch,
+) -> Result<Arc<Running>, SandboxError> {
+    let command = LaunchCommand {
+        command: executable.to_string_lossy().into_owned(),
+        args: launch.args,
+        env: launch.env,
     };
-    cmd.args(&launch.args)
-        .envs(&launch.env)
-        .current_dir(executable.parent().unwrap_or(Path::new(".")))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
-        cmd.env_remove(key);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    cmd.spawn()
+    let folder = executable.parent().unwrap_or(Path::new("/"));
+    port.start(command, folder, &launch.roms, Output::Null)
 }
 
 /// A newly declared entry replaces the recorded executable.
@@ -2735,7 +2701,7 @@ fn launch(ctx: &Ctx, r: &Ref) -> ActionResult {
     if !is_inside(Path::new(&executable), &install) {
         return ActionResult::fail("no_executable");
     }
-    if is_running(r) || is_in_use(Some(&executable)) {
+    if is_running(r) || registry::holds(&install) {
         return ActionResult::fail("already_running");
     }
     // the game's files are being written (a PKG extracts or updates)
@@ -2768,27 +2734,19 @@ fn launch(ctx: &Ctx, r: &Ref) -> ActionResult {
     if !crate::cloud_save_recompilation::prepare(ctx.api, r) {
         return ActionResult::fail("cloud_save_conflict");
     }
-    let hider = hides_console(&r.slug).then(start_console_hider).flatten();
     let trophies = trophy_context(ctx);
     if let Err(error) = crate::recompilation_trophy_watcher::apply_pending_reset(&trophies, r) {
         log::error!("Failed to apply a saved trophy reset: {error}");
     }
-    match spawn_port(Path::new(&executable), &launch) {
-        Ok(child) => {
-            if let Some(mut hider) = hider
-                && let Some(mut stdin) = hider.stdin.take()
-            {
-                let _ = writeln!(stdin, "{}", child.id());
-            }
-            mark_launched(&install);
-            start_session(ctx.db, ctx.api, r, child, &install, trophies);
+    let port = Port::new(ctx.db, &r.slug, &install);
+    match spawn_port(&port, Path::new(&executable), launch) {
+        Ok(running) => {
+            mark_launched(ctx.db, &install);
+            start_session(ctx.db, ctx.api, r, running, &install, trophies);
             ActionResult::ok()
         }
-        Err(e) => {
-            if let Some(mut hider) = hider {
-                let _ = hider.kill();
-            }
-            log::error!("Failed to launch recompilation: {e}");
+        Err(error) => {
+            log::error!("Failed to launch recompilation: {}", refused(error));
             crate::cloud_save_recompilation::clear_guard(r);
             ActionResult::fail("launch_failed")
         }
@@ -2849,62 +2807,20 @@ pub fn launch_disc(
 struct Session {
     r: Ref,
     id: u64,
-    child: Arc<Mutex<Child>>,
+    running: Arc<Running>,
     started: Instant,
-    /// The port's install folder (where [`list_port_process_ids`] looks).
     install: PathBuf,
     trophy_watcher: Option<Arc<crate::recompilation_trophy_watcher::Watcher>>,
 }
 
-const PORT_PROCESS_POLL: Duration = Duration::from_secs(2);
+/// Time for a port to save after its close request.
+const CLOSE_GRACE: Duration = Duration::from_secs(10);
 
 /// The handles the port trophy files are found with.
 fn trophy_context(ctx: &Ctx) -> crate::recompilation_trophy_watcher::Context {
     crate::recompilation_trophy_watcher::Context {
         db: ctx.db.clone(),
         downloads: ctx.downloads.to_path_buf(),
-    }
-}
-
-/// A path as compared on this system (no `\\?\` prefix, case-insensitive
-/// on Windows).
-fn comparable_path(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    if cfg!(windows) {
-        PathBuf::from(text.replace('/', "\\").to_lowercase())
-    } else {
-        PathBuf::from(text)
-    }
-}
-
-fn is_inside_directory(file: &Path, directory: &Path) -> bool {
-    is_inside(&comparable_path(file), &comparable_path(directory))
-}
-
-/// Processes running from the port's install folder, such as its game.
-fn list_port_process_ids(install: &Path) -> Vec<u32> {
-    hydra_launch::processes::list()
-        .into_iter()
-        .filter(|p| {
-            p.exe
-                .as_deref()
-                .is_some_and(|exe| !exe.is_empty() && is_inside_directory(Path::new(exe), install))
-        })
-        .map(|p| p.pid)
-        .collect()
-}
-
-/// After the launcher exited, the game left running has no parent to kill.
-fn close_port_processes(install: &Path) {
-    for pid in list_port_process_ids(install) {
-        if cfg!(windows) {
-            crate::process_tree::kill_windows_process_tree(pid, "recompilation");
-        } else {
-            let _ = hydra_core::process::command("kill")
-                .args(["-TERM", &pid.to_string()])
-                .status();
-        }
     }
 }
 
@@ -2954,66 +2870,20 @@ pub fn find_running(object_id: &str) -> Option<Ref> {
         .map(|s| s.r.clone())
 }
 
-/// Kill the port: its whole process tree on Windows (a PS4 port runs the game
-/// in a child process), SIGTERM to its group and SIGKILL after 10s elsewhere. A
-/// launcher that already exited leaves the processes running from the port's
-/// folder, which are closed instead.
+/// SIGTERM to the port's own processes, so that it can save, and the end of its
+/// sandbox after [`CLOSE_GRACE`].
 pub fn close(r: &Ref) -> bool {
-    let Some((child, install)) = SESSIONS
+    let found = SESSIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|s| s.r == *r)
-        .map(|s| (s.child.clone(), s.install.clone()))
-    else {
+        .map(|s| (s.running.clone(), s.install.clone()));
+    let Some((running, install)) = found else {
         return false;
     };
-    let exited = child
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .try_wait()
-        .is_ok_and(|s| s.is_some());
-    if exited {
-        std::thread::spawn(move || close_port_processes(&install));
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        let pid = child.lock().unwrap_or_else(|e| e.into_inner()).id();
-        crate::process_tree::kill_windows_process_tree(pid, "recompilation");
-        true
-    }
-    #[cfg(not(windows))]
-    close_unix(&child)
-}
-
-/// Unix: SIGTERM to the port's group, SIGKILL after 10s; else a kill.
-#[cfg(not(windows))]
-fn close_unix(child: &Arc<Mutex<Child>>) -> bool {
-    #[cfg(unix)]
-    {
-        let pid = child.lock().unwrap_or_else(|e| e.into_inner()).id();
-        let group = format!("-{pid}");
-        if hydra_core::process::command("kill")
-            .args(["-TERM", &group])
-            .status()
-            .is_ok_and(|s| s.success())
-        {
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(10));
-                let _ = hydra_core::process::command("kill")
-                    .args(["-KILL", &group])
-                    .status();
-            });
-            return true;
-        }
-    }
-    let killed = child
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .kill()
-        .is_ok();
-    killed
+    running.terminate(vec![install], CLOSE_GRACE);
+    true
 }
 
 type EndedSession = (
@@ -3156,7 +3026,7 @@ fn start_session(
     db: &Arc<Db>,
     api: &Arc<HydraApi>,
     r: &Ref,
-    child: Child,
+    running: Arc<Running>,
     install: &Path,
     trophies: crate::recompilation_trophy_watcher::Context,
 ) {
@@ -3165,7 +3035,6 @@ fn start_session(
         *next += 1;
         *next
     };
-    let child = Arc::new(Mutex::new(child));
     // Started before the wait for the library, so a port that exits right
     // away still has its trophies read when the session finishes.
     let trophy_watcher =
@@ -3176,44 +3045,23 @@ fn start_session(
         .push(Session {
             r: r.clone(),
             id,
-            child: child.clone(),
+            running: running.clone(),
             started: Instant::now(),
             install: install.to_path_buf(),
             trophy_watcher,
         });
     watcher::set_external_running(&r.port_key(), &r.base_key(), Some(&r.slug));
     emit(Event::Session);
-    let (db, api, r, install) = (db.clone(), api.clone(), r.clone(), install.to_path_buf());
+    let (db, api, r) = (db.clone(), api.clone(), r.clone());
     std::thread::Builder::new()
         .name("recompilation-session".into())
         .spawn(move || {
             base_game(&db, &api, &r);
             let mut next_ping = Instant::now();
-            // Some launchers start the game and exit (bbport with --play), so
-            // the session ends only once nothing runs from the port's folder.
-            let mut launcher_exited = false;
-            let mut next_process_check = Instant::now();
             loop {
-                if !current_session(id) {
+                // the sandbox ends with everything that the port started
+                if !current_session(id) || running.exit_code().is_some() {
                     break;
-                }
-                if !launcher_exited {
-                    launcher_exited = child
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .try_wait()
-                        .map_or(true, |s| s.is_some());
-                    if launcher_exited {
-                        if list_port_process_ids(&install).is_empty() {
-                            break;
-                        }
-                        next_process_check = Instant::now() + PORT_PROCESS_POLL;
-                    }
-                } else if Instant::now() >= next_process_check {
-                    if list_port_process_ids(&install).is_empty() {
-                        break;
-                    }
-                    next_process_check = Instant::now() + PORT_PROCESS_POLL;
                 }
                 if Instant::now() >= next_ping {
                     next_ping = Instant::now() + PRESENCE_HEARTBEAT;
@@ -3234,7 +3082,7 @@ fn start_session(
                         }
                     }
                 }
-                std::thread::sleep(Duration::from_millis(500));
+                running.wait_timeout(Duration::from_millis(500));
             }
             if let Some((r, delta, trophy_watcher)) = end_session(id) {
                 emit(Event::Session);

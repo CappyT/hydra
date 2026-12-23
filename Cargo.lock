@@ -3844,6 +3844,7 @@ dependencies = [
  "hydra-db",
  "hydra-launch",
  "hydra-safe-storage",
+ "hydra-sandbox",
  "log",
  "md-5",
  "num-bigint",
@@ -4002,6 +4003,21 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "hydra-local-save"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hydra-sandbox",
+ "log",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tar",
+ "uuid",
 ]
 
 [[package]]

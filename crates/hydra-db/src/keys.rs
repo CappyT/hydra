@@ -59,6 +59,11 @@ pub const STEAM_SYNC_RUN: &str = "steamSyncRun";
 pub const CHAT_NOTIFICATION_CURSOR: &str = "chatNotificationCursor";
 pub const LEADERBOARD_NOTIFICATIONS_SHOWN: &str = "leaderboardNotificationsShown";
 pub const RECOMPILATION_INSTALLS: &str = "recompilationInstalls";
+/// The ROM choice of a port by its install folder. It is not in that folder,
+/// because the port could change which file the launcher gives it.
+pub const RECOMPILATION_ROM_CHOICES: &str = "recompilationRomChoices";
+/// Trophies to take out of the files of a port before its next start.
+pub const RECOMPILATION_TROPHY_RESETS: &str = "recompilationTrophyResets";
 pub const THEMES: &str = "themes";
 
 /// The Electron app's `localStorage` (sidebar width, filters, …), imported

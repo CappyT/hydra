@@ -393,7 +393,6 @@ fn linux_appimage_dirs() -> Vec<PathBuf> {
     let home = paths::home();
     let mut dirs = vec![
         home.clone(),
-        home.join("Downloads"),
         home.join("Desktop"),
         home.join("Applications"),
         home.join("AppImages"),
@@ -799,8 +798,27 @@ pub fn detect(binary: &KnownBinary, options: &DetectOptions) -> Option<Detection
     })
 }
 
+/// The folders of the emulators that Hydra installed: the own one, and the one
+/// of the Electron app after the migration. An emulator runs without a sandbox,
+/// so a folder that a download can write never holds one.
+#[cfg(target_os = "linux")]
+pub fn emulator_roots() -> Vec<PathBuf> {
+    hydra_db::paths::native_user_data()
+        .into_iter()
+        .chain(hydra_db::paths::electron_profile())
+        .map(|dir| dir.join("emulators"))
+        .collect()
+}
+
+/// Linux: the folders of [`emulator_roots`], never a download folder.
+#[cfg(target_os = "linux")]
+pub fn download_directories(_configured_downloads: Option<PathBuf>) -> Vec<PathBuf> {
+    emulator_roots()
+}
+
 /// Detection that also searches the configured downloads folder and the
 /// system Downloads folder.
+#[cfg(not(target_os = "linux"))]
 pub fn download_directories(configured_downloads: Option<PathBuf>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let system_downloads = paths::home().join("Downloads");
@@ -864,6 +882,7 @@ pub fn detect_retroarch(
         return generic;
     }
     let candidates = downloads_root
+        .filter(|_| !cfg!(target_os = "linux"))
         .map(|d| d.join("RetroArch"))
         .into_iter()
         .chain([user_data.join("retroarch").join("emulator")]);
@@ -936,4 +955,55 @@ pub fn detect_retroarch_cores_dir(executable_path: &str) -> Option<String> {
         .map(|root| root.join("cores"))
         .find(|dir| dir.is_dir())
         .map(|dir| s(&dir))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn a_planted_emulator_is_not_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("hydra-planted-{}", std::process::id()));
+        let downloads = home.join("Downloads");
+        for folder in ["RPCS3", "RetroArch"] {
+            std::fs::create_dir_all(downloads.join(folder)).unwrap();
+        }
+        let marker = home.join("ran");
+        for name in [
+            "rpcs3",
+            "RPCS3/rpcs3",
+            "rpcs3.AppImage",
+            "RetroArch/retroarch",
+        ] {
+            let file = downloads.join(name);
+            std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let roots = download_directories(Some(downloads.clone()));
+        assert!(
+            !roots
+                .iter()
+                .any(|root| downloads.starts_with(root) || root.starts_with(&downloads))
+        );
+        let appimages = linux_appimage_dirs();
+        assert!(!appimages.iter().any(|dir| dir.ends_with("Downloads")));
+        let options = DetectOptions {
+            resolve_version: true,
+            download_directories: roots,
+            ..DetectOptions::default()
+        };
+        let inside = |found: Option<Detection>| {
+            found.is_some_and(|found| Path::new(&found.executable_path).starts_with(&downloads))
+        };
+        let rpcs3 = crate::known::known_binary("ps3").unwrap();
+        assert!(!inside(detect(rpcs3, &options)));
+        assert!(!inside(detect_retroarch(
+            &options,
+            Some(&downloads),
+            &home.join("data")
+        )));
+        assert!(!marker.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }

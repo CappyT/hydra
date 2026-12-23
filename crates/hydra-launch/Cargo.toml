@@ -35,3 +35,7 @@ libc = "0.2"
 hydra-sandbox = { path = "../hydra-sandbox" }
 # linux_process: the process evidence the watcher matches on
 hydra-capture = { path = "../hydra-capture", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# the judge of the route matrix
+hydra-sandbox = { path = "../hydra-sandbox", features = ["selftest"] }

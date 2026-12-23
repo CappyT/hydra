@@ -7,28 +7,27 @@
 //! A reset while the port is open leaves its files alone (the port may hold
 //! them and keeps its trophies in memory): the watcher ignores what they
 //! have, and takes those trophies out once the port closes. When Hydra
-//! quits first, that clean-up is saved beside the port
-//! (`.hydra-trophy-reset.json`) and runs before the next launch; if it
+//! quits first, that clean-up is saved in the database and runs before the
+//! next launch; if it
 //! fails it stays saved, the next session ignores those trophies and tries
 //! again when the port closes.
 
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hydra_core::achievement_store::{self, StoredUnlock};
 use hydra_core::api::HydraApi;
-use hydra_db::Db;
+use hydra_db::{Db, keys};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::recompilation::{self, Ref};
+use crate::recompilation_port::{Port, Quiet};
 use crate::recompilation_trophies::{self as trophies, Source};
 use crate::trophy_file_watcher::{self, Reader, TrophyFileWatcher};
 
 const TITLE_ID_TOKEN: &str = "{titleId}";
-const PENDING_RESET_FILE: &str = ".hydra-trophy-reset.json";
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -37,34 +36,14 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-/// None when the file can't be read.
-fn read_text(file: &Path) -> Option<String> {
-    fs::read(file)
-        .ok()
-        .map(|data| String::from_utf8_lossy(&data).into_owned())
-}
-
 /// A file's identity: the inode, on Windows the NTFS file index.
-#[cfg(unix)]
 fn file_identity(file: &fs::File) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     file.metadata().ok().map(|m| m.ino())
 }
 
-#[cfg(windows)]
-fn file_identity(file: &fs::File) -> Option<u64> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: the handle is the open file's, `info` a valid out pointer.
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
-    (ok != 0).then_some(((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64)
-}
-
-fn path_identity(file: &Path) -> Option<(u64, u64)> {
-    let handle = fs::File::open(file).ok()?;
+fn path_identity(port: &Port, file: &Path) -> Option<(u64, u64)> {
+    let handle = port.open(file).ok()?;
     let size = handle.metadata().ok()?.len();
     Some((file_identity(&handle)?, size))
 }
@@ -78,28 +57,33 @@ pub struct LogResetMark {
 
 /// The trophy lines written before the reset taken out of the log. A log the
 /// port rotated since (another file) is left alone.
-fn strip_log_before_mark(file: &Path, mark: LogResetMark) -> std::io::Result<()> {
-    let Some((ino, size)) = path_identity(file) else {
+fn strip_log_before_mark(
+    port: &Port,
+    quiet: &Quiet,
+    file: &Path,
+    mark: LogResetMark,
+) -> std::io::Result<()> {
+    let Some((ino, size)) = path_identity(port, file) else {
         return Ok(());
     };
     if ino != mark.ino || size < mark.offset {
         return Ok(());
     }
-    let data = fs::read(file)?;
+    let data = port.read(file)?;
     let offset = (mark.offset as usize).min(data.len());
     let head = String::from_utf8_lossy(&data[..offset]).into_owned();
     let stripped = trophies::strip_log_lines(&head);
     if stripped != head {
         let mut out = stripped.into_bytes();
         out.extend_from_slice(&data[offset..]);
-        fs::write(file, out)?;
+        quiet.write(file, &out)?;
     }
     Ok(())
 }
 
 /// The trophy ids the log had before the reset mark.
-fn log_trophy_ids_before_mark(file: &Path, mark: Option<LogResetMark>) -> Vec<String> {
-    let (Some(mark), Ok(data)) = (mark, fs::read(file)) else {
+fn log_trophy_ids_before_mark(port: &Port, file: &Path, mark: Option<LogResetMark>) -> Vec<String> {
+    let (Some(mark), Ok(data)) = (mark, port.read(file)) else {
         return Vec::new();
     };
     let offset = (mark.offset as usize).min(data.len());
@@ -112,8 +96,8 @@ fn log_trophy_ids_before_mark(file: &Path, mark: Option<LogResetMark>) -> Vec<St
 /// Reads on from where the log stood (the port may still write to it, so
 /// Hydra never rewrites it while it runs); the rotated copies are read once,
 /// first.
-#[derive(Default)]
 struct LogReader {
+    port: Port,
     history: Vec<PathBuf>,
     /// trophy id -> when this session first saw it
     seen: Vec<(String, i64)>,
@@ -127,6 +111,18 @@ struct LogReader {
 }
 
 impl LogReader {
+    fn new(files: &TrophyFiles) -> Self {
+        LogReader {
+            port: files.port.clone(),
+            history: files.history.clone(),
+            seen: Vec::new(),
+            identity: None,
+            offset: 0,
+            has_read_history: false,
+            reset_mark: None,
+        }
+    }
+
     fn remember(&mut self, contents: &str) {
         let now = now_ms();
         for id in trophies::parse_log_lines(contents) {
@@ -140,7 +136,7 @@ impl LogReader {
     fn forget(&mut self, file: Option<&Path>) {
         self.seen.clear();
         self.has_read_history = true;
-        if let Some((ino, size)) = file.and_then(path_identity) {
+        if let Some((ino, size)) = file.and_then(|file| path_identity(&self.port, file)) {
             self.identity = Some(ino);
             self.offset = size;
             self.reset_mark = Some(LogResetMark { ino, offset: size });
@@ -151,12 +147,12 @@ impl LogReader {
         if !self.has_read_history {
             self.has_read_history = true;
             for rotated in self.history.clone() {
-                if let Some(contents) = read_text(&rotated) {
+                if let Some(contents) = self.port.read_text(&rotated) {
                     self.remember(&contents);
                 }
             }
         }
-        let mut handle = fs::File::open(file).ok()?;
+        let mut handle = self.port.open(file).ok()?;
         let size = handle.metadata().ok()?.len();
         let identity = file_identity(&handle);
         if identity != self.identity || size < self.offset {
@@ -165,12 +161,7 @@ impl LogReader {
         }
         let from = self.offset;
         if size > from {
-            let mut buffer = Vec::new();
-            handle.seek(SeekFrom::Start(from)).ok()?;
-            (&mut handle)
-                .take(size - from)
-                .read_to_end(&mut buffer)
-                .ok()?;
+            let buffer = Port::read_from(&mut handle, from).ok()?;
             let end = buffer
                 .iter()
                 .rposition(|&b| b == b'\n')
@@ -203,16 +194,15 @@ impl KindReader {
             "earned-json" => KindReader::EarnedJson,
             "id-time-lines" => KindReader::IdTimeLines,
             "jsonl" => KindReader::Jsonl,
-            _ => KindReader::Log(LogReader {
-                history: files.history.clone(),
-                ..Default::default()
-            }),
+            _ => KindReader::Log(LogReader::new(files)),
         }
     }
 
-    fn read(&mut self, file: &Path) -> Option<Vec<StoredUnlock>> {
+    fn read(&mut self, port: &Port, file: &Path) -> Option<Vec<StoredUnlock>> {
+        let read_text = |file: &Path| port.read_text(file);
         match self {
-            KindReader::Bitmask => fs::read(file)
+            KindReader::Bitmask => port
+                .read(file)
                 .ok()
                 .map(|data| trophies::parse_bitmask(&data, now_ms())),
             KindReader::EarnedJson => read_text(file).map(|c| trophies::parse_earned_json(&c)),
@@ -239,6 +229,7 @@ impl KindReader {
 /// Where a port keeps its trophies on this machine.
 #[derive(Clone, Debug)]
 pub struct TrophyFiles {
+    pub port: Port,
     pub source: Source,
     pub file: PathBuf,
     pub history: Vec<PathBuf>,
@@ -261,11 +252,8 @@ pub fn resolve_files(
 ) -> Option<TrophyFiles> {
     let source = trophies::source(&r.slug)?;
     let template = source.path_template()?.to_string();
-    let base = recompilation::base_directory(&recompilation::install_directory(
-        &ctx.db,
-        &r.slug,
-        &ctx.downloads,
-    ));
+    let install = recompilation::install_directory(&ctx.db, &r.slug, &ctx.downloads);
+    let port = Port::new(&ctx.db, &r.slug, &install);
     let title_id = if template.contains(TITLE_ID_TOKEN) {
         Some(match title_id_override {
             Some(id) => id.to_string(),
@@ -279,7 +267,7 @@ pub fn resolve_files(
             Some(id) => value.replace(TITLE_ID_TOKEN, id),
             None => value.to_string(),
         };
-        recompilation::resolve_path(&value, &base, "")
+        port.resolve(&value, "")
     };
     Some(TrophyFiles {
         file: resolve(&template),
@@ -292,6 +280,7 @@ pub fn resolve_files(
             .map(|f| resolve(f))
             .collect(),
         source,
+        port,
     })
 }
 
@@ -317,39 +306,60 @@ pub fn resolve_all_files(ctx: &Context, r: &Ref) -> Vec<TrophyFiles> {
 }
 
 /// Written only when the change changed something.
-fn rewrite_text(file: &Path, change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
-    let Some(contents) = read_text(file) else {
+fn rewrite_text(
+    port: &Port,
+    quiet: &Quiet,
+    file: &Path,
+    change: impl FnOnce(&str) -> String,
+) -> std::io::Result<()> {
+    let Some(contents) = port.read_text(file) else {
         return Ok(());
     };
     let changed = change(&contents);
     if changed != contents {
-        fs::write(file, changed)?;
+        quiet.write(file, changed.as_bytes())?;
     }
     Ok(())
 }
 
 /// The trophies of a reset taken out of the port's files once it closed,
-/// keeping the ones earned after it (the log kind is its reader's).
-fn remove_reset_trophies(files: &TrophyFiles, ids: &[String]) -> std::io::Result<()> {
+/// keeping the ones earned after it. The current log is its reader's.
+fn remove_reset_trophies(
+    quiet: &Quiet,
+    files: &TrophyFiles,
+    ids: &[String],
+) -> std::io::Result<()> {
+    let port = &files.port;
     match files.source.kind.as_str() {
         "bitmask" => {
-            if let Ok(data) = fs::read(&files.file) {
-                fs::write(&files.file, trophies::remove_from_bitmask(&data, ids))?;
+            if let Ok(data) = port.read(&files.file) {
+                quiet.write(&files.file, &trophies::remove_from_bitmask(&data, ids))?;
             }
         }
-        "id-time-lines" => {
-            rewrite_text(&files.file, |c| trophies::remove_from_id_time_lines(c, ids))?
-        }
-        "jsonl" => rewrite_text(&files.file, |c| trophies::remove_from_json_lines(c, ids))?,
+        "id-time-lines" => rewrite_text(port, quiet, &files.file, |c| {
+            trophies::remove_from_id_time_lines(c, ids)
+        })?,
+        "jsonl" => rewrite_text(port, quiet, &files.file, |c| {
+            trophies::remove_from_json_lines(c, ids)
+        })?,
         "earned-json" => {
             for file in [files.file.clone(), backup_of(&files.file)] {
-                rewrite_text(&file, |c| trophies::remove_from_earned_json(c, ids))?;
+                rewrite_text(port, quiet, &file, |c| {
+                    trophies::remove_from_earned_json(c, ids)
+                })?;
+            }
+        }
+        "log" => {
+            for rotated in &files.history {
+                crate::recompilation_trophy_reset::strip_log(port, quiet, rotated)?;
             }
         }
         _ => {}
     }
     for file in &files.reset_files {
-        rewrite_text(file, |c| trophies::remove_from_id_lines(c, ids))?;
+        rewrite_text(port, quiet, file, |c| {
+            trophies::remove_from_id_lines(c, ids)
+        })?;
     }
     Ok(())
 }
@@ -367,21 +377,11 @@ struct PendingReset {
     ids: Vec<String>,
     #[serde(default)]
     log: Option<LogResetMark>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    file: Option<String>,
-}
-
-fn pending_reset_path(ctx: &Context, slug: &str) -> PathBuf {
-    recompilation::install_directory(&ctx.db, slug, &ctx.downloads).join(PENDING_RESET_FILE)
 }
 
 /// Added to a reset saved before.
 fn save_pending_reset(ctx: &Context, slug: &str, pending: PendingReset) -> Result<(), String> {
-    let file = pending_reset_path(ctx, slug);
-    let previous: Option<PendingReset> = match read_text(&file) {
-        Some(saved) => Some(serde_json::from_str(&saved).map_err(|e| e.to_string())?),
-        None => None,
-    };
+    let previous = read_pending_reset(ctx, slug);
     let mut ids = previous.as_ref().map(|p| p.ids.clone()).unwrap_or_default();
     for id in pending.ids {
         if !ids.contains(&id) {
@@ -391,26 +391,19 @@ fn save_pending_reset(ctx: &Context, slug: &str, pending: PendingReset) -> Resul
     let merged = PendingReset {
         ids,
         log: pending.log.or(previous.as_ref().and_then(|p| p.log)),
-        file: pending.file.or(previous.and_then(|p| p.file)),
     };
-    fs::write(file, serde_json::to_string(&merged).unwrap_or_default()).map_err(|e| e.to_string())
+    ctx.db
+        .put_in(keys::RECOMPILATION_TROPHY_RESETS, slug, &merged)
+        .map_err(|e| e.to_string())
 }
 
 /// A reset of the closed port cleared everything.
 pub fn clear_pending_reset(ctx: &Context, slug: &str) {
-    let _ = fs::remove_file(pending_reset_path(ctx, slug));
+    let _ = ctx.db.delete_in(keys::RECOMPILATION_TROPHY_RESETS, slug);
 }
 
-/// An unreadable one is dropped.
 fn read_pending_reset(ctx: &Context, slug: &str) -> Option<PendingReset> {
-    let contents = read_text(&pending_reset_path(ctx, slug))?;
-    match serde_json::from_str(&contents) {
-        Ok(pending) => Some(pending),
-        Err(_) => {
-            clear_pending_reset(ctx, slug);
-            None
-        }
-    }
+    ctx.db.get_in(keys::RECOMPILATION_TROPHY_RESETS, slug)
 }
 
 /// Runs a clean-up saved when Hydra quit with the port open. When it fails (a
@@ -419,16 +412,12 @@ pub fn apply_pending_reset(ctx: &Context, r: &Ref) -> Result<(), String> {
     let Some(pending) = read_pending_reset(ctx, &r.slug) else {
         return Ok(());
     };
-    let files = resolve_files(ctx, r, None).map(|mut files| {
-        if let Some(file) = &pending.file {
-            files.file = PathBuf::from(file);
-        }
-        files
-    });
-    if let Some(files) = files {
-        remove_reset_trophies(&files, &pending.ids).map_err(|e| e.to_string())?;
+    if let Some(files) = resolve_files(ctx, r, None) {
+        let quiet = files.port.quiet().map_err(|e| e.to_string())?;
+        remove_reset_trophies(&quiet, &files, &pending.ids).map_err(|e| e.to_string())?;
         if let Some(mark) = pending.log {
-            strip_log_before_mark(&files.file, mark).map_err(|e| e.to_string())?;
+            strip_log_before_mark(&files.port, &quiet, &files.file, mark)
+                .map_err(|e| e.to_string())?;
         }
     }
     clear_pending_reset(ctx, &r.slug);
@@ -463,7 +452,8 @@ impl Reader for PortReader {
     }
 
     fn read_unlocks(&mut self, file: &Path) -> Option<Vec<StoredUnlock>> {
-        self.reader()?.read(file)
+        let port = self.files.as_ref()?.port.clone();
+        self.reader()?.read(&port, file)
     }
 
     fn complete_unlocks(
@@ -571,29 +561,26 @@ impl Watcher {
             return;
         }
         let result = if port_closed {
-            remove_reset_trophies(&files, &reset_ids)
-                .and_then(|_| match log_mark {
-                    Some(mark) => strip_log_before_mark(&files.file, mark),
-                    None => Ok(()),
+            files
+                .port
+                .quiet()
+                .and_then(|quiet| {
+                    remove_reset_trophies(&quiet, &files, &reset_ids)?;
+                    match log_mark {
+                        Some(mark) => strip_log_before_mark(&files.port, &quiet, &files.file, mark),
+                        None => Ok(()),
+                    }
                 })
                 .map(|_| clear_pending_reset(&self.ctx, &self.r.slug))
                 .map_err(|e| e.to_string())
         } else {
             let mut ids = reset_ids;
-            for id in log_trophy_ids_before_mark(&files.file, log_mark) {
+            for id in log_trophy_ids_before_mark(&files.port, &files.file, log_mark) {
                 if !ids.contains(&id) {
                     ids.push(id);
                 }
             }
-            save_pending_reset(
-                &self.ctx,
-                &self.r.slug,
-                PendingReset {
-                    ids,
-                    log: log_mark,
-                    file: Some(files.file.to_string_lossy().into_owned()),
-                },
-            )
+            save_pending_reset(&self.ctx, &self.r.slug, PendingReset { ids, log: log_mark })
         };
         if let Err(error) = result {
             log::error!(

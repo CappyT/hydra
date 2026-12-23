@@ -12,6 +12,7 @@ hydra-db = { path = "../hydra-db" }
 # the RetroAchievements token (safeStorage)
 hydra-safe-storage = { path = "../hydra-safe-storage" }
 hydra-launch = { path = "../hydra-launch" }
+hydra-sandbox = { path = "../hydra-sandbox" }
 # 7-Zip for core and recompilation archives
 hydra-archive = { path = "../hydra-archive" }
 # the automatic cloud save after an emulator session
@@ -51,3 +52,7 @@ unicode-normalization = "0.1"
 [target.'cfg(windows)'.dependencies]
 # a log file's identity (stats.ino) for the port trophy watcher
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# the judge of the route matrix
+hydra-sandbox = { path = "../hydra-sandbox", features = ["selftest"] }

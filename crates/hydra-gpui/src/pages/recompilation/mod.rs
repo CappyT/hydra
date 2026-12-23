@@ -170,6 +170,7 @@ fn on_event(event: Event, cx: &mut App) {
             cx,
         ),
         // the game is older than the port requires
+        Event::LaunchRefused(reason) => crate::services::launch_error::show(&reason, cx),
         Event::RomUpdateRequired { name, version } => toast::error(
             tw(
                 "rom_update_required",

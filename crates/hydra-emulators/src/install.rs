@@ -671,6 +671,11 @@ fn system_of(binary: &str) -> Option<&'static str> {
 /// `<downloads>/<emulator display name>`.
 pub fn install_directory(downloads: &Path, binary: &str) -> Option<PathBuf> {
     let system = system_of(binary)?;
+    #[cfg(target_os = "linux")]
+    let downloads = {
+        let _ = downloads;
+        hydra_db::paths::native_user_data()?.join("emulators")
+    };
     Some(downloads.join(known::known_binary(system)?.display_name))
 }
 

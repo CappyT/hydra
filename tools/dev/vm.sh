@@ -43,6 +43,24 @@ users:
     lock_passwd: true
 packages: [bubblewrap, passt, nftables, iproute, util-linux, pipewire-pulseaudio, wireplumber, pulseaudio-utils]
 write_files:
+  # Stand-ins for programs that a route starts by name: they run the canary of
+  # the working folder. xdg-open only records its call.
+  - path: /usr/bin/wine
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      [ -x ./canary ] && exec ./canary wine "$@"
+      exit 127
+  - path: /usr/bin/winetricks
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      exec ./canary winetricks "$@"
+  - path: /usr/bin/xdg-open
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      echo "$@" >> /home/tester/xdg-opened
   - path: /usr/local/sbin/hydra-job
     permissions: "0755"
     content: |

@@ -79,6 +79,48 @@ impl Contained {
         }
     }
 
+    /// A recompiled port, which has only the global settings.
+    pub fn port(db: &Db, slug: &str, install: &Path) -> Contained {
+        let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
+        Contained {
+            kind: Kind::Port,
+            key: format!("recompilation:{slug}"),
+            settings: Settings::resolve(&preferences, &Value::Null),
+            game_dir: install.to_path_buf(),
+            home: None,
+            use_gamescope: None,
+        }
+    }
+
+    /// A port with the default settings, for the tests of other crates.
+    #[doc(hidden)]
+    pub fn for_test() -> Contained {
+        Contained {
+            kind: Kind::Port,
+            key: "recompilation:test".into(),
+            settings: Settings::default(),
+            game_dir: PathBuf::from("/nonexistent"),
+            home: None,
+            use_gamescope: None,
+        }
+    }
+
+    /// The program's own home on the host: the stored one, the one of the
+    /// Electron app when it exists, else a new one.
+    pub fn home(&self) -> Option<PathBuf> {
+        let name = launch::file_name(&self.key);
+        let homes = |dir: PathBuf| dir.join("sandbox-homes").join(&name);
+        let imported = || {
+            hydra_db::paths::electron_profile()
+                .map(homes)
+                .filter(|home| home.is_dir())
+        };
+        self.home
+            .clone()
+            .or_else(imported)
+            .or_else(|| hydra_db::paths::native_user_data().map(homes))
+    }
+
     pub fn sandboxed(&self) -> bool {
         self.settings.sandbox
     }
@@ -122,7 +164,7 @@ impl Contained {
                     .into_iter()
                     .map(|path| path.canonicalize().unwrap_or(path))
                     .collect(),
-                home: self.home.clone(),
+                home: self.home(),
                 hide_x11,
                 output: run.output,
                 host_environment: host_environment(),

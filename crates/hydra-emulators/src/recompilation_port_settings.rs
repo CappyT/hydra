@@ -2,8 +2,8 @@
 //! folder for a `.ini` config, fixed values such as CTR's `cloud_sync=0`) and
 //! the online name a port plays under.
 
+use crate::recompilation_port::{Port, Quiet};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use unicode_normalization::UnicodeNormalization;
@@ -78,25 +78,19 @@ pub fn set_ini_values(contents: &str, values: &BTreeMap<String, String>) -> Stri
     updated.join(newline) + newline
 }
 
-/// Bytes that aren't UTF-8 become U+FFFD, so every line is kept; an
-/// unreadable file is none.
-pub(crate) fn read_utf8(file: &Path) -> Option<String> {
-    fs::read(file)
-        .ok()
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-
 /// Written only when something changed.
-pub fn write_ini_values(file: &Path, values: &BTreeMap<String, String>) -> std::io::Result<()> {
-    let contents = read_utf8(file).unwrap_or_default();
+pub fn write_ini_values(
+    port: &Port,
+    quiet: &Quiet,
+    file: &Path,
+    values: &BTreeMap<String, String>,
+) -> std::io::Result<()> {
+    let contents = port.read_text(file).unwrap_or_default();
     let updated = set_ini_values(&contents, values);
     if updated == contents {
         return Ok(());
     }
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(file, updated)
+    quiet.write(file, updated.as_bytes())
 }
 
 const NAME_MIN_LENGTH: usize = 3;
@@ -130,7 +124,7 @@ pub fn to_port_name(display_name: &str, reserved: &[String]) -> Option<String> {
 /// that can't be a port name).
 pub fn online_launch_env(
     online: &OnlineMeta,
-    resolve_path: impl Fn(&str) -> std::path::PathBuf,
+    read: impl Fn(&str) -> Option<String>,
     display_name: Option<&str>,
 ) -> BTreeMap<String, String> {
     let offline = BTreeMap::from([(online.enabled_env.clone(), "0".to_string())]);
@@ -141,7 +135,7 @@ pub fn online_launch_env(
         .name_config
         .file
         .pick()
-        .and_then(|template| read_utf8(&resolve_path(template)))
+        .and_then(read)
         .unwrap_or_default();
     let own_name = online
         .name_config

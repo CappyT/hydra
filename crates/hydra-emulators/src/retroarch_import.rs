@@ -6,9 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use hydra_core::api::{HydraApi, Options};
 use hydra_db::{Db, keys};
@@ -25,7 +23,6 @@ const MAX_CONCURRENT_ARCHIVE_INSPECTIONS: usize = 4;
 /// The cartridge platforms fit, large hacks included.
 pub const MAX_ARCHIVED_ROM_BYTES: u64 = 128 * 1024 * 1024;
 const ARCHIVE_LIST_MAX_BYTES: u64 = 8 * 1024 * 1024;
-const ARCHIVE_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 
 // ---- ROM hashes ----
@@ -229,74 +226,12 @@ fn cancelled(signal: Option<&AtomicBool>) -> bool {
     signal.is_some_and(|s| s.load(Ordering::Relaxed))
 }
 
-/// Runs a command with an output cap, a timeout and a cancel flag: stdout, or
-/// None on a failure.
-fn run_capped(
-    mut command: Command,
-    max_bytes: u64,
-    signal: Option<&AtomicBool>,
-) -> Option<Vec<u8>> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    // Drained to the end so a child past the cap never blocks on the pipe.
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut overflow = false;
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            match stdout.read(&mut buf) {
-                Ok(0) => return (!overflow).then_some(out),
-                Ok(n) => {
-                    if overflow || out.len() as u64 + n as u64 > max_bytes {
-                        overflow = true;
-                        out.clear();
-                        continue;
-                    }
-                    out.extend_from_slice(&buf[..n]);
-                }
-                Err(_) => return None,
-            }
-        }
-    });
-    let deadline = Instant::now() + ARCHIVE_OPERATION_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {}
-            Err(_) => break None,
-        }
-        if Instant::now() > deadline || cancelled(signal) {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = reader.join();
-        return None;
-    };
-    let out = reader.join().ok().flatten()?;
-    status.success().then_some(out)
-}
-
 /// The archive's entries (`7z l -slt -ba`).
 pub fn list_archive_entries(path: &Path, signal: Option<&AtomicBool>) -> Option<Vec<ArchiveEntry>> {
-    let mut command = hydra_core::process::shipped(hydra_archive::seven_zip::binary());
-    command
-        .args(["l", "-slt", "-ba", "-sccUTF-8", "-p-", "--"])
-        .arg(path);
-    let stdout = run_capped(command, ARCHIVE_LIST_MAX_BYTES, signal)?;
+    let args = ["l", "-slt", "-ba", "-sccUTF-8", "-p-"];
+    let stdout = hydra_archive::seven_zip::capture(&args, path, ARCHIVE_LIST_MAX_BYTES, signal)
+        .inspect_err(|error| log::warn!("cannot list {}: {error}", path.display()))
+        .ok()?;
     Some(parse_archive_listing(&String::from_utf8_lossy(&stdout)))
 }
 
@@ -331,13 +266,11 @@ pub fn read_archive_entry(
     max_bytes: u64,
     signal: Option<&AtomicBool>,
 ) -> Option<Vec<u8>> {
-    let mut command = hydra_core::process::shipped(hydra_archive::seven_zip::binary());
-    command
-        .args(["x", "-so", "-spd", "-p-"])
-        .arg(format!("-i!{entry}"))
-        .arg("--")
-        .arg(path);
-    run_capped(command, max_bytes, signal)
+    let entry = format!("-i!{entry}");
+    let args = ["x", "-so", "-spd", "-p-", &entry];
+    hydra_archive::seven_zip::capture(&args, path, max_bytes, signal)
+        .inspect_err(|error| log::warn!("cannot read {}: {error}", path.display()))
+        .ok()
 }
 
 /// One ROM per archive, never a collection.
