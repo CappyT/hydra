@@ -154,4 +154,4 @@ The same as in the Electron fork, and the largest remaining risk: the torrent li
 
 Contacted hosts in normal use: the Hydra API and its CDN (catalogue, artwork, list of save locations), Steam (artwork, store pages, news), steam250, GitHub (updates of the fork, releases of emulators and ports), Flathub, archive.org, RetroAchievements and SteamGridDB with the user's key, and the download hosts that the user picks. GoFile is contacted at the start, as in the Electron fork.
 
-Turned off, and in the code only for later merges: in-game overlay, achievement hook, Wine helper, UniverseLAN, Uplay and EA emulator setup, Epic, `steam://` starts, the Decky plugin, runtime umu updates, elevation with pkexec, analytics, update health reports, Recap.
+Turned off, and in the code only for later merges: in-game overlay, achievement hook, Wine helper, UniverseLAN, Uplay and EA emulator setup, Epic, `steam://` starts, the Decky plugin, runtime umu updates, elevation with pkexec, analytics, update health reports, Recap. The Decky plugin needs a Hydra account for every function (login, playtime, Hydra Cloud saves), and its update at startup runs unsigned remote code as root.
