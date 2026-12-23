@@ -1,440 +1,180 @@
-name: Release (Hydra)
+name: Release
 
-# Ships the version in VERSION to the app's
-# updater: builds the shipping packages (build.yml), uploads them to the
-# builds bucket under neo/releases/<version>/ (a prefix that never expires),
-# writes and signs the release manifest (tools/release/manifest.py) and
-# creates the GitHub release v<version> holding it and a copy of the
-# packages (installs download from the bucket; the copy lets anyone check
-# what shipped against the manifest's hashes). hydra-api's
-# GET /neo/releases relays the newest release's manifest and the newest
-# prerelease's; the app checks the signature with the public key it was
-# built with, then follows the rollout.
-#
-# Halting, resuming, rescheduling and pulling a release: release-control.yml.
-#
-# Code signing (the sign-windows job, tools/package/sign-windows.ps1): the
-# release environment's ES_* eSigner secrets. Stable and beta releases
-# alike.
-#
-# Settings (hydra-api's infra, infra/pulumi/hydra/github/neo.ts): the R2
-# secrets build.yml uses, NEO_RELEASE_SIGNING_KEY (the Ed25519 private key,
-# PEM) and the HYDRA_UPDATE_PUBLIC_KEY variable (its public half).
-#
-# Releases ship from main only. The sign-windows and publish jobs run in the
-# "release" environment: it takes runs from main alone and asks for no
-# approval (hydra-api's neo.ts sets it), and secrets stored there reach only
-# those two jobs and aur.yml's. Each secret is set on the steps that use it, not on the
-# whole job.
+# A push to release/<version> builds the AppImage and creates a draft marked as
+# pre-release. The owner publishes it. The build job runs the build scripts of
+# every dependency, so it gets no secret and no write access. It restores no
+# cache: everything in the package is compiled here or has a pinned hash.
 
 on:
-  workflow_dispatch:
-    inputs:
-      channel:
-        description: "stable, or beta (a prerelease version, for Get updates early)"
-        type: choice
-        options: [stable, beta]
-        default: stable
-      schedule:
-        description: "Rollout percentages, one step per interval (0 holds it for early access)"
-        default: "100"
-      step-hours:
-        description: "Hours between rollout steps"
-        default: "24"
-      insiders:
-        description: "Early access gets it at once"
-        type: boolean
-        default: true
-      minimum-version:
-        description: "Installs below this version update at once, skipping the rollout (optional)"
-        required: false
-      summary:
-        description: "One line for the release notes (English, optional)"
-        required: false
-      notes-url:
-        description: "Link to the full notes (optional)"
-        required: false
+  push:
+    branches:
+      - "release/**"
 
 concurrency:
-  group: neo-release
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  check:
-    name: Check the version
+  build:
+    name: Build the AppImage
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    container: ubuntu:24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
     outputs:
       version: ${{ steps.version.outputs.version }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      CHANNEL: ${{ inputs.channel }}
-      BUILDS_URL: ${{ secrets.BUILDS_URL }}
-      # tries again after a dropped connection or a 5xx from the builds bucket
-      MANIFEST_CHECK_RETRIES: "3"
     steps:
-      - name: Check out Git repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Read and check the version
-        id: version
-        run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::releases ship from main, not $GITHUB_REF"
-            exit 1
-          fi
-          version=$(tr -d '[:space:]' < VERSION)
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::no semver version in VERSION ($version)"
-            exit 1
-          fi
-          if [ "$CHANNEL" = beta ] && [[ "$version" != *-* ]]; then
-            echo "::error::a beta release needs a prerelease version (like $version-beta.1)"
-            exit 1
-          fi
-          if [ "$CHANNEL" = stable ] && [[ "$version" == *-* ]]; then
-            echo "::error::$version is a prerelease version: release it on the beta channel"
-            exit 1
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
-            echo "::error::v$version is already released: bump the version in VERSION"
-            exit 1
-          fi
-          # Releases before this repository had them (5.0.0 shipped from
-          # another one) have no tag here, but their manifest is in the
-          # builds bucket, and publishing the version again would overwrite
-          # the files installs download. Anything but a 404 stops the run.
-          if [ -z "$BUILDS_URL" ]; then
-            echo "::error::the BUILDS_URL secret is missing"
-            exit 1
-          fi
-          manifest="${BUILDS_URL%/}/neo/releases/$version/manifest.json"
-          status=$(curl -s -o /dev/null -w '%{http_code}' --retry "$MANIFEST_CHECK_RETRIES" --retry-all-errors "$manifest") || true
-          if [ "$status" = 200 ]; then
-            echo "::error::$version is already released ($manifest): bump the version in VERSION, or rerun the failed jobs of the run that published it"
-            exit 1
-          fi
-          if [ "$status" != 404 ]; then
-            echo "::error::couldn't check $manifest (HTTP ${status:-none})"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Releasing $version on $CHANNEL"
-
-  build:
-    name: Build
-    needs: check
-    uses: ./.github/workflows/build.yml
-    with:
-      full-release: true
-    secrets: inherit
-    # build.yml's jobs ask for these (its changes job: pull-requests)
-    permissions:
-      contents: read
-      actions: write
-      pull-requests: read
-
-  # Code-signs every program and library in the Windows zip that isn't signed
-  # already or a public file (tools/package/sign-windows.ps1), and replaces
-  # the zip's artifact with the signed one. Files signed for an earlier
-  # release come from the signing cache, so most releases sign Hydra Neo.exe
-  # only. A rerun finds the files signed and signs nothing.
-  #
-  # The eSigner secrets (ES_USERNAME, ES_PASSWORD, ES_CREDENTIAL_ID,
-  # ES_TOTP_SECRET) live in the release environment, which only main can
-  # deploy to. Without any of them the job signs nothing and the zip ships
-  # unsigned, with a warning; with only some of them it fails.
-  #
-  # Betas are signed too: Smart App Control blocks an unsigned beta the same
-  # as any unknown program. The updater checks the manifest's Ed25519
-  # signature, not Authenticode.
-  sign-windows:
-    name: Sign the Windows zip
-    needs: [check, build]
-    runs-on: windows-2025
-    timeout-minutes: 30
-    environment: release
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: auto
-      AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
-      AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
-      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-      BUCKET: ${{ secrets.S3_BUILDS_BUCKET_NAME }}
-    steps:
-      - name: Check the signing settings
-        id: settings
+      # git before the checkout: the package folder has the name of the commit
+      - name: Install git
         env:
-          ES_USERNAME: ${{ secrets.ES_USERNAME }}
-          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
-          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
-          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          $names = "ES_USERNAME", "ES_PASSWORD", "ES_CREDENTIAL_ID", "ES_TOTP_SECRET"
-          $missing = @($names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
-          if ($missing.Count -eq $names.Count) {
-            "::warning::the release environment has no eSigner secrets: the Windows zip ships unsigned"
-            Add-Content -Encoding utf8 $env:GITHUB_OUTPUT "sign=false"
-          } elseif ($missing) {
-            throw "missing from the release environment: $($missing -join ', ')"
-          } else {
-            Add-Content -Encoding utf8 $env:GITHUB_OUTPUT "sign=true"
-          }
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
 
       - name: Check out Git repository
-        if: steps.settings.outputs.sign == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install the AWS CLI
-        if: steps.settings.outputs.sign == 'true'
-        run: |
-          if (Get-Command aws -ErrorAction SilentlyContinue) { aws --version; return }
-          $msi = Join-Path $env:RUNNER_TEMP "AWSCLIV2.msi"
-          Invoke-WebRequest https://awscli.amazonaws.com/AWSCLIV2.msi -OutFile $msi
-          $install = Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`"", "/qn" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "the AWS CLI installer failed: $($install.ExitCode)" }
-          $dir = Join-Path $env:ProgramFiles "Amazon\AWSCLIV2"
-          Add-Content -Encoding utf8 $env:GITHUB_PATH $dir
-          & (Join-Path $dir "aws.exe") --version
+      # the checkout belongs to another user inside the container
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Download the Windows zip
-        if: steps.settings.outputs.sign == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Check the version and the update key
+        id: version
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          if [ "$GITHUB_REF_NAME" != "release/$version" ]; then
+            echo "::error::VERSION is $version, the branch is $GITHUB_REF_NAME"
+            exit 1
+          fi
+          if ! grep -qE '^HYDRA_UPDATE_PUBLIC_KEY=.' .env; then
+            echo "::error::.env has no HYDRA_UPDATE_PUBLIC_KEY: this build could never update"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install system packages
+        uses: ./.github/actions/linux-deps
         with:
-          name: hydra-release-windows-x64
-          path: ${{ runner.temp }}/windows
+          cache: "false"
 
-      - name: Test the signed-copy check
-        if: steps.settings.outputs.sign == 'true'
-        run: python -I tools/package/test_signed_copy.py
+      - name: Install packaging tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get install -y --no-install-recommends zsync
 
-      - name: Pick the files to sign
-        id: prepare
-        if: steps.settings.outputs.sign == 'true'
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      # The runtime is the first part of the AppImage. Without a file,
+      # linuxdeploy downloads the newest one.
+      - name: Download linuxdeploy, the AppImage runtime and cargo-about
         run: |
-          $zip = @(Get-ChildItem "$env:RUNNER_TEMP/windows/*.zip")
-          if ($zip.Count -ne 1) { throw "expected one Windows zip, found $($zip.Count)" }
-          tools/package/sign-windows.ps1 prepare -Zip $zip[0].FullName -Work "$env:RUNNER_TEMP/signing"
+          get() {
+            curl -fsSL -o "$RUNNER_TEMP/$1" "https://github.com/$2"
+            echo "$3  $RUNNER_TEMP/$1" | sha256sum -c -
+          }
+          get linuxdeploy-x86_64.AppImage \
+            linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage \
+            c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+          get runtime-x86_64 \
+            AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+            2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          about=cargo-about-0.9.3-x86_64-unknown-linux-musl
+          get "$about.tar.gz" "EmbarkStudios/cargo-about/releases/download/0.9.3/$about.tar.gz" \
+            3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+          tar -xzf "$RUNNER_TEMP/$about.tar.gz" -C "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/linuxdeploy-x86_64.AppImage"
+          echo "$RUNNER_TEMP/$about" >> "$GITHUB_PATH"
+          {
+            echo "LINUXDEPLOY=$RUNNER_TEMP/linuxdeploy-x86_64.AppImage"
+            echo "LDAI_RUNTIME_FILE=$RUNNER_TEMP/runtime-x86_64"
+          } >> "$GITHUB_ENV"
 
-      # eSigner refuses a batch_sign of files it hasn't scanned ("hash needs to
-      # be scanned first before submitting for signing"), unlike a single
-      # sign (hydra-installer's). malware_block makes the action run
-      # scan_code on each file in dir_path before the batch.
-      - name: Sign
-        if: steps.settings.outputs.sign == 'true' && steps.prepare.outputs.count != '0'
-        uses: sslcom/esigner-codesign@cf5f6c1d38ad10f47e3ed9aca873f429b1a8d85b # v1.3.2
-        with:
-          command: batch_sign
-          username: ${{ secrets.ES_USERNAME }}
-          password: ${{ secrets.ES_PASSWORD }}
-          credential_id: ${{ secrets.ES_CREDENTIAL_ID }}
-          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
-          dir_path: ${{ runner.temp }}\signing\to-sign
-          output_path: ${{ runner.temp }}\signing\signed
-          malware_block: true
-          environment_name: PROD
-          clean_logs: true
+      - name: Download the pinned binaries
+        run: tools/fetch-binaries.sh
 
-      - name: Check the signatures and store them
-        if: steps.settings.outputs.sign == 'true'
+      - name: Build the torrent library
+        env:
+          HYDRA_NATIVE_CACHE: ${{ runner.temp }}/native
+        run: tools/package/build-torrent-bridge.sh
+
+      # the name and the update information continue those of the Electron
+      # releases, so their updaters find this one
+      - name: Build and package
+        env:
+          HYDRA_APPIMAGE_NAME: hydralauncher-${{ steps.version.outputs.version }}.AppImage
+          LDAI_UPDATE_INFORMATION: gh-releases-zsync|CappyT|hydra|latest|hydralauncher-*.AppImage.zsync
         run: |
-          $zip = (Get-ChildItem "$env:RUNNER_TEMP/windows/*.zip").FullName
-          tools/package/sign-windows.ps1 finish -Zip $zip -Work "$env:RUNNER_TEMP/signing"
+          tools/package/package-linux.sh --out "$GITHUB_WORKSPACE/dist" --formats appimage \
+            --skip-vulkan-layer --skip-legendary
 
-      - name: Keep the signed zip
-        if: steps.settings.outputs.sign == 'true'
+      - name: Check the package
+        run: tools/release/check-appimage.sh dist/*.AppImage dist/*/AppDir
+
+      - name: Keep the package for the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hydra-release-windows-x64
-          overwrite: true
+          name: hydra-release
           retention-days: 2
           compression-level: 0
-          path: ${{ runner.temp }}/windows/*.zip
+          if-no-files-found: error
+          path: |
+            dist/*.AppImage
+            dist/*.AppImage.zsync
 
-  publish:
-    name: Upload, sign and release
-    needs: [check, build, sign-windows]
+  draft:
+    name: Sign and create the draft
+    needs: build
     runs-on: ubuntu-24.04
-    # the packages (~355 MB in 5.0.1) go up twice: bucket and GitHub release
-    timeout-minutes: 30
+    timeout-minutes: 20
+    # holds the signing key; its branch rule limits it to release/**
     environment: release
     permissions:
       contents: write
-      actions: write
     env:
-      VERSION: ${{ needs.check.outputs.version }}
-      CHANNEL: ${{ inputs.channel }}
-      GH_TOKEN: ${{ github.token }}
-      AWS_DEFAULT_REGION: auto
-      AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
-      AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
-      PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
+      VERSION: ${{ needs.build.outputs.version }}
     steps:
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      # a rerun of this job alone skips the version check above: it must not
-      # replace the packages and the manifest of a release that is out. Only a
-      # 404 says the tag is missing: any other failure stops the run
-      - name: Stop if the version is already released
-        run: |
-          if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" 2>&1); then
-            echo "::error::v$VERSION is already released"
-            exit 1
-          elif ! grep -q "HTTP 404" <<< "$out"; then
-            echo "::error::couldn't check whether v$VERSION is released: $out"
-            exit 1
-          fi
-
-      - name: Download the packages
+      - name: Download the package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: hydra-release-*
-          path: ${{ runner.temp }}/packages
-          merge-multiple: true
+          name: hydra-release
+          path: dist
 
-      - name: Check the packages
-        run: |
-          shopt -s nullglob
-          files=("$RUNNER_TEMP"/packages/*)
-          for kind in zip AppImage deb; do
-            if ! printf '%s\n' "${files[@]}" | grep -q "Hydra-Neo-$VERSION-.*\.$kind\$"; then
-              echo "::error::no $VERSION .$kind package"
-              exit 1
-            fi
-          done
-          ls -la "$RUNNER_TEMP/packages"
-
-      - name: Write the signing key
+      - name: Write and sign latest-linux.yml
         env:
-          SIGNING_KEY: ${{ secrets.NEO_RELEASE_SIGNING_KEY }}
+          HYDRA_UPDATE_PRIVATE_KEY: ${{ secrets.HYDRA_UPDATE_PRIVATE_KEY }}
+        run: tools/release/sign-release.sh "dist/hydralauncher-$VERSION.AppImage" "$VERSION"
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if [ -z "$SIGNING_KEY" ] || [ -z "$PUBLIC_KEY" ]; then
-            echo "::error::NEO_RELEASE_SIGNING_KEY or HYDRA_UPDATE_PUBLIC_KEY isn't set (hydra-api infra, github/neo.ts)"
+          # a published release has a tag, a draft has none
+          if gh api "repos/$GH_REPO/git/ref/tags/v$VERSION" > /dev/null 2> error.txt; then
+            echo "::error::the tag v$VERSION exists"
+            exit 1
+          elif ! grep -q "HTTP 404" error.txt; then
+            cat error.txt
             exit 1
           fi
-          umask 077
-          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/signing-key.pem"
-          actual=$(python3 tools/release/manifest.py public-key --key "$RUNNER_TEMP/signing-key.pem")
-          if [ "$actual" != "$PUBLIC_KEY" ]; then
-            echo "::error::the signing key doesn't match HYDRA_UPDATE_PUBLIC_KEY: the apps couldn't verify this release"
-            exit 1
-          fi
-
-      - name: Upload the packages
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          BUCKET: ${{ secrets.S3_BUILDS_BUCKET_NAME }}
-        run: |
-          for file in "$RUNNER_TEMP"/packages/*; do
-            name=$(basename "$file")
-            aws s3 cp "$file" "s3://$BUCKET/neo/releases/$VERSION/$name" \
-              --endpoint-url "$S3_ENDPOINT" --only-show-errors
-            echo "uploaded $name"
-          done
-
-      - name: Write and sign the manifest
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          BUCKET: ${{ secrets.S3_BUILDS_BUCKET_NAME }}
-          BUILDS_URL: ${{ secrets.BUILDS_URL }}
-          SCHEDULE: ${{ inputs.schedule }}
-          STEP_HOURS: ${{ inputs.step-hours }}
-          INSIDERS: ${{ inputs.insiders }}
-          MINIMUM_VERSION: ${{ inputs.minimum-version }}
-          SUMMARY: ${{ inputs.summary }}
-          NOTES_URL: ${{ inputs.notes-url }}
-        run: |
-          # a missing list is empty; any other failure stops the run
-          if out=$(aws s3api head-object --bucket "$BUCKET" --key neo/releases/pulled.json --endpoint-url "$S3_ENDPOINT" 2>&1); then
-            aws s3 cp "s3://$BUCKET/neo/releases/pulled.json" "$RUNNER_TEMP/pulled.json" --endpoint-url "$S3_ENDPOINT" --only-show-errors
-          elif grep -qE "Not Found|404" <<< "$out"; then
-            echo '[]' > "$RUNNER_TEMP/pulled.json"
-          else
-            echo "::error::couldn't read neo/releases/pulled.json: $out"
-            exit 1
-          fi
-          args=(create --version "$VERSION" --channel "$CHANNEL"
-            --packages "$RUNNER_TEMP/packages"
-            --base-url "${BUILDS_URL%/}/neo/releases/$VERSION"
-            --schedule "$SCHEDULE" --step-hours "$STEP_HOURS"
-            --pulled "$RUNNER_TEMP/pulled.json" --out manifest.json)
-          [ "$INSIDERS" = true ] && args+=(--insiders)
-          [ -n "$MINIMUM_VERSION" ] && args+=(--minimum-version "$MINIMUM_VERSION")
-          [ -n "$SUMMARY" ] && args+=(--summary-en "$SUMMARY")
-          [ -n "$NOTES_URL" ] && args+=(--notes-url "$NOTES_URL")
-          python3 tools/release/manifest.py "${args[@]}"
-          python3 tools/release/manifest.py sign manifest.json --key "$RUNNER_TEMP/signing-key.pem"
-          rm -f "$RUNNER_TEMP/signing-key.pem"
-          aws s3 cp manifest.json "s3://$BUCKET/neo/releases/$VERSION/manifest.json" \
-            --endpoint-url "$S3_ENDPOINT" --only-show-errors
-          aws s3 cp manifest.json.sig "s3://$BUCKET/neo/releases/$VERSION/manifest.json.sig" \
-            --endpoint-url "$S3_ENDPOINT" --only-show-errors
-
-      - name: Create the GitHub release
-        env:
-          SUMMARY: ${{ inputs.summary }}
-        run: |
-          # a run that failed here can leave a draft behind
-          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
             gh release delete "v$VERSION" --yes
           fi
-          # Never "Latest": the Electron app's updater (electron-updater's
-          # GitHub provider) takes this repository's latest release and reads
-          # its latest.yml, which these releases don't have. Hydra finds its
-          # releases through hydra-api's GET /neo/releases instead.
-          flags=(--latest=false)
-          [ "$CHANNEL" = beta ] && flags+=(--prerelease)
-          # the same files as the bucket's neo/releases/<version>/ (the
-          # Windows zip signed), so their sha512 matches the manifest's
-          gh release create "v$VERSION" manifest.json manifest.json.sig \
-            "$RUNNER_TEMP"/packages/* \
-            --target "$GITHUB_SHA" --title "Hydra $VERSION" \
-            --notes "${SUMMARY:-Hydra $VERSION}" "${flags[@]}"
-
-      # they're in the builds bucket now; until here, a rerun needs them
-      - name: Delete the package artifacts
-        continue-on-error: true
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
-            --jq '.artifacts[] | select(.name | startswith("hydra-release-")) | .id' |
-            while read -r id; do
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-            done
-
-  schemas:
-    name: Attach the save stats schemas
-    needs: [check, publish]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/save-stats-schemas.yml
-    with:
-      tag: v${{ needs.check.outputs.version }}
-
-  # Stable releases also move the AUR package hydra-launcher-bin (aur.yml),
-  # in the release environment too.
-  aur:
-    name: Update the AUR package
-    needs: [check, publish]
-    if: inputs.channel == 'stable'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/aur.yml
-    with:
-      version: ${{ needs.check.outputs.version }}
-    secrets: inherit
+          gh release create "v$VERSION" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes "Hydra $VERSION" \
+            dist/*.AppImage dist/*.AppImage.zsync dist/latest-linux.yml dist/latest-linux.yml.sig
