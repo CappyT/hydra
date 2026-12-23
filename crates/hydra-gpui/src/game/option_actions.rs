@@ -436,8 +436,29 @@ pub(crate) fn reset_game_achievements(
     // Goldberg / GSE folders and the game directory's; each removed
     // (forced, recursive), then forgotten by the watcher
     let files = crate::services::achievements::reset_files(shop, object_id).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    let roots = {
+        let executable = text(&game, "executablePath");
+        let contained = hydra_launch::contain::Contained::new(
+            db,
+            hydra_sandbox::registry::Kind::Game,
+            &key,
+            std::path::Path::new(&executable),
+        );
+        let mut roots = vec![contained.game_dir.clone()];
+        roots.extend(contained.home());
+        roots.extend(
+            hydra_core::achievement_watcher::shared()
+                .and_then(|watcher| watcher.game_prefix(shop, object_id)),
+        );
+        roots
+    };
     for file in &files {
         log::info!(target: "achievements", "deleting {}", file.path.display());
+        // the game can put a link in the way to a folder of the user
+        #[cfg(target_os = "linux")]
+        let removed = hydra_sandbox::hostile_fs::remove_inside(&file.path, &roots);
+        #[cfg(not(target_os = "linux"))]
         let removed = if file.path.is_dir() {
             std::fs::remove_dir_all(&file.path)
         } else {
@@ -488,6 +509,9 @@ pub(crate) fn reset_game_achievements(
     }
     let remote_id = text(&game, "remoteId");
     crate::services::achievements::reset_game(shop, object_id, || {
+        if hydra_core::fork::ACCOUNTLESS {
+            return Ok(());
+        }
         api.delete(
             &format!("/profile/games/achievements/{remote_id}"),
             hydra_core::api::Options {
@@ -789,7 +813,7 @@ impl GamePage {
     /// Signed in, with an unlocked achievement, and no reset or delete
     /// running.
     pub(crate) fn can_reset_achievements(&self, deleting: bool) -> bool {
-        app::api().is_logged_in()
+        app::has_local_features()
             && self
                 .achievements
                 .as_ref()
@@ -862,7 +886,7 @@ impl GamePage {
     fn reset_achievements(&mut self, target: (String, String), cx: &mut Context<Self>) {
         let (shop, object_id) = target;
         let (db, api) = (app::db(), app::api());
-        if !api.is_logged_in() {
+        if !app::has_local_features() {
             return;
         }
         with(|s| s.resetting = true);

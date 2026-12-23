@@ -85,6 +85,14 @@ pub fn init() {
             .map(|prefix| prefix.to_string_lossy().into_owned())
             .map_err(|error| error.0)
     }));
+    if hydra_core::fork::ACCOUNTLESS {
+        // the hook runs on the thread of the watcher, where app::db() panics
+        let db = core.db.clone();
+        hydra_launch::watcher::add_lifecycle_hook(move |event, key, _| {
+            super::local_saves::on_lifecycle(&db, event, key);
+        });
+        return;
+    }
     hydra_launch::watcher::add_lifecycle_hook(on_lifecycle);
 }
 
@@ -241,6 +249,10 @@ pub fn gate_launch(
     executable_path: &str,
     launch: impl FnOnce(),
 ) -> bool {
+    if hydra_core::fork::ACCOUNTLESS {
+        launch();
+        return true;
+    }
     let Some(ctx) = hydra_cloud_save::ctx::try_ctx() else {
         launch();
         return true;

@@ -759,11 +759,14 @@ impl Watcher {
                 g.insert("lastTimePlayed".into(), json!(last_played));
             },
         );
-        if str_field(game, "shop") == Some("custom") {
+        let custom = str_field(game, "shop") == Some("custom");
+        // The automatic save backup on close. The local one has custom games too.
+        if !custom || hydra_core::fork::ACCOUNTLESS {
+            run_lifecycle_hooks(Lifecycle::Closed, key, game);
+        }
+        if custom {
             return;
         }
-        // The automatic cloud save on close
-        run_lifecycle_hooks(Lifecycle::Closed, key, game);
         // TODO(launch): the Epic exit sync of unmanaged games, screenshots.
         let (db, api, key, game) = (
             self.db.clone(),

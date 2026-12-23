@@ -232,7 +232,7 @@ impl LibraryPage {
             MenuAction::CreateCollection => {
                 // the menu stays open under the modal (a press in a modal's box
                 // doesn't close it)
-                if !crate::app::session(cx).read(cx).signed_in {
+                if !crate::app::has_local_features() {
                     crate::services::auth::sign_in(cx);
                     return;
                 }

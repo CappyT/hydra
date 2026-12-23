@@ -3,6 +3,7 @@
 //! starts real sandboxes, so it runs in the VM of `tools/dev/vm.sh`, whose
 //! `wine`, `winetricks` and `xdg-open` are stand-ins. See `tools/dev/matrix.sh`.
 
+#![allow(clippy::disallowed_methods, reason = "a test, never in the launcher")]
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;

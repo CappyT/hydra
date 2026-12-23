@@ -338,6 +338,9 @@ pub fn play_member(
             };
             if std::path::Path::new(&executable).exists() {
                 let mut outcome = None;
+                if hydra_core::fork::ACCOUNTLESS {
+                    super::local_saves::before_launch(&db, &keys::game(&shop, &object_id));
+                }
                 super::cloud_saves::gate_launch(&shop, &object_id, &executable, || {
                     // common redistributables (Windows; the launch goes on either way)
                     super::common_redist::run_preflight(&db);

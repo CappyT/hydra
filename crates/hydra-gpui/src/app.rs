@@ -378,6 +378,12 @@ pub fn session(cx: &App) -> Entity<Session> {
     cx.global::<SessionGlobal>().0.clone()
 }
 
+/// Collections, pins, hidden games and artwork: with an account, and in the
+/// fork always.
+pub fn has_local_features() -> bool {
+    hydra_core::fork::local_features(api().is_logged_in())
+}
+
 /// The cached `userDetails` (localStorage), as [`patch_user_details`] keeps
 /// it.
 pub fn user_details() -> Option<Value> {

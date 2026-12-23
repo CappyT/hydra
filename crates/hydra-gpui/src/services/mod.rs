@@ -52,6 +52,7 @@ pub mod launch_error;
 pub mod leaderboard_notifications;
 pub mod leaderboards;
 pub mod library_sync;
+pub mod local_saves;
 pub mod main_window;
 pub mod mem_stats;
 pub mod network_watch;

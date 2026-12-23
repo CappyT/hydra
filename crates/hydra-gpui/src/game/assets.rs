@@ -168,7 +168,12 @@ fn game_record(shop: &str, object_id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// Artwork can be searched: with the account, or in the fork with the user's
+/// own SteamGridDB key.
 fn signed_in() -> bool {
+    if hydra_core::fork::ACCOUNTLESS {
+        return hydra_core::steamgriddb::api_key(&app::db()).is_some();
+    }
     app::api().is_logged_in()
 }
 
@@ -1899,7 +1904,8 @@ pub(crate) fn panel(
     }
     let custom = shop == "custom";
     let signed_in = signed_in();
-    let subscription_notice = !custom && !app::session(cx).read(cx).has_subscription;
+    let subscription_notice =
+        !custom && !hydra_core::fork::ACCOUNTLESS && !app::session(cx).read(cx).has_subscription;
     let mut out = div()
         .flex()
         .flex_col()
@@ -1972,7 +1978,11 @@ pub(crate) fn panel(
             div()
                 .text_size(px(theme::HINT_SIZE))
                 .text_color(theme::with_alpha(hex(theme::BODY), 0.7))
-                .child(t("sidebar.steamgriddb_sign_in_required")),
+                .child(t(if hydra_core::fork::ACCOUNTLESS {
+                    "fork.steamgriddb_key_required"
+                } else {
+                    "sidebar.steamgriddb_sign_in_required"
+                })),
         );
     }
     // the artwork section: margin-top 8px, gap 12px

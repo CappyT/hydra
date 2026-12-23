@@ -793,7 +793,7 @@ impl GamePage {
             if options.category == "downloads" && self.download.repacks_state.is_none() {
                 self.fetch_download_options(cx);
             } else if options.category == "danger_zone"
-                && app::api().is_logged_in()
+                && app::has_local_features()
                 && !std::mem::replace(&mut self.options_achievements_requested, true)
             {
                 self.refetch_achievements();
@@ -1412,7 +1412,7 @@ impl GamePage {
                 // Remove files targets the Hydra download, else the Steam install
                 let remove_target = has_files || super::option_actions::has_steam_target();
                 let can_remove_files = !o.deleting && !downloading && remove_target;
-                let signed_in = app::api().is_logged_in();
+                let signed_in = app::has_local_features();
                 let has_achievements = self
                     .achievements
                     .as_ref()

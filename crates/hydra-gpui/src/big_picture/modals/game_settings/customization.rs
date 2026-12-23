@@ -754,7 +754,10 @@ impl CustomizationState {
         width: f32,
         window: &mut Window,
     ) -> AnyElement {
-        let signed_in = crate::app::user_details().is_some_and(|u| u.is_object());
+        let signed_in = match hydra_core::fork::ACCOUNTLESS {
+            true => hydra_core::steamgriddb::api_key(&crate::app::db()).is_some(),
+            false => crate::app::user_details().is_some_and(|u| u.is_object()),
+        };
         let hint = |key: &str| {
             div()
                 .text_size(px(14.))
@@ -765,7 +768,10 @@ impl CustomizationState {
         if !signed_in {
             return div()
                 .mt(px(16.))
-                .child(hint("big_picture.steamgriddb_sign_in_required"))
+                .child(hint(match hydra_core::fork::ACCOUNTLESS {
+                    true => "fork.steamgriddb_key_required",
+                    false => "big_picture.steamgriddb_sign_in_required",
+                }))
                 .into_any_element();
         }
         let tab = self.tab;

@@ -484,7 +484,7 @@ pub fn fetch_achievements(
     object_id: String,
     tx: Tx,
 ) {
-    if !api.is_logged_in() {
+    if !crate::app::has_local_features() {
         // Signed out: the public lists, merged (the catalogue definitions
         // only).
         std::thread::spawn(move || {

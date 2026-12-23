@@ -261,7 +261,10 @@ pub fn init(cx: &mut App) {
     cx.set_global(UpdatesGlobal(entity));
     let core = app::core();
     let config = Config::detect(steam_path());
-    let signed_in = core.api.is_logged_in();
+    if hydra_core::fork::ACCOUNTLESS {
+        hydra_core::achievement_store::memory().persist(core.db.clone());
+    }
+    let signed_in = app::has_local_features();
     let watcher = Watcher::new(
         core.api.clone(),
         core.db.clone(),

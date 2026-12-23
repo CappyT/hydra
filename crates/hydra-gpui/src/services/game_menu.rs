@@ -162,7 +162,7 @@ pub(crate) fn refresh_open(cx: &mut App) {
 fn items(open: &Open, cx: &App) -> Vec<Item> {
     let group = &open.group;
     let game = &group.game;
-    let signed_in = app::api().is_logged_in();
+    let signed_in = app::has_local_features();
     let has_executable = game.executable_path().is_some_and(|p| !p.is_empty());
     let collections_state = collections::entity(cx)
         .map(|e| e.read(cx).clone())
@@ -281,7 +281,7 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
         .disabled(deleting),
         Item::new("customize", tr("game_details.customize_game"), "image").disabled(deleting),
     ];
-    if game.shop() != "custom" {
+    if game.shop() != "custom" && !hydra_core::fork::ACCOUNTLESS {
         manage.push(
             Item::new(
                 "hide-game",
@@ -482,7 +482,7 @@ pub fn show(
         });
     context_menu::show(x, y, list, plain_danger, activated, Some(secondary), cx);
     // collections load whenever the menu opens
-    if app::api().is_logged_in() {
+    if app::has_local_features() {
         collections::load(cx);
     }
 }
@@ -671,7 +671,7 @@ fn activated(id: &str, window: &mut Window, cx: &mut App) {
         }
         "favorite" => toggle_favorite(cx),
         "collection-create" => {
-            if !app::api().is_logged_in() {
+            if !app::has_local_features() {
                 crate::services::auth::sign_in(cx);
                 return;
             }

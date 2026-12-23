@@ -756,8 +756,7 @@ impl GamePage {
             let playable = operational.is_playable();
             let favorite = entry.game.flag("favorite");
             let pinned = entry.game.flag("isPinned");
-            let show_pin =
-                entry.game.shop() != "custom" && crate::app::session(cx).read(cx).signed_in;
+            let show_pin = entry.game.shop() != "custom" && crate::app::has_local_features();
             let (op_shop, op_id) = (
                 operational.shop().to_string(),
                 operational.object_id().to_string(),

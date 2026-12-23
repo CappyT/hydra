@@ -402,7 +402,7 @@ impl LibraryPage {
     /// The hidden games (signed in only).
     fn load_hidden(&mut self, cx: &mut Context<Self>) {
         let after = self.hidden_after;
-        if !crate::app::api().is_logged_in() {
+        if !crate::app::has_local_features() {
             self.hidden.clear();
             self.hidden_loading = false;
             // the settled collection orders are read back
@@ -455,7 +455,7 @@ impl LibraryPage {
 
     /// The empty state's kind.
     fn empty_state(&self) -> &'static str {
-        let signed_in = crate::app::api().is_logged_in();
+        let signed_in = crate::app::has_local_features();
         let hidden_selected = self.hidden_selected();
         let favorites_selected =
             self.filters.collection.as_deref() == Some(data::FAVORITES_COLLECTION_ID);
@@ -618,7 +618,7 @@ impl LibraryPage {
         let started = Instant::now();
         // the hidden games stand in for the library when chosen
         let base: &[Rc<Presentation>] = if self.hidden_selected() {
-            if crate::app::api().is_logged_in() {
+            if crate::app::has_local_features() {
                 &self.hidden
             } else {
                 &[]
@@ -1430,7 +1430,7 @@ impl LibraryPage {
             ]
         };
         // the category switch, Filters and Sort show with games or when signed in
-        let show_controls = !self.groups.is_empty() || crate::app::session(cx).read(cx).signed_in;
+        let show_controls = !self.groups.is_empty() || crate::app::has_local_features();
         // div.library__toolbar
         div()
             .w_full()
@@ -2593,7 +2593,7 @@ impl LibraryPage {
             .iter()
             .filter(|g| g.game.flag("favorite"))
             .count();
-        let hidden_row = (crate::app::api().is_logged_in()
+        let hidden_row = (crate::app::has_local_features()
             && (!self.hidden.is_empty() || self.hidden_selected()))
         .then(|| {
             let i = 2;

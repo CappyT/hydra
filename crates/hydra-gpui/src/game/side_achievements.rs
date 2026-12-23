@@ -63,7 +63,9 @@ impl GamePage {
     ) -> Option<AnyElement> {
         let session = crate::app::session(cx).read(cx);
         // until the session loads, a stored login counts as signed in
-        let signed_in = session.signed_in || (!session.loaded && self.api.is_logged_in());
+        let signed_in = session.signed_in
+            || (!session.loaded && self.api.is_logged_in())
+            || hydra_core::fork::ACCOUNTLESS;
         let subscribed = session.has_subscription;
         let shop = self.route.shop.clone();
         let count = self.achievements.as_ref().map_or(0, Vec::len);

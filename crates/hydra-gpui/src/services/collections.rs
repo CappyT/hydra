@@ -46,7 +46,7 @@ pub fn fetch(api: &HydraApi) -> Result<Value, ApiError> {
 /// GET /profile/games/collections (signed in, one request at a time).
 pub fn load(cx: &mut App) {
     let Some(entity) = entity(cx) else { return };
-    if !app::api().is_logged_in() || entity.read(cx).loading {
+    if !app::has_local_features() || entity.read(cx).loading {
         return;
     }
     entity.update(cx, |c, cx| {

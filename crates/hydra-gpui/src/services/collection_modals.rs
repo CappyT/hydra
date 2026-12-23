@@ -86,7 +86,7 @@ fn auth() -> Options {
 
 /// The create-collection modal; `on_created` gets the new collection's id.
 pub fn create_collection_modal(on_created: Option<Rc<dyn Fn(String, &mut App)>>, cx: &mut App) {
-    if !app::api().is_logged_in() {
+    if !app::has_local_features() {
         crate::services::auth::sign_in(cx);
         return;
     }
