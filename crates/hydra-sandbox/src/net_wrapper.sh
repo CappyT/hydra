@@ -64,10 +64,16 @@ kill -0 "$_pasta_pid" 2>/dev/null || _fail_closed "pasta exited during setup"
 # two has no network. The policy below does not depend on the route, so a route
 # that never comes is no reason to refuse.
 _default_route='^[^[:space:]]+[[:space:]]+00000000[[:space:]]+([^[:space:]]+[[:space:]]+){5}00000000[[:space:]]'
-if /usr/bin/grep -qE "$_default_route" /proc/net/route; then
+_routes=/proc/net/route
+if ! /usr/bin/grep -qE "$_default_route" "$_routes"; then
+  # an IPv6-only host; the kernel has a default entry on lo that is no route
+  _default_route='^0{32} 00 0{32} 00 .*[[:space:]]([^l[:space:]]|l[^o[:space:]]|lo[^[:space:]])[^[:space:]]*[[:space:]]*$'
+  _routes=/proc/net/ipv6_route
+fi
+if /usr/bin/grep -qE "$_default_route" "$_routes" 2>/dev/null; then
   for ((i = 0; i < 100; i++)); do
     kill -0 "$_pasta_pid" 2>/dev/null || _fail_closed "pasta exited during setup"
-    /usr/bin/nsenter --net="$_netns" -- /usr/bin/cat /proc/net/route 2>/dev/null \
+    /usr/bin/nsenter --net="$_netns" -- /usr/bin/cat "$_routes" 2>/dev/null \
       | /usr/bin/grep -qE "$_default_route" && break
     /usr/bin/sleep 0.05
   done

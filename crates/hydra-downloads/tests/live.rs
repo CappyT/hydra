@@ -62,3 +62,38 @@ fn a_script_runs_only_in_the_helper() {
         assert!(extract_website_token_secret(bad).is_err(), "{bad}");
     }
 }
+
+/// A game replaced the folder of an update with a link to the home folder.
+#[test]
+fn the_removal_of_a_download_follows_no_link_of_a_game() {
+    let Some(state) = std::env::var_os("HYDRA_USER_DATA") else {
+        eprintln!("skipped: HYDRA_USER_DATA is not set");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("hydra-removal-live-{}", std::process::id()));
+    let (game, user) = (dir.join("games/Foo"), dir.join("home/Documents"));
+    std::fs::create_dir_all(game.join("updates/Documents")).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("thesis"), "x").unwrap();
+    std::fs::write(dir.join("home/a.zip"), "x").unwrap();
+    hydra_sandbox::grants::remember(state.as_ref(), std::slice::from_ref(&game)).unwrap();
+    let db = hydra_db::Db::open(dir.join("db")).unwrap();
+    let record = serde_json::json!({
+        "shop": "steam", "objectId": "1", "downloader": 1, "sourceArchiveName": "a.zip",
+        "downloadPath": game.join("updates"), "folderName": "Documents",
+    });
+    db.put_in(hydra_db::keys::DOWNLOADS, "steam:1", &record)
+        .unwrap();
+    std::fs::rename(game.join("updates"), game.join("old")).unwrap();
+    std::os::unix::fs::symlink(dir.join("home"), game.join("updates")).unwrap();
+    let delete = || hydra_downloads::removal::delete_game_folder(&db, "steam:1", true);
+    let error = delete().unwrap_err();
+    assert!(error.contains("a game can write"), "{error}");
+    hydra_downloads::extraction::delete_archive_file(&db, &game.join("updates/a.zip"));
+    assert!(user.join("thesis").exists() && dir.join("home/a.zip").exists());
+    std::fs::remove_file(game.join("updates")).unwrap();
+    std::fs::rename(game.join("old"), game.join("updates")).unwrap();
+    delete().unwrap();
+    assert!(!game.join("updates/Documents").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

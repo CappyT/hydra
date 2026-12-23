@@ -221,3 +221,32 @@ fn nothing_runs_without_bwrap() {
     assert!(error.contains("bubblewrap"), "{error}");
     assert!(!out.join("ran").exists());
 }
+
+/// A game that ran before left a link to an archive of the user.
+#[test]
+fn an_archive_that_is_a_link_is_refused() {
+    let Some(dir) = setup("linked-archive") else {
+        return;
+    };
+    let (make, base) = (dir.0.join("make"), dir.0.join("Games/Foo"));
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(make.join("letter"), "private").unwrap();
+    pack(&dir.0.join("private.zip"), &make);
+    symlink(dir.0.join("private.zip"), base.join("update.zip")).unwrap();
+    let extract = || {
+        let request = hydra_archive::Request {
+            file: &base.join("update.zip"),
+            output: &base.join("update"),
+            downloads: &base,
+            in_place: false,
+            resume: false,
+            in_place_enabled: false,
+        };
+        hydra_archive::extract_archive(request, &|| {}, &|| {}, &|_| {})
+    };
+    assert!(extract().unwrap_err().contains("is not a file"));
+    assert!(!base.join("update/letter").exists());
+    std::fs::remove_file(base.join("update.zip")).unwrap();
+    std::fs::copy(dir.0.join("private.zip"), base.join("update.zip")).unwrap();
+    assert_eq!(extract(), Ok(true));
+}

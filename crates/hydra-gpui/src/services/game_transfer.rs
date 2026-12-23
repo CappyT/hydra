@@ -183,6 +183,12 @@ fn run(
         .ok_or_else(|| Failure::Other("the game runs".into()))?;
     let folder = game_root.file_name().unwrap_or_default().to_os_string();
     let target_root = dest_parent.join(&folder);
+    // nor a game that can write to the new place
+    #[cfg(target_os = "linux")]
+    let _quiet_target = {
+        let state = hydra_db::paths::native_user_data().ok_or(Failure::RootNotFound)?;
+        hydra_sandbox::grants::enter(&state, &target_root).map_err(Failure::Other)?
+    };
     transfer::validate_destination(&game_root, &target_root)?;
     report(
         key,

@@ -12,6 +12,10 @@ fn folder(download: &Download) -> Option<PathBuf> {
     torrent::target_path(download, None)
 }
 
+/// A seed stops before its sandbox is registered, so it does not come back
+/// earlier than this.
+const START_TIME: Duration = Duration::from_secs(30);
+
 impl Manager {
     /// Called before a sandbox starts that can write `writable`. Stops the seeds
     /// of these files, and refuses while a download works there.
@@ -30,7 +34,7 @@ impl Manager {
                 .suspended_seeds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            suspended.insert(id);
+            suspended.insert(id, Instant::now());
         }
         match registry::held(writable) {
             true => Err(
@@ -47,7 +51,10 @@ impl Manager {
                 .suspended_seeds
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            suspended.iter().cloned().collect()
+            let waited = suspended
+                .iter()
+                .filter(|(_, since)| since.elapsed() > START_TIME);
+            waited.map(|(id, _)| id.clone()).collect()
         };
         for id in waiting {
             let download = layout::get(&self.db, &id);

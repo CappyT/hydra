@@ -1056,8 +1056,8 @@ impl HttpDownloader {
         s.folder_name = name.clone();
         let file = save_path.join(&name);
         s.output_file = Some(file.clone());
-        std::fs::create_dir_all(save_path).map_err(|e| e.to_string())?;
         self.enter(save_path, &name)?;
+        std::fs::create_dir_all(save_path).map_err(|e| e.to_string())?;
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }

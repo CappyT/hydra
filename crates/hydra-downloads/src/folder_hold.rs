@@ -12,25 +12,26 @@ pub type Hold = hydra_sandbox::registry::Held;
 #[cfg(not(target_os = "linux"))]
 pub type Hold = ();
 
+/// Holds `name` below `base`. An error when a game that can write there runs, or
+/// when a game left a link on the way.
+#[cfg(target_os = "linux")]
+pub fn reach(base: &Path, name: &Path) -> Result<Hold, String> {
+    let path = crate::removal::inside(base, name).ok_or("The download has an invalid name")?;
+    let state = hydra_db::paths::native_user_data().ok_or("The data folder is not known")?;
+    hydra_sandbox::grants::enter(&state, &path)
+}
+
 /// Holds the first folder or file of `name` below `base`, and removes what can
-/// redirect the engine there. An error when a game that can write there runs.
+/// redirect the engine there.
 #[cfg(target_os = "linux")]
 pub fn enter(base: &Path, name: &Path) -> Result<Hold, String> {
-    let path = crate::removal::inside(base, name).ok_or("The download has an invalid name")?;
+    crate::removal::inside(base, name).ok_or("The download has an invalid name")?;
     let Some(Component::Normal(first)) = name.components().next() else {
         return Err("The download has an invalid name".into());
     };
     let top = base.join(first);
-    let hold = hydra_sandbox::registry::quiet(std::slice::from_ref(&top))
-        .ok_or("A game that can change this download runs. Close it first.")?;
-    // a game that ran before can have put a link in the way to the folder
-    let state = hydra_db::paths::native_user_data().ok_or("The data folder is not known")?;
-    let granted = hydra_sandbox::grants::all(&state).map_err(|error| error.to_string())?;
-    let granted: Vec<_> = granted
-        .iter()
-        .filter_map(|folder| folder.canonicalize().ok())
-        .collect();
-    hydra_sandbox::paths::resolve(base, &granted).map_err(|error| error.to_string())?;
+    let hold = reach(base, Path::new(first))?;
+    remove_part_links(base)?;
     match top.symlink_metadata() {
         Ok(found) if found.is_dir() => {
             hydra_sandbox::links::sanitize(&top).map_err(|error| error.to_string())?;
@@ -39,15 +40,41 @@ pub fn enter(base: &Path, name: &Path) -> Result<Hold, String> {
             return Err(format!("{} is not a folder or a file", top.display()));
         }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {error}", path.display()));
+            return Err(format!("{}: {error}", top.display()));
         }
         _ => {}
     }
     Ok(hold)
 }
 
+/// libtorrent keeps the pieces of files that the user did not select in
+/// `.<info hash>.parts` beside the torrent, and follows a link there.
+#[cfg(target_os = "linux")]
+fn remove_part_links(base: &Path) -> Result<(), String> {
+    let entries = match base.read_dir() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(|error| format!("{}: {error}", base.display()))?,
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let part = name.starts_with('.') && name.ends_with(".parts");
+        if part && !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            std::fs::remove_file(entry.path())
+                .map_err(|error| format!("{}: {error}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn enter(_base: &Path, _name: &Path) -> Result<Hold, String> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn reach(_base: &Path, _name: &Path) -> Result<Hold, String> {
     Ok(())
 }
 
@@ -63,7 +90,10 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(dir.join("secret"), "x").unwrap();
         std::os::unix::fs::symlink(dir.join("secret"), game.join("data.bin")).unwrap();
+        let parts = dir.join("downloads/.0123456789abcdef.parts");
+        std::os::unix::fs::symlink(dir.join("secret"), &parts).unwrap();
         let hold = enter(&dir.join("downloads"), Path::new("game/part.rar")).unwrap();
+        assert!(!parts.is_symlink());
         assert!(!game.join("data.bin").is_symlink() && dir.join("secret").exists());
         assert!(registry::held(&[dir.join("downloads")]));
         assert!(!registry::held(&[dir.join("downloads/other")]));

@@ -352,7 +352,7 @@ fn network_wrapper_differs_only_in_the_status_channel() {
     };
     // EXCEPTION route: the wrapper waits for the default route too.
     let (before, rest) = NETWORK_SCRIPT.split_once("_default_route=").unwrap();
-    let (_, after) = rest.split_once("\nfi\n").unwrap();
+    let (_, after) = rest.split_once("  done\nfi\n").unwrap();
     assert_eq!(code(&format!("{before}{after}")), code(&reference));
 }
 

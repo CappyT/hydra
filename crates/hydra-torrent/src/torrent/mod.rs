@@ -767,7 +767,13 @@ impl Engine {
                 }
                 Err(error) => {
                     if let JobKind::Selection { game, .. } = &job.kind {
-                        self.downloads.remove(game);
+                        if let Some(download) = self.downloads.get_mut(game) {
+                            // a download that still has a file open keeps its hold
+                            match Self::stop(&self.session, download) {
+                                Ok(()) => drop(self.downloads.remove(game)),
+                                Err(stop) => log::error!("Torrent of {game} not stopped: {stop}"),
+                            }
+                        }
                     }
                     let _ = job.reply.send(Err(error));
                 }

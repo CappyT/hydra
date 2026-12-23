@@ -251,6 +251,22 @@ impl Extraction {
         )
     }
 
+    /// Keeps the games out of the files of the download during the whole
+    /// extraction, and removes the links that one left there.
+    fn hold(&self) -> Option<Vec<crate::folder_hold::Hold>> {
+        let download = self.download()?;
+        let folder = PathBuf::from(text(&download, "folderName")?);
+        let base = PathBuf::from(text(&download, "downloadPath")?);
+        let enter = |name: &Path| crate::folder_hold::enter(&base, name);
+        match enter(&folder).and_then(|own| Ok(vec![own, enter(&folder.with_extension(""))?])) {
+            Ok(held) => Some(held),
+            Err(error) => {
+                self.fail(&error, Some(&base.join(&folder)), Failure::Other);
+                None
+            }
+        }
+    }
+
     /// Extracts the downloaded archive into a folder of its name.
     pub(crate) fn extract_downloaded_file(&self) -> bool {
         let Some(download) = self.download() else {
@@ -611,6 +627,9 @@ impl Extraction {
             );
             return;
         };
+        let Some(_held) = self.hold() else {
+            return;
+        };
         let Ok(meta) = std::fs::metadata(&path) else {
             self.fail(
                 "No downloaded file was found to extract",
@@ -692,6 +711,9 @@ impl Extraction {
                 None,
                 Failure::FileNotFound,
             );
+            return;
+        };
+        let Some(_held) = self.hold() else {
             return;
         };
         let lower = folder.to_lowercase();
@@ -776,7 +798,8 @@ fn list_archive_files(directory: &Path) -> Vec<String> {
 /// Removes the archive and clears the installer size of its download.
 pub fn delete_archive_file(db: &Db, file: &Path) {
     if file.exists() {
-        match std::fs::remove_file(file) {
+        let held = crate::removal::reach(file).map_err(std::io::Error::other);
+        match held.and_then(|_held| std::fs::remove_file(file)) {
             Ok(()) => log::info!("Deleted archive: {}", file.display()),
             Err(error) => log::error!("Could not delete {}: {error}", file.display()),
         }

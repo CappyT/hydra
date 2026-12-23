@@ -84,6 +84,10 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **WHEN** another sandbox exchanges a Proton folder with a link to a folder of the user during a start
 - **THEN** the program never sees the folder of the user
 
+#### Scenario: Program beside other downloads
+- **WHEN** the executable is directly in a folder that holds the download of another game
+- **THEN** the start is refused with a message that asks for a folder of its own
+
 #### Scenario: Link left by a game that ended
 - **WHEN** a game replaced its prefix with a link to a folder of the user, and its installer, a prefix tool or another game starts with that path
 - **THEN** the start is refused with a message that names the link

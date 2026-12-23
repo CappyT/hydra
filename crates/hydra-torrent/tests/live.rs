@@ -132,3 +132,55 @@ fn the_engine_holds_the_folder_while_it_works_there() {
     peer.wait().unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A game that could write the downloads folder left a link in the place of
+/// the file in which libtorrent keeps the pieces of the other files.
+#[test]
+fn a_planted_part_file_gets_no_data() {
+    let Some(peer) = std::env::var_os("HYDRA_TORRENT_PEER") else {
+        eprintln!("skipped: HYDRA_TORRENT_PEER is not set");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("hydra-part-live-{}", std::process::id()));
+    let out = root.join("out");
+    std::fs::create_dir_all(root.join("seed/Game")).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(root.join("seed/Game/a.bin"), vec![b'a'; 100_000]).unwrap();
+    std::fs::write(root.join("seed/Game/b.bin"), vec![b'b'; 100_000]).unwrap();
+    std::fs::write(root.join("letter"), "text").unwrap();
+    let mut peer = Command::new(peer)
+        .arg("seed")
+        .arg(root.join("seed"))
+        .arg("Game")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut magnet = String::new();
+    let mut lines = std::io::BufReader::new(peer.stdout.take().unwrap());
+    lines.read_line(&mut magnet).unwrap();
+    let hash = &magnet.split("btih:").nth(1).unwrap()[..40];
+    let part = out.join(format!(".{hash}.parts"));
+    std::os::unix::fs::symlink(root.join("letter"), &part).unwrap();
+    // the guard of the launcher
+    set_folder_guard(|base, name| Ok(Box::new(hydra_downloads::folder_hold::enter(base, name)?)));
+    let engine = Torrent::start(0).unwrap();
+    let action = |name: &str| {
+        let params = json!({
+            "action": name, "game_id": "g", "url": magnet.trim(), "save_path": out,
+            "file_indices": [0], "metadata_timeout_ms": 30_000, "trackers": null,
+        });
+        engine.request("action", params).unwrap()
+    };
+    action("start");
+    wait_until("the download", || {
+        engine.request("status", Value::Null).unwrap()["progress"] == 1.0
+    });
+    action("pause");
+    engine.shutdown();
+    assert!(part.symlink_metadata().unwrap().is_file(), "no part file");
+    assert_eq!(std::fs::read(root.join("letter")).unwrap(), b"text");
+    drop(peer.stdin.take());
+    peer.wait().unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}

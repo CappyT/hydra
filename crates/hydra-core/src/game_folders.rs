@@ -48,6 +48,19 @@ pub fn all(db: &Db) -> Vec<PathBuf> {
     folders
 }
 
+/// Whether `folder` is the downloads folder of the launcher, or one with the
+/// download of another game than `key` in it.
+pub fn holds_other_downloads(db: &Db, key: &str, folder: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    let own = real(folder);
+    let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
+    let main = text(&preferences, "downloadsPath").is_some_and(|path| real(path.as_ref()) == own);
+    let downloads = db.entries::<Value>(keys::DOWNLOADS).unwrap_or_default();
+    main || downloads.iter().any(|(id, download)| {
+        id != key && text(download, "downloadPath").is_some_and(|path| real(path.as_ref()) == own)
+    })
+}
+
 fn folder(download: &Value) -> Option<(&Path, &str)> {
     let root = text(download, "downloadPath").map(Path::new);
     root.zip(text(download, "folderName"))
@@ -76,6 +89,9 @@ mod tests {
         let preferences = json!({ "defaultWinePrefixPath": "/wine" });
         db.put(keys::USER_PREFERENCES, &preferences).unwrap();
         let found = all(&db);
+        let shared = |key, folder| holds_other_downloads(&db, key, Path::new(folder));
+        assert!(shared("custom:a", "/downloads") && !shared("steam:1", "/downloads"));
+        assert!(!shared("custom:a", "/downloads/B"));
         std::fs::remove_dir_all(&dir).unwrap();
         for folder in [
             "/games/a/bin",

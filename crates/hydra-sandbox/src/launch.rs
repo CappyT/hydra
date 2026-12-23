@@ -258,12 +258,14 @@ fn spawn_with(
             read_only.push(file.clone());
         }
     }
-    // Another game can write a folder with a Proton version in it. The bind is
-    // at the real path, so nothing in the sandbox depends on a link.
+    // Another game can write a folder with a Proton version in it. The bind keeps
+    // the name, because the environment of the program holds that one.
     let hostile = paths::hostile(dirs, &running)?;
     for path in launch.read_only.iter().filter(|path| path.exists()) {
         let mut found = paths::open(path, &hostile)?;
-        found.path = found.real.clone();
+        if path.components().any(|part| part == Component::ParentDir) {
+            found.path = found.real.clone();
+        }
         if !written(&found.path) && !read_only.contains(&found.path) {
             read_only.push(found.path.clone());
             opened.push(found);

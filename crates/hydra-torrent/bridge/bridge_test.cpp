@@ -42,7 +42,8 @@ static lt::session seed(fs::path const& folder, std::string const& name, std::st
   settings.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
   lt::session session(settings);
   auto entries = lt::list_files((folder / name).string());
-  lt::create_torrent torrent(entries);
+  // a v2 torrent pads its files, so its part file stays empty
+  lt::create_torrent torrent(entries, 0, lt::create_torrent::v1_only);
   lt::set_piece_hashes(torrent, folder.string());
   auto const bytes = lt::bencode(torrent.generate());
   lt::add_torrent_params params;

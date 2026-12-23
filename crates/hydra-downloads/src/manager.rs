@@ -30,7 +30,7 @@ pub use torrent::{SeedStatus, TorrentBridge};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hydra_core::api::{HydraApi, Options as ApiOptions};
 use hydra_core::repacks::{self, Downloader};
@@ -210,7 +210,7 @@ pub struct Manager {
     /// `initialize_torrent`.
     torrent_closing: AtomicBool,
     /// Seeds that wait for the end of a sandbox with their files.
-    suspended_seeds: Mutex<std::collections::HashSet<String>>,
+    suspended_seeds: Mutex<HashMap<String, Instant>>,
     /// The disk space checks (the last check, the queue held for space, …).
     disk: Mutex<disk::DiskState>,
     /// The resolved network interface binding.

@@ -142,6 +142,13 @@ fn is_within(path: &str, folder: &Path) -> bool {
     }
 }
 
+/// [`crate::folder_hold::reach`] for a whole path.
+pub(crate) fn reach(path: &Path) -> Result<crate::folder_hold::Hold, String> {
+    let parts = path.parent().zip(path.file_name());
+    let (folder, name) = parts.ok_or("The download has an invalid name")?;
+    crate::folder_hold::reach(folder, Path::new(name))
+}
+
 /// A recursive remove for a folder, which also removes a download that is a
 /// single file (an archive never extracted, a ROM) or a link.
 fn remove(path: &Path, directory: bool) -> Result<(), String> {
@@ -192,6 +199,8 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
     }
     let folder = folder_path(&download);
     if let Some(folder) = &folder {
+        // a game can have put a link in the way to it
+        let _held = reach(folder)?;
         remove(folder, true)?;
         remove(Path::new(&format!("{}.meta", folder.display())), false)?;
     }
@@ -203,7 +212,8 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         Vec::new()
     };
     for volume in volumes {
-        if let Err(error) = remove(&volume, false) {
+        let held = reach(&volume);
+        if let Err(error) = held.and_then(|_held| remove(&volume, false)) {
             log::error!("[deleteGameFolder] Failed to delete source archive {error}");
         }
     }

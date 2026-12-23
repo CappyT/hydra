@@ -19,5 +19,6 @@ crates/hydra-local-save/src/rclone.rs  fn run
 crates/hydra-sandbox/src/bin/selftest.rs  fn skip
 crates/hydra-sandbox/src/spawner.rs  fn spawn
 crates/hydra-sandbox/src/tool.rs  fn run
+crates/hydra-torrent/tests/live.rs  impl Drop
 crates/hydra-update/src/apply.rs  fn spawn_detached
 crates/hydra-update/tests/release_tools.rs  fn tool

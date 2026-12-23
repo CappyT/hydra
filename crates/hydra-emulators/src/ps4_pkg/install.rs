@@ -496,6 +496,17 @@ fn install_now(options: InstallOptions<'_>) -> Result<InstallResult, Error> {
         .parent()
         .unwrap_or(Path::new(""))
         .join(&info.title_id);
+    // the folder can be one that a sandboxed game wrote
+    #[cfg(target_os = "linux")]
+    let _held = {
+        let state = hydra_db::paths::native_user_data();
+        let state = state.ok_or_else(|| Error::failed("The data folder is not known"))?;
+        let target = game_directory.unwrap_or(&beside_pkg);
+        let enter = |path| hydra_sandbox::grants::enter(&state, path).map_err(Error::failed);
+        let held = (enter(pkg_path)?, enter(target)?);
+        hydra_sandbox::links::sanitize(target)?;
+        held
+    };
     let target = match info.kind {
         Kind::Game => {
             install_game(pkg_path, &info, &beside_pkg, on_progress, cancel)?;

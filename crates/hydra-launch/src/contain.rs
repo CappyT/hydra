@@ -82,6 +82,8 @@ pub struct Contained {
     use_gamescope: Option<bool>,
     /// The folders of all games.
     library: Vec<PathBuf>,
+    /// The program is directly in a folder that holds other downloads.
+    shared: bool,
 }
 
 /// One start of a [`Contained`].
@@ -107,16 +109,18 @@ impl Contained {
             text.filter(|text| !text.is_empty()).map(str::to_string)
         };
         let download = text(&download, "downloadPath").zip(text(&download, "folderName"));
+        let game_dir = game_dir::resolve(
+            program,
+            download
+                .as_ref()
+                .map(|(root, folder)| (Path::new(root), folder.as_str())),
+        );
         Contained {
+            shared: hydra_core::game_folders::holds_other_downloads(db, key, &game_dir),
             kind,
             key: key.to_string(),
             settings: Settings::resolve(&preferences, &game),
-            game_dir: game_dir::resolve(
-                program,
-                download
-                    .as_ref()
-                    .map(|(root, folder)| (Path::new(root), folder.as_str())),
-            ),
+            game_dir,
             home: text(&game, "sandboxHome").map(PathBuf::from),
             use_gamescope: game.get("useGamescope").and_then(Value::as_bool),
             library: hydra_core::game_folders::all(db),
@@ -134,6 +138,7 @@ impl Contained {
             home: None,
             use_gamescope: None,
             library: hydra_core::game_folders::all(db),
+            shared: false,
         }
     }
 
@@ -148,6 +153,7 @@ impl Contained {
             home: None,
             use_gamescope: None,
             library: Vec::new(),
+            shared: false,
         }
     }
 
@@ -181,6 +187,13 @@ impl Contained {
             return Err(SandboxError::Start(
                 "Big Picture test run: no launch".into(),
             ));
+        }
+        if self.shared && self.sandboxed() {
+            return Err(SandboxError::Refused(format!(
+                "{} holds other downloads, and a game gets its whole folder. \
+                 Move this program to a folder of its own.",
+                self.game_dir.display()
+            )));
         }
         // a second start of a game replaces the first
         if self.kind == Kind::Game

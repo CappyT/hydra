@@ -648,3 +648,43 @@ fn a_large_library_does_not_delay_a_start() {
         begin.elapsed().as_millis() / 5
     );
 }
+
+/// The Steam folder is on another disk, behind a link of the user.
+#[test]
+fn a_proton_behind_a_link_of_the_user_is_visible() {
+    let Some(bench) = Bench::new() else { return };
+    umu_does(
+        "open('./runs', 'a').write(str(os.path.exists(os.environ['PROTONPATH'] + '/proton')))\ntime.sleep(3)",
+    );
+    let proton = bench.folder("disk/Steam/Proton");
+    std::fs::write(proton.join("proton"), "").unwrap();
+    std::fs::write(proton.join("toolmanifest.vdf"), "").unwrap();
+    let link = bench.folder("x").with_file_name("steam-link");
+    std::os::unix::fs::symlink(proton.parent().unwrap(), &link).unwrap();
+    for (id, path) in [("direct", proton.clone()), ("behind", link.join("Proton"))] {
+        let game = bench.folder(id);
+        std::fs::write(game.join("game.exe"), "MZ").unwrap();
+        let prefix = bench.folder(&format!("{id}-pfx"));
+        bench.game(id, json!({"protonPath": path, "winePrefixPath": prefix}));
+        bench.launch(id, &game.join("game.exe")).unwrap();
+        wait_for(&game.join("runs"));
+        std::thread::sleep(Duration::from_millis(200));
+        let seen = std::fs::read_to_string(game.join("runs")).unwrap();
+        assert_eq!(seen, "True", "{id}");
+    }
+}
+
+/// A single file in the folder of all downloads: its game would get them all.
+#[test]
+fn a_program_beside_other_downloads_does_not_start() {
+    let Some(bench) = Bench::new() else { return };
+    let root = bench.canary("all");
+    let record = |name: &str| json!({"downloadPath": root, "folderName": name});
+    let put = |id: &str, name: &str| bench.db.put_in(keys::DOWNLOADS, id, &record(name));
+    bench.game("single", json!({}));
+    put("custom:single", "canary").unwrap();
+    bench.launch("single", &root.join("canary")).unwrap();
+    put("steam:7", "Other").unwrap();
+    let error = bench.launch("single", &root.join("canary")).unwrap_err();
+    assert!(error.contains("a folder of its own"), "{error}");
+}

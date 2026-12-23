@@ -230,7 +230,12 @@ pub(crate) fn enter(request: &crate::Request) -> Result<registry::Held, String> 
     };
     let before = real()?;
     // the folder of the archive can be the one of all downloads
-    let held = hold(&before[1..])?;
+    let held = hold(&[before[1].clone(), file.clone()])?;
+    // a link of a game could lead to an archive of the user
+    let kind = file.symlink_metadata();
+    if !kind.is_ok_and(|kind| kind.is_file()) {
+        return Err(format!("{} is not a file", file.display()));
+    }
     match real()? == before {
         true => Ok(held),
         false => Err(format!("{} changed", output.display())),

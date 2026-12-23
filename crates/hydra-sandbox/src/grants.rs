@@ -8,6 +8,8 @@ use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use crate::registry;
+
 fn file(state: &Path) -> PathBuf {
     state.join("sandbox/granted-folders")
 }
@@ -21,6 +23,23 @@ pub fn all(state: &Path) -> io::Result<Vec<PathBuf>> {
     let names = bytes.split(|byte| *byte == 0);
     let paths = names.map(|name| PathBuf::from(std::ffi::OsString::from_vec(name.to_vec())));
     Ok(paths.filter(|path| path.is_absolute()).collect())
+}
+
+/// For work of the launcher by path on something that a game may have written.
+/// Until the result is dropped, no sandbox runs that can write `path` or the
+/// entries beside it. A link that a game left on the way to `path` is refused.
+/// The last part of `path` itself is not checked.
+pub fn enter(state: &Path, path: &Path) -> Result<registry::Held, String> {
+    let held = registry::quiet(&[path.to_path_buf()])
+        .ok_or_else(|| format!("A game that can change {} runs.", path.display()))?;
+    let granted = all(state).map_err(|error| error.to_string())?;
+    let granted: Vec<PathBuf> = granted
+        .iter()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    crate::paths::resolve(parent, &granted).map_err(|error| error.to_string())?;
+    Ok(held)
 }
 
 /// Adds `folders` to the list.

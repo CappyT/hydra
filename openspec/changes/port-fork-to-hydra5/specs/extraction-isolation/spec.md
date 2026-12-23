@@ -20,6 +20,10 @@ After every extraction step, and before the next step writes, the destination SH
 - **WHEN** a game left a link in the place of the destination of a later extraction
 - **THEN** the extraction is refused and nothing is written behind the link
 
+#### Scenario: Archive is a link
+- **WHEN** a game left a link to an archive of the user in the place of a downloaded archive
+- **THEN** the archive of the user is not read
+
 ### Requirement: Bounded listing
 Listing an archive SHALL stop at a fixed time and output size.
 

@@ -4196,6 +4196,8 @@ dependencies = [
 name = "hydra-torrent"
 version = "0.1.0"
 dependencies = [
+ "hydra-downloads",
+ "hydra-sandbox",
  "log",
  "reqwest",
  "serde_json",

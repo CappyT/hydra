@@ -12,3 +12,7 @@ serde_json.workspace = true
 tokio.workspace = true
 reqwest.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+hydra-downloads = { path = "../hydra-downloads" }
+hydra-sandbox = { path = "../hydra-sandbox" }
