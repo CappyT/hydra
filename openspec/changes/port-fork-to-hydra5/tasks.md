@@ -83,10 +83,10 @@ Each task that changes a route adds its case to the matrix.
 
 ## 9. Isolated helpers
 
-- [ ] 9.1 Add the message channel and the sealed shared memory. Verify that the launcher side survives one million random and mutated messages, and refuses an oversized frame
+- [x] 9.1 Add the message channel and the sealed shared memory. Verify that the launcher side survives one million random and mutated messages, and refuses an oversized frame
 - [ ] 9.2 Move AVIF and theme sounds to `hydra-helper` and app sounds to a Rust decoder. Verify equal output, and record the start cost per page of images in `docs/FORK.md`
 - [ ] 9.3 Move video, clips, strips and storyboards to `hydra-helper`, with playlist parsing in the launcher. Verify play, seek and quality change, and that `ldd` of the launcher shows neither FFmpeg nor dav1d. Record the CPU use at 1080p beside the value of upstream's software decoder
-- [ ] 9.4 Move in-place extraction to `hydra-helper` and allow it again. Verify the archives of 4.1
+- [x] 9.4 Move in-place extraction to `hydra-helper` and allow it again. Verify the archives of 4.1
 - [ ] 9.5 Move the FuckingFast page to `hydra-webview`. Verify the matrix case and that it resolves a link
 - [ ] 9.6 Verify that the temporary exception list is empty, and delete it
 

@@ -104,7 +104,7 @@ CONFIG
     mkdir "$work/job"
     printf '%s\n' "$2" > "$work/job/job.sh"
     shift 2
-    [ $# -eq 0 ] || cp "$@" "$work/job/"
+    [ $# -eq 0 ] || cp -r "$@" "$work/job/"
     xorriso -as mkisofs -quiet -V HYDRAJOB -r -o "$work/job.iso" "$work/job"
     boot "$disk" "${HYDRA_VM_LIMIT:-90}" -snapshot \
       -drive "file=$work/job.iso,if=virtio,format=raw,readonly=on" || true

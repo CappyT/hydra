@@ -102,7 +102,7 @@ FFMPEG_PREFIX=${HYDRA_FFMPEG_PREFIX:?set HYDRA_FFMPEG_PREFIX to the FFmpeg insta
 FFMPEG_PREFIX=$(cd "$FFMPEG_PREFIX" && pwd)
 export PKG_CONFIG_PATH="$FFMPEG_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-ffmpeg_libs=(avcodec avdevice avfilter avformat avutil swresample swscale)
+ffmpeg_libs=(avcodec avformat avutil swresample swscale)
 for lib in "${ffmpeg_libs[@]}"; do
   [ -e "$FFMPEG_PREFIX/lib/lib$lib.so" ] || {
     echo "missing lib$lib.so in $FFMPEG_PREFIX/lib; run build-ffmpeg-linux.sh" >&2
@@ -152,7 +152,7 @@ if [ "$SKIP_BUILD" = 0 ]; then
   profile_args=(--release)
   [ "$PROFILE" = debug ] && profile_args=()
   start=$(date +%s)
-  (cd "$REPO" && cargo build --locked -p hydra-gpui "${profile_args[@]}")
+  (cd "$REPO" && cargo build --locked -p hydra-gpui -p hydra-helper "${profile_args[@]}")
   if [ "$SKIP_VULKAN_LAYER" = 0 ]; then
     (cd "$REPO" && cargo zigbuild --locked --target "$LAYER_TARGET.$LAYER_GLIBC" -p hydra-overlay-vulkan "${profile_args[@]}")
   fi
@@ -182,6 +182,17 @@ mkdir -p "$WORK"
 PAYLOAD="$WORK/payload"
 mkdir -p "$PAYLOAD"
 cp "$BIN" "$PAYLOAD/hydra"
+# the parsers in C that run in the sandbox, in a folder of their own with their
+# libraries: linuxdeploy rewrites the ELF files of usr/bin itself
+mkdir -p "$PAYLOAD/helper/lib"
+cp "$TARGET/$PROFILE/hydra-helper" "$PAYLOAD/helper/"
+DAV1D=$(ldd "$PAYLOAD/helper/hydra-helper" | awk '/libdav1d/ {print $3}')
+[ -n "$DAV1D" ] || { echo "hydra-helper links no libdav1d" >&2; exit 1; }
+cp -L "$DAV1D" "$PAYLOAD/helper/lib/"
+if ldd "$PAYLOAD/hydra" | grep -E 'libav|libsw|libdav1d'; then
+  echo "the launcher itself must not link a media decoder" >&2
+  exit 1
+fi
 BRIDGE="$REPO/crates/hydra-torrent/bridge/build/x64-linux"
 cp "$BRIDGE/lib/libhydra_torrent_bridge.so" "$PAYLOAD/"
 [ "$SKIP_VULKAN_LAYER" = 1 ] || cp "$LAYER" "$PAYLOAD/"
@@ -193,7 +204,7 @@ mkdir -p "$PAYLOAD/ludusavi"
 cp "$REPO/binaries/ludusavi/ludusavi" "$PAYLOAD/ludusavi/"
 # Hydra's license and notice (Apache 2.0, sections 4(a) and 4(d))
 cp "$REPO/LICENSE" "$REPO/NOTICE" "$PAYLOAD/"
-mkdir -p "$PAYLOAD/licenses" "$PAYLOAD/lib"
+mkdir -p "$PAYLOAD/licenses"
 cp "$FFMPEG_PREFIX"/licenses/* "$PAYLOAD/licenses/"
 # The other third-party license texts, beside FFmpeg's (NOTICE lists them).
 # Legendary's are in legendary/ below.
@@ -233,9 +244,9 @@ mkdir -p "$PAYLOAD/epic"
 cp "$REPO/crates/hydra-epic/data/epic-umu-map.json" "$REPO/crates/hydra-epic/data/UMU-DATABASE-LICENSE" \
   "$REPO/crates/hydra-epic/data/UMU-DATABASE-NOTICE.md" "$PAYLOAD/epic/"
 for lib in "${ffmpeg_libs[@]}"; do
-  cp -a "$FFMPEG_PREFIX"/lib/lib"$lib".so.* "$PAYLOAD/lib/"
+  cp -a "$FFMPEG_PREFIX"/lib/lib"$lib".so.* "$PAYLOAD/helper/lib/"
 done
-executables=(hydra umu-run 7zzs ludusavi/ludusavi)
+executables=(hydra umu-run 7zzs ludusavi/ludusavi helper/hydra-helper)
 # Legendary and the Epic prerequisite runner, in legendary/ and epic/ beside
 # the executable, where Hydra looks for them
 if [ "$SKIP_LEGENDARY" = 0 ]; then
@@ -303,8 +314,6 @@ if want appimage; then
   cp -a "$PAYLOAD" "$APPDIR/usr/bin"
   # linuxdeploy bundles the bridge into usr/lib (the executable's rpath)
   mv "$APPDIR/usr/bin/libhydra_torrent_bridge.so" "$APPDIR/usr/lib/"
-  mv "$APPDIR/usr/bin/lib/"* "$APPDIR/usr/lib/"
-  rmdir "$APPDIR/usr/bin/lib"
   desktop_file hydra > "$APPDIR/usr/share/applications/hydra-neo.desktop"
   cp "$ICON" "$APPDIR/usr/share/icons/hicolor/256x256/apps/hydra-neo.png"
 

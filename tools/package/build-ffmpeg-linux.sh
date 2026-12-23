@@ -5,9 +5,17 @@ PREFIX=${HYDRA_FFMPEG_PREFIX:?set HYDRA_FFMPEG_PREFIX to the FFmpeg install pref
 VERSION=8.0.1
 SHA256=05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41
 DOWNLOAD_RETRIES=3
+# Only hydra-helper links it, inside the sandbox: no network, no drivers, and
+# only the formats of trailers, clips and sounds. Each format that is left out
+# is a parser that hostile data cannot reach.
 CONFIGURE=(
   --enable-shared --disable-static --disable-programs --disable-doc --disable-debug
-  --disable-autodetect --enable-zlib --enable-openssl --enable-libdav1d --enable-vaapi --enable-vdpau
+  --disable-autodetect --disable-network --disable-avdevice --disable-avfilter --disable-everything
+  --enable-zlib --enable-libdav1d --enable-protocol=fd,pipe
+  --enable-demuxer=mov,matroska,mpegts,mp3,wav,ogg,flac,aac
+  --enable-decoder=h264,hevc,vp8,vp9,libdav1d,mpeg4,aac,ac3,eac3,mp3float,opus,vorbis,flac
+  --enable-decoder=pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8
+  --enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,aac,ac3,mpegaudio,opus,vorbis,flac
 )
 mkdir -p "$PREFIX"
 PREFIX=$(cd "$PREFIX" && pwd -P)

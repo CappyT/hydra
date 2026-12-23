@@ -2,36 +2,65 @@
 # Runs the live tests in the VM: every route that starts an untrusted program.
 # Each test has its own folder and process, and they run at the same time.
 #
-#   tools/dev/matrix.sh [archive|launch|emulators ...]
+#   tools/dev/matrix.sh [--run-only] [archive|launch|emulators|media ...]
+#
+# Several suites run in one VM each, at the same time. --run-only takes the
+# programs of the last build, for a run beside another cargo process: two cargo
+# processes in one target folder wait for each other.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+run_only=
+[ "${1:-}" != --run-only ] || { run_only=1; shift; }
 crates=("$@")
-[ $# -gt 0 ] || crates=(archive launch emulators)
+[ $# -gt 0 ] || crates=(archive launch emulators media)
+if [ -z "$run_only" ]; then
 packages=()
 for crate in "${crates[@]}"; do packages+=(-p "hydra-$crate"); done
 # one cargo run for all, so nothing is built twice
 built=$(tools/dev/run.sh bash -c '
   cargo build -q -p hydra-sandbox --features selftest --bin hydra-sandbox-canary &&
+  cargo build -q -p hydra-helper && rm -rf target/debug/helper-lib && mkdir target/debug/helper-lib &&
+  ldd target/debug/hydra-helper | sed -nE "s/.*=> (.*(hydra-ffmpeg|dav1d).*) \(.*/\1/p" | xargs cp -Lt target/debug/helper-lib &&
   cargo test "$@" --test live --no-run --message-format json 2>/dev/null' build "${packages[@]}" |
   jq -r 'select(.executable != null and .target.name == "live") | "\(.package_id) \(.executable)"')
-files=(target/debug/hydra-sandbox-canary binaries/7zzs)
+rm -rf target/debug/live-lib && cp -r target/debug/helper-lib target/debug/live-lib
 for crate in "${crates[@]}"; do
   program=$(sed -n "s#.*hydra-$crate[^ ]* /src/##p" <<< "$built" | tail -1)
   [ -n "$program" ] || { echo "cannot build the live test of hydra-$crate" >&2; exit 1; }
   cp "$program" "target/debug/live-$crate"
-  files+=("target/debug/live-$crate")
 done
+fi
+
+if [ ${#crates[@]} -gt 1 ]; then
+  logs=$(mktemp -d target/matrix.XXXXXX)
+  trap 'rm -rf "$logs"' EXIT
+  failed=0
+  pids=()
+  for crate in "${crates[@]}"; do
+    "$0" --run-only "$crate" > "$logs/$crate" 2>&1 &
+    pids+=($!)
+    # at most two VMs: each has 4 CPUs and 4 GiB
+    [ ${#pids[@]} -lt 2 ] || { wait "${pids[0]}" || failed=1; pids=("${pids[@]:1}"); }
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  cat "$logs"/*
+  exit $failed
+fi
+files=(target/debug/hydra-sandbox-canary binaries/7zzs target/debug/hydra-helper
+  target/debug/live-lib crates/hydra-media/tests/data "target/debug/live-${crates[0]}")
 HYDRA_VM_LIMIT=${HYDRA_VM_LIMIT:-100} tools/dev/vm.sh run '
 export HYDRA_LIVE_TEST=1
 chmod +x ./* 2>/dev/null
 count=0
-for suite in live-*; do
+for suite in live-archive live-launch live-emulators live-media; do
+  [ -f "$suite" ] || continue
   for test in $("./$suite" --list 2>/dev/null | sed -n "s/: test$//p"); do
     while [ "$(jobs -rp | wc -l)" -ge 8 ]; do wait -n; done
     count=$((count + 1))
     dir=run-$suite-$test
     mkdir -p "$dir"
-    cp "$suite" hydra-sandbox-canary 7zzs "$dir"
+    cp "$suite" hydra-sandbox-canary 7zzs hydra-helper data/* "$dir"
+    cp -r live-lib "$dir/lib"
     ( cd "$dir"
       # short: a socket path has at most 108 bytes
       export HYDRA_USER_DATA=$HOME/.config/data-$count HYDRA_ELECTRON_USER_DATA=$HOME/.config/none
@@ -41,21 +70,22 @@ for suite in live-*; do
         export HYDRA_LIVE_NO_BWRAP=1
         run=(unshare --map-root-user --mount bash -c "mount --bind /dev/null /usr/bin/bwrap && exec ./$suite --exact $test --nocapture")
       fi
-      "${run[@]}" > log 2>&1
-      echo $? > code ) &
+      # a test that hangs fails with its name, before the VM ends
+      timeout -k 2 40 "${run[@]}" > log 2>&1
+      code=$?
+      if [ $code = 0 ] && ! grep -q "^skipped" log; then
+        echo "ok   ${dir#run-live-}"
+        grep "^measure:" log
+      else
+        touch failed
+        { echo "FAIL ${dir#run-live-} (exit $code)"; tail -n 25 log; } > shown
+        cat shown
+      fi ) &
   done
 done
 wait
 failed=0
-for dir in run-*; do
-  if [ "$(cat "$dir/code")" = 0 ] && ! grep -q "^skipped" "$dir/log"; then
-    echo "ok   ${dir#run-live-}"
-  else
-    failed=1
-    echo "FAIL ${dir#run-live-}"
-    tail -n 25 "$dir/log"
-  fi
-done
+! ls run-*/failed > /dev/null 2>&1 || failed=1
 if [ -e ~/xdg-opened ]; then
   echo "FAIL the desktop opened: $(cat ~/xdg-opened)"
   failed=1

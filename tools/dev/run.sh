@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 # Raise the tag when the Containerfile changes: an existing image is not rebuilt.
-image=localhost/hydra5-dev:2
+image=localhost/hydra5-dev:3
 podman image exists "$image" || podman build -t "$image" -f "$root/tools/dev/Containerfile" "$root"
 exec podman run --rm --userns=keep-id --security-opt label=disable \
   --cpus "${HYDRA_DEV_CPUS:-10}" --memory "${HYDRA_DEV_MEMORY:-20g}" --pids-limit 8192 \
