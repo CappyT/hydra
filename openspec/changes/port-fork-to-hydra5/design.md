@@ -153,6 +153,8 @@ One module opens files below a folder with `openat2` and `RESOLVE_BENEATH | RESO
 
 The first task of this part is an inventory of every launcher access to game folders, prefixes, sandbox homes and folders of recompiled ports. Known users are the achievement readers, configuration and trophies of recompiled ports, ROM choice, registry files of a prefix, the executable bit of a game, and save restore.
 
+The download engines work by path and cannot use this module. They never work on a folder that a running sandbox can write: a download refuses to start then, a program refuses to start during its download, and seeds stop until the sandbox ends.
+
 The sweep that removes escaping links after an extraction is kept in addition, because 7-Zip and ROM tools write by path.
 
 Alternative: `lstat`, then open. Rejected: a live process can swap the file between the two calls.

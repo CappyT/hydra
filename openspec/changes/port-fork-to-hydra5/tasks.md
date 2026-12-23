@@ -49,7 +49,7 @@ Each task that changes a route adds its case to the matrix.
 
 - [x] 4.1 Run every 7-Zip call through `hydra-archive/src/seven_zip.rs` in the extraction profile, with listing limits and the link sweep. Verify that a nested archive with escaping links writes nothing outside the destination, that an endless listing stops, and that a missing bwrap fails the extraction
 - [x] 4.2 Start recompiled ports, ROM tools and the AppImage unpack in the sandbox with a home per port and the binds of the port metadata, and port their close behaviour. Verify the matrix cases and the ported reference tests over the real metadata file
-- [ ] 4.3 Write the inventory of launcher access to sandbox-writable folders in `docs/FORK.md` and move each entry to `hostile_fs`, except accesses of code that groups 6 and 7 replace. Verify that each entry names its function and test, and that a fresh reviewer finds no missing access
+- [x] 4.3 Write the inventory of launcher access to sandbox-writable folders in `docs/FORK.md` and move each entry to `hostile_fs`, except accesses of code that groups 6 and 7 replace. Verify that each entry names its function and test, and that a fresh reviewer finds no missing access
 - [x] 4.4 Move the ROM choice to the database, replace the hard link by a copy with reflink, and refuse writes while a sandbox holds the folder of the port. Verify the ported reference tests
 - [x] 4.5 Make `command`, `shipped` and `system` give a command that cannot start on Linux, and limit `open_path` to folders. Verify with a unit test for each
 

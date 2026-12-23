@@ -53,6 +53,26 @@ FFmpeg is built with the formats of trailers, clips and sounds only (`tools/pack
 
 The launcher reads and writes them through `hydra_sandbox::hostile_fs`: `Root` for files below a folder, `open_path` and `read_path` for data that is only parsed, `remove_inside` for a removal. `links::remove_escaping` runs before and after each extraction step. `links::sanitize` runs before the launcher writes in the folder of a recompiled port, and `registry::quiet` keeps the port from starting meanwhile.
 
+Each place where the launcher touches such a folder. A new one needs a row here.
+
+| Access | Function | Protection | Test |
+| --- | --- | --- | --- |
+| Start: game folder, prefix, added paths | `launch::spawn_with` | `paths::check`, `paths::check_nested`, `game_dir::resolve` | `tests/parity.rs`, `paths`, `game_dir` |
+| Execute bit of a game | `Contained::make_executable` | `Root::add_execute` | `hostile_fs` |
+| Extraction | `hydra_archive::contained` | sandbox, `links::remove_escaping` | live suite `archive` |
+| Download into an existing folder, seeding | `manager/files.rs` | refused while a sandbox can write there, `links::sanitize`; a start is refused during a download and stops the seeds | `manager::files` |
+| Move of a game | `game_transfer::run`, `transfer::Mover` | certain folder only, `registry::quiet`, links are copied as links | `transfer::fork_tests` |
+| Removal of a game | `removal.rs` | links are removed, not followed | none |
+| Search after an installer | `installer::search_and_bind_installed_executable` | only folders that are really in the prefix | none |
+| Achievement files | `achievement_formats::read`, `read_silksong_log` | `open_path`, size limit | `hostile_fs` |
+| Achievement metadata and icons | `achievement_metadata::write_inside` | `Root` | `hostile_fs` |
+| Reset of achievements | `option_actions.rs` | `hostile_fs::remove_inside` | `hostile_fs` |
+| Recompiled ports | `recompilation_port::Port` | `Root`, `registry::quiet`, `links::sanitize`; names and icons come from the database, not from the marker of the port | `recompilation_port`, live suite `emulators` |
+| Save scan and restore | `hydra-local-save` | ludusavi in the closed profile, `Root` | unit tests, live suite `local-save` |
+| Pictures and icons | `images::open_path`, `file_icon::load` | `read_path` with a limit | `hostile_fs` |
+
+Known limit: the output of a program goes to a log of the launcher without a size limit. The program can fill the disk through its own folder too.
+
 ## Without an account
 
 - `HydraApi` never loads a session and sends no `Authorization` header.
