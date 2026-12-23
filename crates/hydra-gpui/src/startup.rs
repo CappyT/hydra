@@ -274,7 +274,12 @@ pub fn electron_profile(
         .unwrap_or_default();
     let language = language.split('.').next().unwrap_or("en").replace('_', "-");
     let i18n = hydra_i18n::I18n::new(&language);
-    match takeover::need(native, candidate, db_name) {
+    // the updater of the Electron app sets it and starts this build before it quits
+    let limit = match std::env::var_os("APPIMAGE_SILENT_INSTALL") {
+        Some(_) => std::time::Duration::from_secs(30),
+        None => std::time::Duration::ZERO,
+    };
+    match takeover::need_once_free(native, candidate, db_name, limit) {
         Need::Nothing => Ok(None),
         Need::InUse(_) => Err(Some(i18n.t("fork.electron_runs"))),
         Need::Import(profile) => {

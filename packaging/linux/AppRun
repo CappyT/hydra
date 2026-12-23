@@ -1,4 +1,7 @@
 #!/bin/sh
+# The updater of the Electron app runs the new file while it quits, and waits for
+# its end. There is nothing to set up.
+[ -z "${APPIMAGE_EXIT_AFTER_INSTALL:-}" ] || exit 0
 # Steam's gaming mode preloads gameoverlayrenderer.so into each program that it
 # starts. The overlay is for games and can crash the launcher at its start, so
 # this start removes it and keeps every other preload (mangohud).

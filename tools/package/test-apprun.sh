@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks packaging/linux/AppRun: the preload of Steam's overlay goes, other
-# preloads and the arguments stay.
+# preloads and the arguments stay, and the Electron updater does not wait.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 dir=$(mktemp -d)
@@ -22,4 +22,6 @@ check ':/s/gameoverlayrenderer.so /x/libmangohud.so' /x/libmangohud.so
 check '/x/a.so:/s/gameoverlayrenderer.so:/x/b.so' '/x/a.so /x/b.so'
 got=$(unset LD_PRELOAD; "$dir/my app/AppRun")
 [ "$got" = "unset|" ] || { echo "no LD_PRELOAD gave '$got'" >&2; exit 1; }
+got=$(APPIMAGE_EXIT_AFTER_INSTALL=true "$dir/my app/AppRun")
+[ -z "$got" ] || { echo "the Electron updater would wait for '$got'" >&2; exit 1; }
 echo "AppRun: ok"

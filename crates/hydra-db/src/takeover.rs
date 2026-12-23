@@ -6,6 +6,7 @@
 //! finds only the first one repeats the import.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -73,6 +74,23 @@ pub fn need(native: &Path, candidate: Option<&Path>, db_name: &str) -> Need {
             false => Need::Import(profile.into()),
         },
         _ => Need::Nothing,
+    }
+}
+
+/// [`need`], but gives an Electron app that quits up to `limit` to do so.
+pub fn need_once_free(
+    native: &Path,
+    candidate: Option<&Path>,
+    db_name: &str,
+    limit: Duration,
+) -> Need {
+    let end = Instant::now() + limit;
+    loop {
+        let found = need(native, candidate, db_name);
+        if !matches!(found, Need::InUse(_)) || Instant::now() >= end {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -259,5 +277,22 @@ mod tests {
         assert_eq!(need(&native, Some(&profile), NAME), Need::Nothing);
         assert_eq!(need(&root.join("none"), Some(&root), NAME), Need::Nothing);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_waits_until_the_electron_app_has_quit() {
+        let (root, native, profile) = setup("quits");
+        let app = std::os::unix::net::UnixListener::bind(profile.join("SingletonSocket")).unwrap();
+        let wait = |limit| need_once_free(&native, Some(&profile), NAME, limit);
+        assert_eq!(wait(Duration::ZERO), Need::InUse(profile.clone()));
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(app);
+            });
+            assert_eq!(wait(Duration::from_secs(20)), Need::Import(profile.clone()));
+        });
+        let _ = std::fs::remove_dir_all(root);
     }
 }

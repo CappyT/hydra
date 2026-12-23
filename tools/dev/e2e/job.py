@@ -3,7 +3,8 @@
 The launcher starts with an empty library and one native game, whose program is
 a script with the canary. A second start hands a deep link to the first one. The
 game must run in the sandbox, its save must be backed up at its end, and a newer
-backup must be restored before the next start.
+backup must be restored before the next start. Before that, it takes over the
+profile of an Electron app that still quits.
 """
 import glob, importlib.util, json, os, re, signal, socket, struct, subprocess, sys, threading, time
 
@@ -125,6 +126,30 @@ def launcher(data, *args):
     return subprocess.Popen([f"{here}/hydra", *args], env=own, stdout=log, stderr=log, cwd=here)
 
 
+def update_from_electron():
+    """The updater of the Electron app starts the new file while the old app quits."""
+    old, _ = profile("old", "x", 1)
+    new = f"{home}/.config/new"
+    own = dict(env, HYDRA_USER_DATA=new, HYDRA_ELECTRON_USER_DATA=old, APPIMAGE_SILENT_INSTALL="true")
+    if open(f"{here}/hydra", "rb").read(11)[8:] == b"AI\x02":
+        start = subprocess.run([f"{here}/hydra"], env=dict(own, APPIMAGE_EXIT_AFTER_INSTALL="true"), timeout=20)
+        check(start.returncode == 0 and not os.path.exists(new), "an install at the end of the Electron app starts nothing")
+    socket_of_old = socket.socket(socket.AF_UNIX)
+    socket_of_old.bind(f"{old}/SingletonSocket")
+    socket_of_old.listen(100)
+    with open(f"{home}/.config/new.log", "ab") as log:
+        app = subprocess.Popen([f"{here}/hydra", "--hidden", "--accept-electron-import"], env=own, stdout=log, stderr=log)
+    time.sleep(4)
+    done = f"{new}/electron-import.done"
+    check(app.poll() is None and not os.path.exists(done), "the new launcher waits while the Electron app quits")
+    socket_of_old.close()
+    check(bool(wait("the import of the Electron profile", lambda: os.path.exists(done), 20)), "then it imports the profile")
+    time.sleep(3)
+    check(app.poll() is None, "and it runs")
+    app.terminate()
+    app.wait(20)
+
+
 def children(pid):
     found = []
     for task in glob.glob(f"/proc/{pid}/task/*/children"):
@@ -188,6 +213,7 @@ def run(name, slot, seconds, **options):
 subprocess.Popen(["Xvfb", ":5", "-screen", "0", "1280x800x24"], stderr=subprocess.DEVNULL)
 time.sleep(1)
 try:
+    update_from_electron()
     data, folder, app = run("one", "first", 7)
     judge(folder)
     text = subprocess.run(["ss", "-lntuxp"], capture_output=True, text=True).stdout
@@ -238,7 +264,7 @@ except Exception as error:
     check(False, f"{type(error).__name__}: {error}")
 print("measure: contacted hosts", sorted(hosts))
 if failures:
-    for name in ("one", "two"):
+    for name in ("new", "one", "two"):
         path = f"{home}/.config/{name}.log"
         if os.path.exists(path):
             print(f"--- {name}.log\n" + open(path, errors="replace").read()[-3000:])
