@@ -532,7 +532,11 @@ impl EmulationSavesState {
 }
 
 /// A save card: the copy, then the actions.
-fn save_card(title: SharedString, info: SharedString, actions: AnyElement) -> AnyElement {
+pub(super) fn save_card(
+    title: SharedString,
+    info: SharedString,
+    actions: AnyElement,
+) -> AnyElement {
     let line = |size: f32, height: f32, color: gpui::Rgba, weight: FontWeight, text| {
         div()
             .min_w_0()

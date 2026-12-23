@@ -383,7 +383,10 @@ fn actions(props: &HeroProps, dominant: Option<Rgba>, window: &mut Window) -> An
             .on_click(Handler::new(|_, cx| {
                 if let Some(root) = crate::big_picture::root() {
                     root.update(cx, |root, cx| {
-                        root.pages.game.cloud_modal.open(cx);
+                        match hydra_core::fork::ACCOUNTLESS {
+                            true => root.pages.game.open_settings_modal_for_cloud(cx),
+                            false => root.pages.game.cloud_modal.open(cx),
+                        }
                         cx.notify();
                     });
                 }

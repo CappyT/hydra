@@ -39,6 +39,7 @@ const WINE_SELECT_ID: &str = "game-compatibility-settings-wine-select";
 const WINE_CLEAR_ID: &str = "game-compatibility-settings-wine-clear";
 const PROTON_AUTO_ID: &str = "game-compatibility-settings-proton-auto";
 const GAMEMODE_ID: &str = "game-compatibility-settings-gamemode";
+const SCROLL_ID: &str = "game-compatibility-settings-scroll";
 const MANGOHUD_ID: &str = "game-compatibility-settings-mangohud";
 
 /// A Proton version's focus id.
@@ -66,6 +67,7 @@ pub(super) struct CompatibilityState {
     mounted: Option<(String, String)>,
     /// The read-only prefix field.
     field: Option<InputState>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl CompatibilityState {
@@ -73,8 +75,36 @@ impl CompatibilityState {
         self.mounted = None;
     }
 
-    /// The compatibility tab.
+    /// The compatibility tab, in a scroll box.
     pub(super) fn render(
+        &mut self,
+        access: Access,
+        game: &LibraryGame,
+        width: f32,
+        top: f32,
+        window: &mut Window,
+        cx: &mut gpui::Context<BigPicture>,
+    ) -> AnyElement {
+        let content = nav::elements::in_scroll(SCROLL_ID, || {
+            self.content(access, game, width, top, window, cx)
+        });
+        div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(nav::elements::scroll_probe(SCROLL_ID, &self.scroll))
+            .child(
+                div()
+                    .id(SCROLL_ID)
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    fn content(
         &mut self,
         access: Access,
         game: &LibraryGame,
@@ -312,6 +342,10 @@ impl CompatibilityState {
                     window,
                 );
 
+                flow.advance(theme::spacing(6.));
+                let sandbox = cfg!(target_os = "linux")
+                    .then(|| super::containment::sections(access, game, width, &mut flow, window));
+
                 div()
                     .relative()
                     .flex()
@@ -326,6 +360,7 @@ impl CompatibilityState {
                     .child(wine)
                     .child(proton)
                     .child(additional)
+                    .children(sandbox)
                     .into_any_element()
             })
     }

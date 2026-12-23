@@ -16,10 +16,12 @@
 pub(in crate::big_picture) mod cloud;
 pub(in crate::big_picture) mod cloud_modals;
 mod compatibility;
+mod containment;
 mod customization;
 mod danger;
 mod emulation_saves;
 mod launch;
+mod local_saves;
 
 use std::rc::Rc;
 
@@ -27,6 +29,7 @@ use gpui::{
     AnyElement, App, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window,
     div, prelude::FluentBuilder, px,
 };
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_core::library::LibraryGame;
 
 use crate::app::tr;
@@ -48,6 +51,8 @@ pub enum TabId {
     HydraCloud,
     /// A classics game's emulation saves (in the legacy saves tab's place).
     EmulationSaves,
+    /// The save backups without an account, in place of the two above.
+    LocalSaves,
     Compatibility,
     Downloads,
     DangerZone,
@@ -61,6 +66,7 @@ impl TabId {
             TabId::HydraCloud => "hydra_cloud",
             // the legacy saves tab's id
             TabId::EmulationSaves => "hydra_cloud_legacy",
+            TabId::LocalSaves => "local_saves",
             TabId::Compatibility => "compatibility",
             TabId::Downloads => "downloads",
             TabId::DangerZone => "danger_zone",
@@ -73,6 +79,7 @@ impl TabId {
             TabId::Customization,
             TabId::HydraCloud,
             TabId::EmulationSaves,
+            TabId::LocalSaves,
             TabId::Compatibility,
             TabId::Downloads,
             TabId::DangerZone,
@@ -88,6 +95,7 @@ impl TabId {
             TabId::Customization => customization::PRIMARY_CONTROL_ID,
             TabId::HydraCloud => "game-cloud-v2-settings-primary-control",
             TabId::EmulationSaves => emulation_saves::PRIMARY_CONTROL_ID,
+            TabId::LocalSaves => local_saves::PRIMARY_CONTROL_ID,
             TabId::Compatibility => compatibility::PRIMARY_CONTROL_ID,
             TabId::Downloads => danger::DOWNLOADS_PRIMARY_CONTROL_ID,
             TabId::DangerZone => danger::DANGER_PRIMARY_CONTROL_ID,
@@ -114,6 +122,7 @@ pub struct GameSettingsModal {
     danger: danger::DangerState,
     cloud: cloud::CloudState,
     emulation_saves: emulation_saves::EmulationSavesState,
+    local_saves: local_saves::LocalSavesState,
     /// The emulation saves tab's restore modal.
     emulation_restore: crate::big_picture::modals::emulation_restore::RestoreModal,
     compatibility: compatibility::CompatibilityState,
@@ -188,6 +197,7 @@ impl GameSettingsModal {
             danger: danger::DangerState::default(),
             cloud: cloud::CloudState::default(),
             emulation_saves: emulation_saves::EmulationSavesState::default(),
+            local_saves: Default::default(),
             emulation_restore: Default::default(),
             compatibility: compatibility::CompatibilityState::default(),
             download_modal: DownloadGameModal::new(download_access, format!("{modal_id}-download")),
@@ -354,6 +364,12 @@ impl GameSettingsModal {
         cx.notify();
     }
 
+    /// Opens the modal on the save backups.
+    pub fn open_local_saves(&mut self, game: &LibraryGame, cx: &mut Context<BigPicture>) {
+        self.open(game, cx);
+        self.active = TabId::LocalSaves;
+    }
+
     /// Closing unmounts at once, with no exit (the library's).
     pub fn set_unmount_on_close(&mut self, unmount: bool) {
         self.unmount_on_close = unmount;
@@ -388,12 +404,14 @@ impl GameSettingsModal {
         let subscribed = crate::services::library_sync::has_active_subscription();
         // Hydra Cloud: cloud saves v2, or a classics game's emulation
         // saves
-        let cloud_v2 =
-            hydra_cloud_save::eligibility::is_v2_eligible(shop, platform, game.object_id())
-                && signed_in
-                && subscribed;
-        let emulation =
-            emulation_saves::emulation_platform(game).is_some() && signed_in && subscribed;
+        let cloud_v2 = !ACCOUNTLESS
+            && hydra_cloud_save::eligibility::is_v2_eligible(shop, platform, game.object_id())
+            && signed_in
+            && subscribed;
+        let emulation = !ACCOUNTLESS
+            && emulation_saves::emulation_platform(game).is_some()
+            && signed_in
+            && subscribed;
         // the main window's own check (Linux, or
         // `HYDRA_DEV_SHOW_COMPATIBILITY` to see its layout)
         let compatibility = crate::game::compat::available();
@@ -418,6 +436,9 @@ impl GameSettingsModal {
                 TabId::EmulationSaves,
                 tr("game_details.settings_category_hydra_cloud"),
             ));
+        }
+        if ACCOUNTLESS {
+            tabs.push((TabId::LocalSaves, tr("settings.backup")));
         }
         if compatibility {
             tabs.push((
@@ -496,10 +517,14 @@ impl GameSettingsModal {
         let danger = &mut self.danger;
         let cloud = &mut self.cloud;
         let emulation_saves = &mut self.emulation_saves;
+        let local_saves = &mut self.local_saves;
         let compatibility = &mut self.compatibility;
         // a tab's content unmounts when another one shows
         if active != TabId::EmulationSaves {
             emulation_saves.unmount();
+        }
+        if active != TabId::LocalSaves {
+            local_saves.unmount();
         }
         if active != TabId::Compatibility {
             compatibility.unmount();
@@ -523,6 +548,9 @@ impl GameSettingsModal {
             TabId::EmulationSaves => {
                 emulation_saves.render(access, game, content_w, content_top, window, cx)
             }
+            TabId::LocalSaves => {
+                local_saves.render(access, game, content_w, content_top, window, cx)
+            }
             TabId::Compatibility => {
                 compatibility.render(access, game, content_w, content_top, window, cx)
             }
@@ -537,6 +565,7 @@ impl GameSettingsModal {
         self.cloud
             .render_conflict(cloud::Host::Settings(access), window);
         self.emulation_saves.render_confirmation(access, window);
+        self.local_saves.render_dialogs(access, window, cx);
         if let Some(modal) = self
             .emulation_restore
             .render(&restore_props(access), window)

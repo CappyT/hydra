@@ -34,6 +34,7 @@ use gpui::{
 use hydra_bp_data::Obj;
 use hydra_bp_data::game_details::{self as details, GameDetailsInput, GameDetailsView, Identity};
 use hydra_bp_data::running_games::RunningGamesStore;
+use hydra_core::fork::ACCOUNTLESS;
 use hydra_core::library::LibraryGame;
 use serde_json::Value;
 
@@ -1223,7 +1224,11 @@ impl GamePage {
         // the conflict link opens the cloud modal only once eligible, after the
         // page's game loaded and its first focus landed (the modal's layer then
         // takes the focus over it)
-        if self.cloud_conflict_link && state.eligible && nav::current_focus_id().is_some() {
+        if !ACCOUNTLESS
+            && self.cloud_conflict_link
+            && state.eligible
+            && nav::current_focus_id().is_some()
+        {
             self.cloud_conflict_link = false;
             self.cloud_modal.open_from_launch_conflict();
         }
@@ -1592,7 +1597,10 @@ impl GamePage {
                 .cloned()
         });
         if let Some(game) = game {
-            self.settings_modal.open(&game, cx);
+            match ACCOUNTLESS {
+                true => self.settings_modal.open_local_saves(&game, cx),
+                false => self.settings_modal.open(&game, cx),
+            }
         }
     }
 }
@@ -1971,6 +1979,10 @@ fn has_media(shop_details: &Obj) -> bool {
 fn cloud_button(view: &GameDetailsView) -> Option<(&'static str, SharedString)> {
     use hydra_cloud_save::presentation::{Icon, PresentationInput, presentation};
     let game = view.game.as_ref()?;
+    if ACCOUNTLESS {
+        let label = crate::big_picture::components::exact(&crate::app::tr("settings.backup"));
+        return Some(("clock-counter-clockwise-bold", label));
+    }
     if !hydra_cloud_save::eligibility::is_v2_eligible(
         game.shop(),
         game.str("platform"),
