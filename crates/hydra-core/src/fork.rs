@@ -49,6 +49,9 @@ pub const STORE_EMULATOR_SETUP: bool = false;
 pub const EPIC: bool = false;
 /// `steam://` hands the game to the Steam client, which has no sandbox.
 pub const STEAM_PROTOCOL: bool = false;
+/// A Steam shortcut starts the game itself, without a sandbox. Without this it
+/// starts Hydra with the link of the game.
+pub const STEAM_STARTS_GAMES: bool = false;
 /// Installs and updates remote code as root without a signature.
 pub const DECKY_PLUGIN: bool = false;
 /// Replaces the pinned umu with a newer release at run time.

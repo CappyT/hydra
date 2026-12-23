@@ -322,9 +322,10 @@ fn shortcut_app_id(game: &Obj) -> Option<u32> {
 /// A shortcut for the game found without its app id: the classics by launch
 /// options, other games by executable or title.
 fn matches_game(game: &Obj, shop: &str, object_id: &str, shortcut: &Node) -> bool {
-    if shop == "launchbox" {
-        let arguments = shortcut_arguments(&run_deep_link(shop, object_id));
-        return shortcut.text("LaunchOptions").as_deref() == Some(arguments.as_str());
+    let arguments = shortcut_arguments(&run_deep_link(shop, object_id));
+    let has_link = shortcut.text("LaunchOptions").as_deref() == Some(arguments.as_str());
+    if shop == "launchbox" || has_link {
+        return has_link;
     }
     let executable = text(game, "executablePath");
     (executable.is_some() && shortcut.text("Exe") == executable)
@@ -627,10 +628,11 @@ pub fn create(
         env.fetch,
     );
     let title = text(&game, "title").unwrap_or_default();
-    let deep_link = is_classics.then(|| run_deep_link(shop, object_id));
-    let (executable, launch_options) = match &deep_link {
-        Some(link) => (hydra_executable_path(), shortcut_arguments(link)),
-        None => (
+    let starts_game = !is_classics && crate::fork::STEAM_STARTS_GAMES;
+    let link = run_deep_link(shop, object_id);
+    let (executable, launch_options) = match starts_game {
+        false => (hydra_executable_path(), shortcut_arguments(&link)),
+        true => (
             text(&game, "executablePath").unwrap_or_default(),
             String::new(),
         ),
@@ -644,7 +646,7 @@ pub fn create(
         &executable,
         icon.as_deref(),
         open_vr,
-        deep_link.as_deref(),
+        (!starts_game).then_some(link.as_str()),
         &launch_options,
     );
     for user in &users {
@@ -656,7 +658,7 @@ pub fn create(
     });
     // On Linux, Steam's compatdata prefix becomes the game's Wine prefix.
     if cfg!(target_os = "linux")
-        && !is_classics
+        && starts_game
         && text(&game, "winePrefixPath").is_none()
         && let Some(root) = &env.linux_steam_root
     {
@@ -731,4 +733,53 @@ pub fn delete(db: &Db, steam: Option<&Path>, shop: &str, object_id: &str) -> Res
     });
     log::info!("[deleteSteamShortcut] Cleared steamShortcutAppId for {title}");
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Steam must never start the game itself: nothing would contain it.
+    #[test]
+    fn a_shortcut_starts_hydra_with_the_link_of_the_game() {
+        let dir = std::env::temp_dir().join(format!("hydra-shortcut-{}", std::process::id()));
+        let steam = dir.join("steam");
+        std::fs::create_dir_all(steam.join("userdata/42/config")).unwrap();
+        let db = Db::open(&dir.join("db")).unwrap();
+        let key = keys::game("steam", "220");
+        let game = json!({
+            "title": "Half-Life 2", "shop": "steam", "objectId": "220",
+            "executablePath": "/games/hl2/hl2.exe",
+        });
+        db.put_in(keys::GAMES, &key, &game).unwrap();
+        let env = CreateEnv {
+            steam: Some(&steam),
+            assets_root: &dir.join("assets"),
+            shop_assets: None,
+            fetch: &|_| None,
+            linux_steam_root: Some(steam.clone()),
+        };
+        create(&db, &env, "steam", "220", false).unwrap();
+
+        let file = std::fs::read(steam.join("userdata/42/config/shortcuts.vdf")).unwrap();
+        let written = entries(&parse(&file).unwrap());
+        let game: Obj = db.get_in(keys::GAMES, &key).unwrap();
+        let found = check(&db, Some(&steam), "steam", "220");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(written.len(), 1);
+        assert_eq!(
+            written[0].text("Exe"),
+            Some(format!("\"{}\"", hydra_executable_path()))
+        );
+        assert_eq!(
+            written[0].text("LaunchOptions").as_deref(),
+            Some("\"hydralauncher://run?shop=steam&objectId=220\"")
+        );
+        assert_eq!(
+            text(&game, "winePrefixPath"),
+            None,
+            "Hydra keeps its prefix"
+        );
+        assert_eq!(found, Ok(true));
+    }
 }
