@@ -132,6 +132,12 @@ Prepare the VM once with `tools/dev/vm.sh prepare <Fedora cloud image>`. `tools/
 
 On real hardware set `HYDRA_SELFTEST_ON_HOST=1`. Do not do this on a host with two interfaces on one network.
 
+## Emulator saves and screenshots
+
+The memory cards of PS1 and PS2 and the saves of PSP, GameCube and Wii have manual backups on the local disk (`hydra-emulators/src/local_store.rs`), in `<backup folder>/emulation-saves/<platform>/`. The layout is the one of 4.4.4, so older backups stay usable. They do not go to rclone.
+
+Screenshots stay in `<Pictures>/Hydra`. `fork::feature_is_local` turns the feature on without a remote flag. The upload, the community tab, the comments and the counters are off. The capture finds a sandboxed game by the process tree of its window. `tools/dev/e2e.sh` takes a real one.
+
 ## Attack surface
 
 What this line has and the Electron fork at 4.4.4 does not. Each entry needs a reason.
@@ -140,6 +146,7 @@ What this line has and the Electron fork at 4.4.4 does not. Each entry needs a r
 | --- | --- |
 | `hydra-helper`, `hydra-webview` | the parsers and the browser engine were in Electron's own processes, without this sandbox |
 | QuickJS for GoFile | the host needs its script to run; it runs in `hydra-helper` without network and files |
+| Screenshot input in the launcher | reads the keyboard and the controller while a game runs, to see the shortcut; the Electron line has it in its native add-on |
 | In-place extraction | saves disk space on the Steam Deck; the extractor is contained |
 | Update signature keys | the Electron line trusted the GitHub account alone |
 

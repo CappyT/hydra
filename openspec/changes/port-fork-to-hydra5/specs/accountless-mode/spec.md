@@ -36,3 +36,10 @@ Collections, pins, favourites, SteamGridDB artwork with the user's key, and down
 #### Scenario: New collection
 - **WHEN** the user creates a collection, orders it and restarts the launcher
 - **THEN** the collection and its order are kept
+
+### Requirement: Local screenshots
+The user SHALL be able to take screenshots of a running game, look at them and delete them without an account. The launcher SHALL offer no upload and SHALL show no pictures of other users.
+
+#### Scenario: Shortcut in a sandboxed game
+- **WHEN** the user presses the screenshot shortcut while the window of a sandboxed game is active
+- **THEN** a picture of that window alone is in the screenshots folder and on the page of the game

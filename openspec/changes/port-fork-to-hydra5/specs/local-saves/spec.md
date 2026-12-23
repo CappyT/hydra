@@ -47,3 +47,10 @@ A backup SHALL NOT include files reached through a link out of the save location
 #### Scenario: Linked secret
 - **WHEN** a game replaces a save file with a link to `~/.ssh/id_ed25519`
 - **THEN** the backup does not hold the key
+
+### Requirement: Emulator saves without an account
+The launcher SHALL store, list, rename, restore and delete backups of PS1 and PS2 memory card saves and of PSP, GameCube and Wii saves on the local disk, without an account. It SHALL read the backups that version 4.4.4 made.
+
+#### Scenario: Backup of a memory card save
+- **WHEN** the user backs up a save of a PS2 memory card without an account
+- **THEN** the backup is in the backup folder and in the list, and no server gets it
