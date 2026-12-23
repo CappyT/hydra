@@ -69,7 +69,7 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **THEN** the launch is refused with a message
 
 ### Requirement: No inherited channels
-A sandboxed process SHALL inherit no file descriptor except its standard streams and, for a helper, the shared memory of its job. It SHALL reach no session bus, container socket or launcher socket.
+A sandboxed process SHALL inherit no file descriptor except its standard streams. It SHALL reach no session bus, container socket or launcher socket.
 
 #### Scenario: Launcher instance socket
 - **WHEN** a sandboxed process with network isolation off looks for the launcher's single-instance socket

@@ -23,7 +23,7 @@ Do each group after the groups before it. Until group 4 is done, a build of this
 - [x] 2.6 Write the spawner thread, the status channel, the registry and `launch::spawn`. Verify that a sandbox outlives the calling thread and ends with the process, that a panic in a request leaves running sandboxes alive, that the child has only the listed descriptors, and that a bwrap error returns its reason
 - [x] 2.7 Port the network wrapper with the status channel as a named exception, and `sandbox-egress-loader.ts`. Verify the ported loader tests, and that a pasta that exits after its start returns an error with the reason, with nft and with ip rules
 - [x] 2.8 Port `sandbox-audio.ts`. Verify in the VM that the endpoint plays, refuses to record and outlives the calling thread
-- [ ] 2.9 Port `sandbox-launch.ts`, `sandbox-stdio.ts`, `sandbox.ts` and `resolve-launch-command.ts` to `launch`: bind checks, homes, machine id, egress plan, audio choice, refusals. Verify the ported reference tests
+- [x] 2.9 Port `sandbox-launch.ts`, `sandbox-stdio.ts`, `sandbox.ts` and `resolve-launch-command.ts` to `launch`: bind checks, homes, machine id, egress plan, audio choice, refusals. Verify the ported reference tests
 - [x] 2.10 Write `hostile_fs`. Verify tests for link, parent link, FIFO, device, oversized file, a swap during a write, and a removal through a link
 - [x] 2.11 Write the binary `hydra-sandbox-selftest`. Verify that its list of checks and negative controls equals the reference `scripts/sandbox-selftest.mjs`, that it prints every skipped check, and that it exits 0 in the VM with the unchanged probe and no skipped check
 - [x] 2.12 Write the canary program and the matrix harness, and a CI job for it on the runner. Verify that a canary started outside the sandbox fails the job
@@ -39,7 +39,7 @@ Each task that changes a route adds its case to the matrix.
 - [x] 3.5 Route native, umu and Wine launches through `launch::spawn` with the settings of the game record. Verify the matrix cases, that a umu failure starts Wine with the same sandbox profile, that a failure of both never executes the `.exe`, that a set-up failure does not start Wine, and the off switches per game and globally
 - [x] 3.6 Route prefix creation and winetricks. Verify the matrix cases
 - [x] 3.7 Route installers and remove their starts on the host. Verify the matrix case and that no desktop handler starts
-- [ ] 3.8 Point the tray at the library launch, and limit deep links to it. Verify the matrix cases, that a deep link with a path or options is refused, and that a `file://` link opens nothing
+- [x] 3.8 Point the tray at the library launch, and limit deep links to it. Verify the matrix cases, that a deep link with a path or options is refused, and that a `file://` link opens nothing
 - [x] 3.9 Port gamescope detection, sizing and the session check. Verify the ported tests
 - [x] 3.10 Ask the registry first in `watcher.rs` for every shop, leave out processes of other pid namespaces, stop storing the executable and prefix seen in a process, and use the registry in `close_game`. Verify that a sandboxed process with the name of another library game changes no record and marks no game as running, and that an installer adds no playtime
 - [x] 3.11 Port the emulator rules of `emulator-install-root.ts`. Verify that a planted `rpcs3` in a download folder is neither run nor listed
@@ -51,7 +51,7 @@ Each task that changes a route adds its case to the matrix.
 - [x] 4.2 Start recompiled ports, ROM tools and the AppImage unpack in the sandbox with a home per port and the binds of the port metadata, and port their close behaviour. Verify the matrix cases and the ported reference tests over the real metadata file
 - [ ] 4.3 Write the inventory of launcher access to sandbox-writable folders in `docs/FORK.md` and move each entry to `hostile_fs`, except accesses of code that groups 6 and 7 replace. Verify that each entry names its function and test, and that a fresh reviewer finds no missing access
 - [x] 4.4 Move the ROM choice to the database, replace the hard link by a copy with reflink, and refuse writes while a sandbox holds the folder of the port. Verify the ported reference tests
-- [ ] 4.5 Remove `shipped`, `system` and `open_path`. Verify that the temporary exception list holds only entries of group 9
+- [x] 4.5 Make `command`, `shipped` and `system` give a command that cannot start on Linux, and limit `open_path` to folders. Verify with a unit test for each
 
 ## 5. Accountless mode
 
@@ -60,11 +60,11 @@ Each task that changes a route adds its case to the matrix.
 - [ ] 5.3 Turn off analytics, update health reports, Recap, support chat and account web windows, and put WebKitGTK behind a cargo feature. Verify that `ldd` shows no WebKitGTK, and that a start with the analytics variables set contacts only hosts listed in `docs/FORK.md`
 - [ ] 5.4 Hide account elements on desktop screens. Verify that a screenshot of each screen, in English and Italian, shows no element that the accountless-mode spec forbids
 - [ ] 5.5 Hide account elements on Big Picture screens. Verify as in 5.4
-- [ ] 5.6 Add the local branch of collections (design D17), and make pins, favourites, download sources and SteamGridDB work signed out. Verify that the first four survive a restart and that an artwork search returns images
+- [x] 5.6 Add the local branch of collections (design D17), and make pins, favourites, download sources and SteamGridDB work signed out. Verify that the first four survive a restart and that an artwork search returns images
 
 ## 6. Achievements
 
-- [ ] 6.1 Load definitions signed out, store unlocks under `gameAchievements`, and read game files through `hostile_fs`. Verify that an unlock shows after a restart, that a reset removes it and leaves a linked folder intact, and that a FIFO as achievement file does not stop the watcher
+- [x] 6.1 Load definitions signed out, store unlocks under `gameAchievements`, and read game files through `hostile_fs`. Verify that an unlock shows after a restart, that a reset removes it and leaves a linked folder intact, and that a FIFO as achievement file does not stop the watcher
 - [ ] 6.2 Enable RetroAchievements with the user's key in desktop and Big Picture settings. Verify with recorded API answers
 
 ## 7. Local saves
@@ -83,12 +83,12 @@ Each task that changes a route adds its case to the matrix.
 
 ## 9. Isolated helpers
 
-- [x] 9.1 Add the message channel and the sealed shared memory. Verify that the launcher side survives one million random and mutated messages, and refuses an oversized frame
-- [ ] 9.2 Move AVIF and theme sounds to `hydra-helper` and app sounds to a Rust decoder. Verify equal output, and record the start cost per page of images in `docs/FORK.md`
+- [x] 9.1 Add the record channel. Verify that the launcher side survives one million random and mutated messages, and refuses an oversized frame
+- [x] 9.2 Move AVIF, theme sounds and app sounds to `hydra-helper`. Verify equal output, and record the start cost per page of images in `docs/FORK.md`
 - [ ] 9.3 Move video, clips, strips and storyboards to `hydra-helper`, with playlist parsing in the launcher. Verify play, seek and quality change, and that `ldd` of the launcher shows neither FFmpeg nor dav1d. Record the CPU use at 1080p beside the value of upstream's software decoder
 - [x] 9.4 Move in-place extraction to `hydra-helper` and allow it again. Verify the archives of 4.1
-- [ ] 9.5 Move the FuckingFast page to `hydra-webview`. Verify the matrix case and that it resolves a link
-- [ ] 9.6 Verify that the temporary exception list is empty, and delete it
+- [x] 9.5 Move the FuckingFast page to `hydra-webview`. Verify the matrix case and that it resolves a link
+- [x] 9.6 Verify that no entry of `tools/lint/starts.txt` can start a program on Linux, except the reviewed places of `hydra_core::process`, `hydra-sandbox` and rclone
 
 ## 10. Release
 

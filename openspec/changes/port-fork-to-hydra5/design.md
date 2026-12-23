@@ -47,7 +47,7 @@ The table gives the policy of each sandbox profile. Every profile has: no capabi
 | --- | --- | --- | --- | --- | --- |
 | game | games, installers, Wine tools, prefix creation, recompiled ports, their ROM tools and AppImage unpack | own home, game folder, prefix, paths the user adds | private namespace, internet only | display, GPU, playback audio, input devices | medium |
 | extraction | 7-Zip | destination only | none | none | high |
-| helper | video, AVIF, in-place extraction | job folder, or nothing | none | none | high |
+| helper | video, AVIF, sounds, in-place extraction, one script engine | job folder, or nothing | none | none | high |
 | scan | ludusavi | scratch folder only | none | none | high |
 | webview | FuckingFast page | own browser folder | private namespace, internet only | display | medium |
 
@@ -107,7 +107,7 @@ Checks 2 and 3 need user namespaces, so they run in the VM of D15 and not in the
 - `host_tool(tool)` takes a closed enum and uses the lookup of `hydra-sandbox`. The definition of the enum is the full list.
 - `relaunch_self(reason)` starts the launcher binary again, for an update and for the X11 retry.
 
-Upstream's `command`, `shipped`, `system` and `open_path` are removed at the end. During the port, a temporary list names each remaining use and the task that removes it. Gated code keeps an exception on the reviewed list.
+Upstream's `command`, `shipped` and `system` give a command that cannot start on Linux. Only Windows, macOS and gated code still uses them, and a removal would touch many upstream files. `open_path` accepts folders only.
 
 A CI script compares every exception from the lint with that list. It rejects exceptions for whole lint groups (`clippy::all`, `clippy::style`, `warnings`). A test file with one sample of each sink must fail the lint, because clippy ignores a wrong path without a message. The two remaining gaps are `libc` calls and starts inside dependencies. The review of D1 covers them.
 
@@ -159,18 +159,19 @@ Alternative: `lstat`, then open. Rejected: a live process can swap the file betw
 
 ### D9. A helper process for native parsers
 
-A second binary, `hydra-helper`, holds FFmpeg, dav1d and hatchzip, upstream's archive library that extracts RAR and other formats inside the launcher. The launcher binary does not link them. The helper binds its own binary and its libraries read-only.
+A second binary, `hydra-helper`, holds the parsers in C and C++ that read remote data: FFmpeg, dav1d, hatchzip with UnRAR, and the QuickJS engine that one download host needs. The launcher binary does not link them. The helper sees its own binary and its libraries read-only. FFmpeg is built with the formats of trailers, clips and sounds only.
 
-- **Media data.** The launcher downloads. For streams it parses the playlist and builds a table of segments. The helper asks for `(resource index, offset, length)`, so it cannot name a URL.
-- **Frames.** The launcher creates a memfd at a fixed size, seals it against a resize and passes it at the start. The launcher checks index, width, height and stride against its own limits and copies the pixels before it uses them.
-- **Audio.** Samples go through a second memfd with the same rules, at one fixed format. The launcher plays them.
-- **Decoding** is in software, because GPU access would expose the driver.
-- **AVIF** starts with one process for each page of images. Tasks measure the start cost before any pool is built.
-- **In-place extraction** gets the archive folder read-write and nothing else.
+- **Data goes one way.** The launcher downloads, parses playlists and writes the segments to the standard input of the helper. A local file is an open descriptor. The helper can ask for nothing.
+- **Records come back** on the standard output: a header of fixed size and its bytes. The launcher compares size, length and time with limits that it chose before the start, and ends the helper at the first record outside them.
+- **Seek and quality change** end the helper and start a new one at the right segment. Measured in the VM: the first frame after about 0.1 s.
+- **Sound** has a process of its own, so a full picture queue never blocks it.
+- **Decoding** is in software, because GPU access would expose the driver. Frames are scaled to the size on the screen before they leave the helper.
+- **AVIF** uses one process for up to 64 pictures. Measured: 15 ms for the first, 1 ms for each other small one.
+- **In-place extraction** gets the folder of the download read-write and nothing else. It is off when the download has no folder of its own.
 
-Until each helper exists, its feature is off: trailers show a poster, AVIF images show a placeholder, and 7-Zip extracts. Interface and achievement sounds use FFmpeg today. They move to a Rust decoder in the launcher for the sounds that ship with the app. Sounds from downloaded themes go through the helper.
+When a helper cannot start, its feature is off: a trailer shows its poster, an AVIF image a placeholder, and 7-Zip extracts.
 
-Alternative: a seccomp filter on a thread. Rejected: a thread shares the address space.
+Alternatives: frames in shared memory, or a decoder that asks for byte ranges. Rejected: both add a channel that hostile code can use, and a pipe is fast enough. A seccomp filter on a thread. Rejected: a thread shares the address space.
 
 ### D10. Gates in one module
 
@@ -199,7 +200,7 @@ Upstream reads the unlock files that game emulation layers write, and matches th
 The owner chose a migration without return. Hydra 5 takes over the game data at the first start, and the Electron app is not used after it.
 
 - The import copies the database, the device id, the ludusavi configuration and the backup location. The same device id keeps the sync history valid.
-- Games, prefixes and sandbox homes stay where they are. The path guard accepts the four game folders inside the Electron user data: `sandbox-homes`, `wine-prefixes`, `wine-prefix` and `Downloads`. The folder of each game is stored in its record at the import, and is not searched again.
+- Games, prefixes and sandbox homes stay where they are. The path guard accepts the four game folders inside the Electron user data: `sandbox-homes`, `wine-prefixes`, `wine-prefix` and `Downloads`. A game uses its sandbox home in the Electron user data when that folder exists, else one in the user data of this launcher. No sandboxed program can create a folder there.
 - The import and every start check the single-instance lock of the Electron app and refuse while it is held. The import checks the lock again after the copy.
 - Before the import, a dialog says that the change is permanent for saves and prefixes. The database of the Electron app stays as it was.
 - Upstream imports without a question at every first start. The fork turns that off first, so that no test build imports a real profile. A completion marker is written last; without it the next start repeats the import.

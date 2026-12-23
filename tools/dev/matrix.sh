@@ -2,7 +2,7 @@
 # Runs the live tests in the VM: every route that starts an untrusted program.
 # Each test has its own folder and process, and they run at the same time.
 #
-#   tools/dev/matrix.sh [--run-only|--build-only] [archive|launch|emulators|media|downloads ...]
+#   tools/dev/matrix.sh [--run-only|--build-only] [archive|launch|emulators|media|downloads|local-save ...]
 #
 # Several suites run in one VM each, at the same time. --run-only takes the
 # programs of the last build, for a run beside another cargo process: two cargo
@@ -15,7 +15,7 @@ case ${1:-} in
   --build-only) build_only=1; shift ;;
 esac
 crates=("$@")
-[ $# -gt 0 ] || crates=(archive launch emulators media downloads)
+[ $# -gt 0 ] || crates=(archive launch emulators media downloads local-save)
 if [ -z "$run_only" ]; then
 packages=()
 for crate in "${crates[@]}"; do packages+=(-p "hydra-$crate"); done
@@ -50,7 +50,7 @@ if [ ${#crates[@]} -gt 1 ]; then
   cat "$logs"/*
   exit $failed
 fi
-files=(target/debug/hydra-sandbox-canary binaries/7zzs target/debug/hydra-helper target/debug/hydra-webview
+files=(target/debug/hydra-sandbox-canary binaries/7zzs binaries/ludusavi/ludusavi target/debug/hydra-helper target/debug/hydra-webview
   target/debug/live-lib crates/hydra-media/tests/data "target/debug/live-${crates[0]}")
 HYDRA_VM_LIMIT=${HYDRA_VM_LIMIT:-100} tools/dev/vm.sh run '
 export HYDRA_LIVE_TEST=1
@@ -58,14 +58,14 @@ export HYDRA_LIVE_TEST=1
 if [ -f live-downloads ]; then Xvfb :5 -screen 0 800x600x24 > /dev/null 2>&1 & export DISPLAY=:5; fi
 chmod +x ./* 2>/dev/null
 count=0
-for suite in live-archive live-launch live-emulators live-media live-downloads; do
+for suite in live-archive live-launch live-emulators live-media live-downloads live-local-save; do
   [ -f "$suite" ] || continue
   for test in $("./$suite" --list 2>/dev/null | sed -n "s/: test$//p"); do
     while [ "$(jobs -rp | wc -l)" -ge 9 ]; do wait -n; done
     count=$((count + 1))
     dir=run-$suite-$test
     mkdir -p "$dir"
-    cp "$suite" hydra-sandbox-canary 7zzs hydra-helper hydra-webview data/* "$dir"
+    cp "$suite" hydra-sandbox-canary 7zzs ludusavi hydra-helper hydra-webview data/* "$dir"
     cp -r live-lib "$dir/lib"
     ( cd "$dir"
       # short: a socket path has at most 108 bytes

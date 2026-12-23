@@ -75,3 +75,46 @@ jobs:
 
       - name: Tests
         run: cargo test --locked --workspace
+
+  # Every route that starts an untrusted program, with real sandboxes in a VM.
+  matrix:
+    name: Sandbox routes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the VM tools and open KVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso podman jq
+          sudo chmod 0666 /dev/kvm
+
+      - name: Cache the torrent library
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/hydra-torrent/bridge/build/x64-linux
+          key: torrent-bridge-ubuntu-24.04-${{ hashFiles('crates/hydra-torrent/bridge/*', 'tools/package/build-torrent-bridge.sh') }}
+
+      - name: Cache the VM disk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/vm
+          key: vm-${{ hashFiles('tools/dev/vm.sh') }}
+
+      - name: Prepare the VM
+        run: test -f target/vm/prepared.qcow2 || tools/dev/vm.sh prepare
+
+      - name: Build and run the routes
+        env:
+          HYDRA_VM_LIMIT: "300"
+          CARGO_BUILD_JOBS: "4"
+          HYDRA_DEV_CPUS: "4"
+          HYDRA_DEV_MEMORY: 14g
+        run: |
+          tools/fetch-binaries.sh
+          tools/dev/run.sh tools/package/build-torrent-bridge.sh
+          tools/dev/matrix.sh

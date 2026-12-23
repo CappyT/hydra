@@ -3,7 +3,8 @@
 # start sandboxes with defects on purpose, and on a real network these can
 # disturb the machine.
 #
-#   tools/dev/vm.sh prepare <fedora-cloud.qcow2>   once: installs the host tools
+#   tools/dev/vm.sh prepare [fedora-cloud.qcow2]   once: installs the host tools.
+#                                                  Downloads the image if not given
 #   tools/dev/vm.sh run <command> [file...]        copies the files to the VM and
 #                                                  runs the command beside them
 #
@@ -14,6 +15,10 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 dir=$root/target/vm
 disk=$dir/prepared.qcow2
+# from the checksum file that the key of Fedora 45 signs
+image_name=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+image_sha256=50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
+mkdir -p "$dir"
 work=$(mktemp -d "$dir/run.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -33,7 +38,19 @@ boot() { # <disk> <seconds> <extra qemu arguments...>
 
 case ${1:-} in
   prepare)
-    base=$(realpath "$2")
+    if [ $# -gt 1 ]; then
+      base=$(realpath "$2")
+    else
+      base=$dir/$image_name
+      if ! sha256sum --check --status <<< "$image_sha256  $base" 2>/dev/null; then
+        # an old release moves to the archive
+        for site in https://download.fedoraproject.org/pub/fedora https://archives.fedoraproject.org/pub/archive/fedora; do
+          curl -fL --proto '=https' --proto-redir '=https' -sS -o "$base" \
+            "$site/linux/releases/45/Cloud/x86_64/images/$image_name" && break
+        done
+        sha256sum --check <<< "$image_sha256  $base"
+      fi
+    fi
     cat > "$work/meta-data" <<< 'instance-id: hydra5-test'
     cat > "$work/user-data" <<'CONFIG'
 #cloud-config

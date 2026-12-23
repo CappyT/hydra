@@ -7,7 +7,7 @@ Video and AVIF data SHALL be decoded only in a process without network, home fol
 
 #### Scenario: Decoder compromise
 - **WHEN** the decoder process is under hostile control
-- **THEN** it can return only pixels, audio samples, timing values and requests for byte ranges of media that the launcher already opened
+- **THEN** it can return only pixels, audio samples and timing values
 
 #### Scenario: Launcher binary
 - **WHEN** the libraries of the launcher process are listed
