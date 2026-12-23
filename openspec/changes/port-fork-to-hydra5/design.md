@@ -36,7 +36,7 @@ Facts read in the source of tag `v5.0.3`:
 
 - Windows and macOS. Their code stays as dead code and is not built.
 - Epic, the in-game overlay, UniverseLAN and the other surface that proposal.md lists as off. Each one needs its own change.
-- A sandbox around the launcher itself, or around emulators. The owner exempts emulators because their binaries have a known origin.
+- A sandbox around the launcher itself, or around emulators. The owner exempts emulators because their binaries have a known origin. This includes shadPS4, which runs the x86-64 code of a PS4 game directly on the CPU: a hostile PKG then runs with the rights of the user. The owner accepts this risk.
 - Fixes for the known limits of the reference (i386 `socketcall` at level medium, the PulseAudio view of the session). `docs/FORK.md` of `main` records them.
 
 ## Containment policy
