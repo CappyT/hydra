@@ -68,6 +68,26 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Each gate reads one of these. A merge must not turn one on by accident.
+    #[test]
+    fn the_disabled_features_are_off() {
+        let off = [
+            OVERLAY,
+            ACHIEVEMENT_HOOK,
+            UNIVERSELAN,
+            STORE_EMULATOR_SETUP,
+            EPIC,
+            STEAM_PROTOCOL,
+            STEAM_STARTS_GAMES,
+            DECKY_PLUGIN,
+            UMU_UPDATES,
+            ELEVATION,
+            TELEMETRY,
+            RECAP,
+        ];
+        assert_eq!(off, [false; 12]);
+    }
+
     #[test]
     fn only_reviewed_flags_pass() {
         // every flag of v5.0.3 and one of the future, all served as on

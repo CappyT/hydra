@@ -405,6 +405,7 @@ mod tests {
     fn an_unreviewed_command_cannot_start() {
         assert!(command("/usr/bin/true").status().is_err());
         assert!(shipped("/usr/bin/true").status().is_err());
+        assert!(system("/usr/bin/true").status().is_err());
         assert!(emulator("true", &[]).unwrap().status().unwrap().success());
         assert!(emulator("no-such-emulator", &[]).is_err());
         assert!(!signal(1, true, 0) && !signal(0, false, 0));

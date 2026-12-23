@@ -120,4 +120,5 @@ jobs:
           tools/fetch-binaries.sh
           tools/dev/run.sh tools/package/build-torrent-bridge.sh
           tools/dev/matrix.sh
+          tools/dev/selftest.sh
           tools/dev/e2e.sh
