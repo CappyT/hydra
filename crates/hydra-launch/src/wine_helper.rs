@@ -40,6 +40,9 @@ fn is_x86(root: &Path) -> bool {
 }
 
 pub fn plan(key: &str, executable: &str, hook_root: Option<&Path>) -> Option<Plan> {
+    if !hydra_core::fork::ACHIEVEMENT_HOOK {
+        return None;
+    }
     let x86 = hook_root.is_some_and(is_x86);
     let (helper_name, library_name, targets) = if x86 {
         (

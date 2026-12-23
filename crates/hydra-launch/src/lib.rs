@@ -13,8 +13,12 @@ pub mod achievement_hook;
 pub mod anticheat;
 pub mod args;
 pub mod batch;
+#[cfg(target_os = "linux")]
+pub mod contain;
 #[cfg(windows)]
 mod galaxy;
+#[cfg(target_os = "linux")]
+pub mod gamescope;
 pub mod launcher_status;
 pub mod linux_match;
 pub mod overlay;
@@ -33,10 +37,17 @@ pub mod wine_helper;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(not(target_os = "linux"))]
+use std::process::Stdio;
 
 use hydra_core::library_actions;
 use hydra_db::{Db, keys};
+#[cfg(target_os = "linux")]
+use hydra_sandbox::{
+    launch::Output,
+    registry::{Kind, Running},
+};
 use serde_json::{Map, Value, json};
 
 /// An AppImage runtime puts `$APPDIR/usr/lib` on LD_LIBRARY_PATH, and
@@ -165,31 +176,25 @@ pub fn open_path(path: &str) -> bool {
     shell_open(path)
 }
 
-/// Opens a path with the desktop's default handler (xdg-open on Linux, open
-/// on macOS), detached so the app never waits on it.
-#[cfg(not(windows))]
+/// Opens a folder in the file manager, detached so the app never waits on it.
+/// A file never opens: its default handler can run it outside the sandbox.
+#[cfg(target_os = "linux")]
 pub fn open_path(path: &str) -> bool {
-    if hydra_core::test_mode::block("open path / URL (shell.openPath)") {
-        return true;
+    match hydra_core::process::open_folder(Path::new(path)) {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(error) => {
+            log::error!("cannot open the folder {path}: {error}");
+            false
+        }
     }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut command = hydra_core::process::command(opener);
-    restore_startup_environment(&mut command);
-    command
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    spawn_detached(command).is_ok()
 }
 
 /// Detaches the child into its own session, so closing Hydra (or a
 /// signal to Hydra's process group) doesn't take the child with it.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 pub(crate) fn detach(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: setsid is async-signal-safe and touches no Rust state.
@@ -213,6 +218,7 @@ pub(crate) fn detach(command: &mut Command) {
 
 /// Spawn detached and reap the child on a thread, so it never lingers as a
 /// zombie. Returns its pid.
+#[cfg(not(target_os = "linux"))]
 fn spawn_detached(mut command: Command) -> std::io::Result<u32> {
     if hydra_core::test_mode::block("detached process spawn (hydra-launch)") {
         drop(command);
@@ -332,6 +338,7 @@ fn wrappers(use_gamemode: bool, use_mangohud: bool) -> Vec<String> {
 /// options, and its working folder replaces the executable's. With an
 /// `overlay` session the game starts suspended with the overlay injected
 /// (hydra-overlay-host) and the other paths are only the fallback.
+#[cfg(not(target_os = "linux"))]
 fn launch_natively(
     executable: &str,
     launch_options: Option<&str>,
@@ -370,6 +377,7 @@ fn launch_natively(
         .map_err(|e| format!("Failed to launch game: {e}"))
 }
 
+#[cfg(not(target_os = "linux"))]
 fn native_command(
     resolved: &args::LaunchCommand,
     executable: &str,
@@ -413,6 +421,7 @@ fn native_command(
 }
 
 /// Adds the owner execute bit when it is missing.
+#[cfg(not(target_os = "linux"))]
 fn ensure_owner_execute(executable: &str) {
     #[cfg(unix)]
     {
@@ -562,39 +571,33 @@ fn cleanup_stale_compatibility_processes(
 }
 
 /// `wine <exe>` with the prefix, the fallback when umu-run fails.
-fn launch_with_wine(
+#[cfg(target_os = "linux")]
+pub fn launch_with_wine(
+    contained: &contain::Contained,
     executable: &str,
     launch_options: Option<&str>,
     wrappers: &[String],
     prefix: Option<&Path>,
-    overlay: Option<&overlay::Prepared>,
-    helper_environment: &[(String, String)],
-) -> bool {
-    let resolved =
+) -> Result<std::sync::Arc<Running>, String> {
+    let mut command =
         args::resolve_launch_command("wine", &[executable.to_string()], launch_options, wrappers);
-    let mut command = hydra_core::process::command(&resolved.command);
-    restore_startup_environment(&mut command);
-    command
-        .args(&resolved.args)
-        .current_dir(working_directory(executable))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
     if let Some(prefix) = prefix {
-        command.env("WINEPREFIX", prefix);
+        let prefix = prefix.to_string_lossy().into_owned();
+        command.env.entry("WINEPREFIX".into()).or_insert(prefix);
     }
-    match overlay {
-        Some(overlay) => command.envs(overlay.environment()),
-        None => command.envs(overlay::disabled_environment()),
-    };
-    command.envs(&resolved.env);
-    command.envs(helper_environment.iter().cloned());
-    match spawn_detached(command) {
-        Ok(_) => true,
-        Err(error) => {
-            log::error!("Failed to launch game with Wine: {error}");
-            false
-        }
+    let running = contained
+        .start(contain::Run {
+            command,
+            working_dir: working_directory(executable),
+            prefix: prefix.map(Path::to_path_buf),
+            read_only: Vec::new(),
+            output: Output::Null,
+        })
+        .map_err(|error| error.to_string())?;
+    // the start of a program that is not installed ends with 126 or 127
+    match running.wait_timeout(std::time::Duration::from_secs(1)) {
+        Some(126 | 127) => Err("Wine is not installed".into()),
+        _ => Ok(running),
     }
 }
 
@@ -782,8 +785,9 @@ pub fn launch_game(
         let started = helper
             .as_ref()
             .map(|plan| plan.helper.to_string_lossy().into_owned());
-        if let Some(pid) = launch_windows_binary_on_linux(
-            &key,
+        #[cfg(target_os = "linux")]
+        let pid = launch_windows_binary_on_linux(
+            &contain::Contained::new(db, Kind::Game, &key, Path::new(executable)),
             object_id,
             started.as_deref().unwrap_or(executable),
             &context,
@@ -797,19 +801,26 @@ pub fn launch_game(
                     .map(|plan| plan.environment.as_slice())
                     .unwrap_or_default(),
             },
-        ) {
+        )?;
+        #[cfg(target_os = "linux")]
+        {
             if let Some(overlay) = overlay {
-                overlay.started(pid);
+                overlay.started(Some(pid));
             }
-            if let Some(pid) = pid {
-                watcher::remember_launched_pid(&key, pid);
-            }
-            return Ok(Launch::Started(pid));
+            return Ok(Launch::Started(Some(pid)));
         }
-        // A direct launch when umu-run and Wine fail.
     }
 
     universelan::start_server(&key, std::path::Path::new(executable));
+    #[cfg(target_os = "linux")]
+    let pid = Some(launch_native_on_linux(
+        &contain::Contained::new(db, Kind::Game, &key, Path::new(executable)),
+        executable,
+        launch_options,
+        &wrappers(use_gamemode, use_mangohud),
+        shortcut.as_ref(),
+    )?);
+    #[cfg(not(target_os = "linux"))]
     let pid = launch_natively(
         executable,
         launch_options,
@@ -820,10 +831,44 @@ pub fn launch_game(
     if let Some(overlay) = overlay {
         overlay.started(pid);
     }
+    #[cfg(not(target_os = "linux"))]
     if let Some(pid) = pid {
         watcher::remember_launched_pid(&key, pid);
     }
     Ok(Launch::Started(pid))
+}
+
+/// Watches the pid of a game without a sandbox. The registry knows the others.
+#[cfg(target_os = "linux")]
+fn started(contained: &contain::Contained, running: &Running) -> u32 {
+    if !running.sandboxed {
+        watcher::remember_launched_pid(&contained.key, running.pid());
+    }
+    running.pid()
+}
+
+#[cfg(target_os = "linux")]
+fn launch_native_on_linux(
+    contained: &contain::Contained,
+    executable: &str,
+    launch_options: Option<&str>,
+    wrappers: &[String],
+    shortcut: Option<&shortcut::Shortcut>,
+) -> Result<u32, String> {
+    contained.make_executable(Path::new(executable));
+    let base_args = shortcut.map_or(&[][..], |s| s.arguments.as_slice());
+    let running = contained
+        .start(contain::Run {
+            command: args::resolve_launch_command(executable, base_args, launch_options, wrappers),
+            working_dir: shortcut
+                .and_then(|s| s.working_directory.as_deref())
+                .map_or_else(|| working_directory(executable), PathBuf::from),
+            prefix: None,
+            read_only: Vec::new(),
+            output: Output::Null,
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(started(contained, &running))
 }
 
 struct LinuxExtras<'a> {
@@ -833,77 +878,72 @@ struct LinuxExtras<'a> {
     helper_environment: &'a [(String, String)],
 }
 
-#[allow(clippy::option_option)]
-/// umu-run first, then plain Wine. Some(pid) when one of them started (the
-/// pid only for umu-run), None when both failed.
+/// umu-run first, then plain Wine, with the same sandbox. A sandbox that cannot
+/// be set up ends the launch: Wine would have the same problem or, worse, less
+/// protection.
+#[cfg(target_os = "linux")]
 fn launch_windows_binary_on_linux(
-    key: &str,
+    contained: &contain::Contained,
     object_id: &str,
     executable: &str,
     context: &Compatibility,
     launch_options: Option<&str>,
     extras: &LinuxExtras<'_>,
-) -> Option<Option<u32>> {
+) -> Result<u32, String> {
     let LinuxExtras {
         use_mangohud,
         use_gamemode,
         overlay,
         helper_environment,
     } = *extras;
+    let key = contained.key.as_str();
     umu_updater::check_for_updates();
-    #[allow(unused_mut)]
-    let mut umu_failure = "umu-run failed to launch the game".to_string();
-    #[cfg(unix)]
-    {
-        let options = umu::LaunchOptions {
-            wine_prefix: context.wine_prefix.clone(),
-            proton_path: context.proton_path.clone(),
-            game_id: Some(object_id.to_string()),
-            launch_options: launch_options.map(str::to_string),
-            use_mangohud,
-            use_gamemode,
-            status_key: Some(key.to_string()),
-            extra_env: overlay
-                .map(overlay::Prepared::environment)
-                .unwrap_or_else(|| {
-                    overlay::disabled_environment()
-                        .into_iter()
-                        .map(|(k, v)| (k.into(), v.into()))
-                        .collect()
-                })
-                .into_iter()
-                .chain(helper_environment.iter().cloned())
-                .collect(),
-        };
-        match umu::launch_executable(executable, &options) {
-            Ok(pid) => {
-                power_save::mark_compatibility_launch_started(key);
-                return Some(Some(pid));
-            }
-            Err(error) => {
-                log::error!("Failed to launch game with umu-run, falling back: {error}");
-                if !error.is_empty() {
-                    umu_failure = error;
-                }
-            }
+    let options = umu::LaunchOptions {
+        wine_prefix: context.wine_prefix.clone(),
+        proton_path: context.proton_path.clone(),
+        game_id: Some(object_id.to_string()),
+        launch_options: launch_options.map(str::to_string),
+        use_mangohud,
+        use_gamemode,
+        status_key: Some(key.to_string()),
+        extra_env: overlay
+            .map(overlay::Prepared::environment)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(helper_environment.iter().cloned())
+            .collect(),
+    };
+    let failure = match umu::launch_executable_observed(contained, executable, &options, None) {
+        Ok(running) => {
+            power_save::mark_compatibility_launch_started(key);
+            return Ok(started(contained, &running));
         }
-    }
-    #[cfg(not(unix))]
-    let _ = object_id;
-    if launch_with_wine(
+        Err(error) if error.refused => {
+            let message = error.message;
+            launcher_status::report_umu(key, launcher_status::UmuStatus::Failed(message.clone()));
+            return Err(message);
+        }
+        Err(error) => error.message,
+    };
+    log::error!("Failed to launch game with umu-run, falling back: {failure}");
+    match launch_with_wine(
+        contained,
         executable,
         launch_options,
         &wrappers(use_gamemode, use_mangohud),
         context.wine_prefix.as_deref(),
-        overlay,
-        helper_environment,
     ) {
-        launcher_status::report_umu(key, launcher_status::UmuStatus::Ready);
-        power_save::mark_compatibility_launch_started(key);
-        return Some(None);
+        Ok(running) => {
+            launcher_status::report_umu(key, launcher_status::UmuStatus::Ready);
+            power_save::mark_compatibility_launch_started(key);
+            Ok(started(contained, &running))
+        }
+        Err(error) => {
+            log::error!("Failed to launch game with Wine: {error}");
+            launcher_status::report_umu(key, launcher_status::UmuStatus::Failed(failure.clone()));
+            Err(format!("{failure}. {error}"))
+        }
     }
-    launcher_status::report_umu(key, launcher_status::UmuStatus::Failed(umu_failure));
-    None
 }
 
 /// Winetricks on the game's effective prefix (Linux).
@@ -925,7 +965,8 @@ pub fn open_game_winetricks(db: &Db, shop: &str, object_id: &str) -> bool {
         )
     });
     let Some(prefix) = prefix else { return false };
-    match tools::open_winetricks(&prefix) {
+    let contained = contain::Contained::new(db, Kind::Tool, &key, &prefix.join("drive_c/x"));
+    match tools::open_winetricks(&contained, &prefix) {
         Ok(()) => true,
         Err(error) => {
             log::error!("{error}");
@@ -981,6 +1022,11 @@ fn process_has_prefix_evidence(process: &processes::ProcessInfo) -> bool {
 /// game's folder and prefix.
 pub fn close_game(db: &Db, shop: &str, object_id: &str) {
     let key = format!("{shop}:{object_id}");
+    #[cfg(target_os = "linux")]
+    if let Some(running) = hydra_sandbox::registry::find(Kind::Game, &key) {
+        running.kill();
+        return;
+    }
     let Some(game) = db.get_in::<Value>(keys::GAMES, &key) else {
         return;
     };

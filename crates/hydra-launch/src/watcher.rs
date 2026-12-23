@@ -371,7 +371,6 @@ impl Watcher {
         #[cfg(windows)]
         crate::achievement_hook::attach_running(&list, &games);
         let map = processes::process_map(&list);
-        let wine_map = processes::wine_prefix_map(&list);
         let linux = cfg!(target_os = "linux");
         let linux_processes = processes::linux_processes(&list);
         let by_pid: HashMap<u32, &LinuxProcess> =
@@ -383,8 +382,25 @@ impl Watcher {
             None
         };
         for (key, game) in games {
+            // Hydra started this game in a sandbox: only the sandbox says
+            // whether it runs.
+            #[cfg(target_os = "linux")]
+            if hydra_sandbox::registry::find(hydra_sandbox::registry::Kind::Game, &key).is_some() {
+                let tracked = self
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(&key);
+                if tracked {
+                    self.on_tick(&key, &game);
+                } else {
+                    let executable = str_field(&game, "executablePath").unwrap_or_default();
+                    self.on_open(&key, &game, executable);
+                }
+                continue;
+            }
             let Some(executable) = str_field(&game, "executablePath") else {
-                self.find_game_path_by_process(&map, &wine_map, &key, &game);
+                self.find_game_path_by_process(&map, &key, &game);
                 continue;
             };
             let tracking: Vec<String> = game
@@ -507,7 +523,6 @@ impl Watcher {
     fn find_game_path_by_process(
         &self,
         map: &HashMap<String, std::collections::HashSet<String>>,
-        wine_map: &HashMap<String, String>,
         key: &str,
         game: &Map<String, Value>,
     ) {
@@ -536,12 +551,6 @@ impl Watcher {
                     if game.get("executablePath").and_then(Value::as_str) != Some(path.as_str()) {
                         game.insert("executablePath".into(), json!(path));
                         game.insert("executablePathUpdatedAt".into(), json!(now_iso()));
-                    }
-                    // A Proton game: its prefix is Steam's compatdata folder.
-                    if cfg!(target_os = "linux")
-                        && let Some(prefix) = wine_map.get(path)
-                    {
-                        game.insert("winePrefixPath".into(), json!(prefix));
                     }
                 });
                 if matches!(updated, Ok(Some(_))) {

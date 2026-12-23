@@ -32,5 +32,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+hydra-sandbox = { path = "../hydra-sandbox" }
 # linux_process: the process evidence the watcher matches on
 hydra-capture = { path = "../hydra-capture", default-features = false }

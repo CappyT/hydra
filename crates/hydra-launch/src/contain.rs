@@ -1,0 +1,165 @@
+//! Starts the programs of a game through the sandbox: the game itself, its
+//! installer and the tools that work on its prefix.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use hydra_db::{Db, keys};
+use hydra_sandbox::launch::{self, Launch, Output};
+use hydra_sandbox::paths::HostDirs;
+use hydra_sandbox::registry::{self, Kind, Running};
+use hydra_sandbox::settings::Settings;
+use hydra_sandbox::{SandboxError, game_dir, hostile_fs, trusted_bin};
+use serde_json::Value;
+
+use crate::args::LaunchCommand;
+use crate::gamescope;
+
+/// The host folders that the path guard protects.
+pub fn host_dirs() -> Result<HostDirs, SandboxError> {
+    let missing = |what: &str| SandboxError::Refused(format!("{what} is not known"));
+    let home = std::env::var_os("HOME").ok_or_else(|| missing("The home folder"))?;
+    let own = hydra_db::paths::native_user_data().ok_or_else(|| missing("The data folder"))?;
+    let mut user_data = vec![own];
+    // imported games stay in the folder of the Electron app
+    user_data.extend(hydra_db::paths::electron_profile().filter(|dir| dir.is_dir()));
+    Ok(HostDirs {
+        home: home.into(),
+        user_data,
+        runtime: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+    })
+}
+
+/// Who runs, with which settings and in which folder.
+#[derive(Clone, Debug)]
+pub struct Contained {
+    pub kind: Kind,
+    /// The game key, "shop:objectId".
+    pub key: String,
+    pub settings: Settings,
+    pub game_dir: PathBuf,
+    home: Option<PathBuf>,
+    use_gamescope: Option<bool>,
+}
+
+/// One start of a [`Contained`].
+pub struct Run {
+    pub command: LaunchCommand,
+    pub working_dir: PathBuf,
+    pub prefix: Option<PathBuf>,
+    pub read_only: Vec<PathBuf>,
+    pub output: Output,
+}
+
+impl Contained {
+    /// `program` is the executable that the user starts.
+    pub fn new(db: &Db, kind: Kind, key: &str, program: &Path) -> Contained {
+        let record = |store, key: &str| db.get_in::<Value>(store, key).unwrap_or_default();
+        let game = record(keys::GAMES, key);
+        let download = record(keys::DOWNLOADS, key);
+        let preferences: Value = db.get(keys::USER_PREFERENCES).unwrap_or_default();
+        let text = |value: &Value, key: &str| {
+            let text = value.get(key).and_then(Value::as_str);
+            text.filter(|text| !text.is_empty()).map(str::to_string)
+        };
+        let download = text(&download, "downloadPath").zip(text(&download, "folderName"));
+        Contained {
+            kind,
+            key: key.to_string(),
+            settings: Settings::resolve(&preferences, &game),
+            game_dir: game_dir::resolve(
+                program,
+                download
+                    .as_ref()
+                    .map(|(root, folder)| (Path::new(root), folder.as_str())),
+            ),
+            home: text(&game, "sandboxHome").map(PathBuf::from),
+            use_gamescope: game.get("useGamescope").and_then(Value::as_bool),
+        }
+    }
+
+    pub fn sandboxed(&self) -> bool {
+        self.settings.sandbox
+    }
+
+    /// Starts the command and returns when it runs with every protection.
+    pub fn start(&self, run: Run) -> Result<Arc<Running>, SandboxError> {
+        if hydra_core::test_mode::block("sandboxed start") {
+            return Err(SandboxError::Start(
+                "Big Picture test run: no launch".into(),
+            ));
+        }
+        // a second start of a game replaces the first
+        if self.kind == Kind::Game
+            && let Some(old) = registry::find(Kind::Game, &self.key)
+        {
+            old.kill();
+            old.wait();
+        }
+        let mut command = run.command;
+        let mut hide_x11 = false;
+        if self.kind == Kind::Game
+            && gamescope::wanted(self.use_gamescope)
+            && let Some(wrapper) = gamescope::wrapper()
+        {
+            command = gamescope::wrap(wrapper, command);
+            hide_x11 = gamescope::wayland_session();
+        }
+        launch::spawn(
+            Launch {
+                kind: self.kind,
+                id: self.key.clone(),
+                settings: self.settings.clone(),
+                command: command.command.into(),
+                args: command.args.into_iter().map(Into::into).collect(),
+                variables: command.env.into_iter().collect(),
+                working_dir: run.working_dir,
+                read_write: vec![self.game_dir.clone()],
+                prefix: run.prefix,
+                read_only: run
+                    .read_only
+                    .into_iter()
+                    .map(|path| path.canonicalize().unwrap_or(path))
+                    .collect(),
+                home: self.home.clone(),
+                hide_x11,
+                output: run.output,
+                host_environment: host_environment(),
+            },
+            &host_dirs()?,
+        )
+    }
+
+    /// Adds the owner execute bit. The game can put a link to any file of the
+    /// user in the place of its executable, so the change stays in its folder.
+    pub fn make_executable(&self, program: &Path) {
+        let change = || -> std::io::Result<()> {
+            let inside = program
+                .strip_prefix(&self.game_dir)
+                .map_err(std::io::Error::other)?;
+            hostile_fs::Root::open(&self.game_dir)?.add_execute(inside)
+        };
+        if let Err(error) = change() {
+            log::warn!("cannot make {} executable: {error}", program.display());
+        }
+    }
+}
+
+/// What a program without a sandbox gets instead of the launcher's own values.
+fn host_environment() -> Vec<(String, Option<std::ffi::OsString>)> {
+    let mut command = Command::new("");
+    crate::restore_startup_environment(&mut command);
+    command
+        .get_envs()
+        .filter_map(|(name, value)| Some((name.to_str()?.into(), value.map(Into::into))))
+        .collect()
+}
+
+/// A host program by name, or the name itself: the sandbox has only `/usr`.
+pub fn program(name: &str) -> String {
+    trusted_bin::resolve(name).map_or_else(
+        || name.to_string(),
+        |path| path.to_string_lossy().into_owned(),
+    )
+}

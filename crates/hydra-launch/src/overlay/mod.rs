@@ -64,6 +64,9 @@ pub fn wanted(
     game: Option<&Map<String, Value>>,
     detection: &Option<(std::path::PathBuf, Vec<std::path::PathBuf>)>,
 ) -> bool {
+    if !hydra_core::fork::OVERLAY {
+        return false;
+    }
     if (cfg!(windows) && !is_windows_executable(executable)) || !enabled_for(game) {
         return false;
     }

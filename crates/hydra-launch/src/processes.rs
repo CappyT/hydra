@@ -62,6 +62,7 @@ pub fn list() -> Vec<ProcessInfo> {
         .processes()
         .values()
         .filter(|p| p.thread_kind().is_none())
+        .filter(|p| is_in_own_namespace(p.pid().as_u32()))
         .map(|p| {
             let name = p.name().to_string_lossy().into_owned();
             let mut info = ProcessInfo {
@@ -88,6 +89,21 @@ pub fn list() -> Vec<ProcessInfo> {
         .collect();
     processes.sort_by(|a, b| a.pid.cmp(&b.pid).then_with(|| a.name.cmp(&b.name)));
     processes
+}
+
+/// A sandboxed program chooses its own name, folder and environment, so nothing
+/// that it shows may identify a game. The sandbox registry knows these.
+#[cfg(target_os = "linux")]
+fn is_in_own_namespace(pid: u32) -> bool {
+    let namespace = |pid: &str| std::fs::read_link(format!("/proc/{pid}/ns/pid")).ok();
+    static OWN: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    let own = OWN.get_or_init(|| namespace("self"));
+    own.is_some() && namespace(&pid.to_string()) == *own
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_in_own_namespace(_pid: u32) -> bool {
+    true
 }
 
 /// The path a process is filed under: the exe on Windows, cwd + name
@@ -120,18 +136,6 @@ pub fn process_map(processes: &[ProcessInfo]) -> HashMap<String, HashSet<String>
         map.entry(key).or_default().insert(value);
     }
     map
-}
-
-/// Process path -> STEAM_COMPAT_DATA_PATH (Proton games).
-pub fn wine_prefix_map(processes: &[ProcessInfo]) -> HashMap<String, String> {
-    processes
-        .iter()
-        .filter(|p| !p.name.is_empty())
-        .filter_map(|p| {
-            let prefix = p.env("STEAM_COMPAT_DATA_PATH")?;
-            Some((map_value(p)?, prefix.to_string()))
-        })
-        .collect()
 }
 
 /// The Linux matching view. AppImage paths are canonicalized
@@ -229,6 +233,10 @@ pub fn kill(pid: u32) {
         }
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::EPERM) {
+            log::error!("Failed to close process {pid}: {error}");
+            return;
+        }
+        if !hydra_core::fork::ELEVATION {
             log::error!("Failed to close process {pid}: {error}");
             return;
         }

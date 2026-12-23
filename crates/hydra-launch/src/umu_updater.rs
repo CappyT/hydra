@@ -208,6 +208,9 @@ fn installed_version(dir: &Path, state: Option<&State>) -> Option<String> {
 
 /// The managed umu-run, when installed (Linux only).
 pub fn managed_binary() -> Option<PathBuf> {
+    if !hydra_core::fork::UMU_UPDATES {
+        return None;
+    }
     if !cfg!(target_os = "linux") {
         return None;
     }
@@ -363,7 +366,7 @@ static RUNNING: Mutex<bool> = Mutex::new(false);
 
 /// Checks for an update: at most one check at a time, in the background.
 pub fn check_for_updates() {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(target_os = "linux") || !hydra_core::fork::UMU_UPDATES {
         return;
     }
     {

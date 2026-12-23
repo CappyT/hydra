@@ -9,6 +9,11 @@ pub fn electron_user_data() -> Option<PathBuf> {
     std::env::var_os("HYDRA_ELECTRON_USER_DATA").map(PathBuf::from)
 }
 
+/// Where the Electron fork keeps its data. Imported games stay there.
+pub fn electron_profile() -> Option<PathBuf> {
+    electron_user_data().or_else(|| platform_config_dir().map(|dir| dir.join("hydralauncher")))
+}
+
 /// Hydra's data folder, next to the Electron app's so uninstalling one never
 /// removes the other's files. `HYDRA_USER_DATA` overrides it.
 pub fn native_user_data() -> Option<PathBuf> {

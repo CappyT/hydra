@@ -1,7 +1,6 @@
 //! The optional Linux gaming tools Hydra can wrap a launch with, and
 //! winetricks.
 
-use std::path::Path;
 use std::process::Stdio;
 
 fn succeeds(program: &str, args: &[&str]) -> bool {
@@ -51,24 +50,31 @@ pub fn winetricks_available() -> bool {
     cfg!(target_os = "linux") && succeeds("winetricks", &["--version"])
 }
 
-/// Winetricks' own window on the game's prefix, detached.
-#[cfg(unix)]
-pub fn open_winetricks(prefix: &Path) -> Result<(), String> {
-    let mut command = hydra_core::process::command("winetricks");
-    command
-        .env("WINEPREFIX", prefix)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    crate::detach(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Failed to launch winetricks: {e}"))?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub fn open_winetricks(_prefix: &Path) -> Result<(), String> {
-    Err("winetricks is Linux only".into())
+/// Winetricks' own window on the game's prefix, in the sandbox of the game: the
+/// prefix holds the programs of the game, and winetricks runs some of them.
+#[cfg(target_os = "linux")]
+pub fn open_winetricks(
+    contained: &crate::contain::Contained,
+    prefix: &std::path::Path,
+) -> Result<(), String> {
+    let mut contained = contained.clone();
+    contained.game_dir = prefix.to_path_buf();
+    let variables = [(
+        "WINEPREFIX".to_string(),
+        prefix.to_string_lossy().into_owned(),
+    )];
+    contained
+        .start(crate::contain::Run {
+            command: crate::args::LaunchCommand {
+                command: "winetricks".into(),
+                args: Vec::new(),
+                env: variables.into(),
+            },
+            working_dir: prefix.to_path_buf(),
+            prefix: Some(prefix.to_path_buf()),
+            read_only: Vec::new(),
+            output: hydra_sandbox::launch::Output::Null,
+        })
+        .map(drop)
+        .map_err(|error| format!("Failed to launch winetricks: {error}"))
 }

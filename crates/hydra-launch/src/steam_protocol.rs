@@ -72,6 +72,9 @@ pub fn resolve(
     launch_options: Option<&str>,
     libraries: &[PathBuf],
 ) -> Option<SteamProtocolLaunch> {
+    if !hydra_core::fork::STEAM_PROTOCOL {
+        return None;
+    }
     let install_directory =
         steam_apps::install_directory_for_executable(app_id, Path::new(executable), libraries)?;
     Some(SteamProtocolLaunch {

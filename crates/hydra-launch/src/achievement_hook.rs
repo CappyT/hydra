@@ -109,6 +109,9 @@ pub fn eligible(
     through_steam: bool,
     prefix: Option<&Path>,
 ) -> Option<PathBuf> {
+    if !hydra_core::fork::ACHIEVEMENT_HOOK {
+        return None;
+    }
     let (resolved, roots) = detection.as_ref()?;
     let root = install_root(resolved, roots);
     if !TARGETS.iter().any(|name| has_file(&root, name)) {

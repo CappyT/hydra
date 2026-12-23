@@ -232,7 +232,7 @@ pub fn log_path(logs: &Path, game_id: Option<&str>) -> PathBuf {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn append(path: &Path, text: &str) {
     use std::io::Write;
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -245,7 +245,7 @@ fn append(path: &Path, text: &str) {
 }
 
 /// The game's log, plus a pointer in the shared one.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn append_header(logs: &Path, log: &Path, header: &str) {
     append(log, header);
     let shared = shared_log(logs);
@@ -282,7 +282,6 @@ pub fn compatible_python() -> Option<String> {
     for candidate in [
         std::env::var("HYDRA_UMU_PYTHON").ok(),
         Some("/usr/bin/python3".into()),
-        Some("python3".into()),
     ]
     .into_iter()
     .flatten()
@@ -319,7 +318,7 @@ pub fn compatible_python() -> Option<String> {
 }
 
 /// Makes umu-run 0755 when no execute bit is set.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn ensure_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = std::fs::metadata(path)
@@ -335,7 +334,7 @@ pub fn is_valid_proton_path(path: &Path) -> bool {
 }
 
 /// Single-quotes a value for the command line written to the log.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -356,12 +355,12 @@ pub struct LaunchOptions {
 }
 
 /// How often the umu log is read during setup.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 const LOG_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The tail of the umu log during setup: progress lines become statuses
 /// until `stop` is set (then the rest is read and flushed).
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn watch_setup(
     log: PathBuf,
     offset: u64,
@@ -420,13 +419,13 @@ fn watch_setup(
 /// umu-run exiting sooner than this failed to start.
 pub const QUICK_EXIT_MS: u64 = 3000;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn file_size(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
 /// The output umu-run wrote to its log since `offset`, run through the monitor.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn monitor_from(log: &Path, offset: u64) -> OutputMonitor {
     use std::io::{Read, Seek, SeekFrom};
     let mut monitor = OutputMonitor::default();
@@ -441,30 +440,6 @@ fn monitor_from(log: &Path, offset: u64) -> OutputMonitor {
     monitor
 }
 
-#[cfg(unix)]
-fn exit_parts(status: std::process::ExitStatus) -> (Option<i32>, Option<String>) {
-    use std::os::unix::process::ExitStatusExt;
-    (
-        status.code(),
-        status.signal().map(|s| match s {
-            9 => "SIGKILL".to_string(),
-            15 => "SIGTERM".to_string(),
-            6 => "SIGABRT".to_string(),
-            11 => "SIGSEGV".to_string(),
-            2 => "SIGINT".to_string(),
-            other => format!("signal {other}"),
-        }),
-    )
-}
-
-/// Starts the game through umu-run with its output in the game's umu log.
-/// Ok(pid) once umu-run has kept running for 3 seconds; an earlier exit is
-/// the launch failure, with the reason umu printed.
-#[cfg(unix)]
-pub fn launch_executable(executable: &str, options: &LaunchOptions) -> Result<u32, String> {
-    launch_executable_observed(executable, options, None).map_err(|e| e.message)
-}
-
 /// umu-run exited early, or any other failure to start it (those carry
 /// their message as `failure_message` too).
 #[derive(Clone, Debug)]
@@ -474,15 +449,18 @@ pub struct EarlyExit {
     /// (the program itself ended within the first 3 seconds).
     pub failure_message: Option<String>,
     pub message: String,
+    /// The sandbox could not be set up: nothing else may run the program.
+    pub refused: bool,
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 impl EarlyExit {
     fn failed(message: String) -> Self {
         EarlyExit {
             code: None,
             failure_message: Some(message.clone()),
             message,
+            refused: false,
         }
     }
 }
@@ -490,19 +468,21 @@ impl EarlyExit {
 /// The exit code once umu-run ends.
 pub type OnExit = Box<dyn FnOnce(Option<i32>) + Send>;
 
-/// [`launch_executable`] with an `on_exit` callback (game installers wait
-/// for it), called when a launch that got past the 3 seconds ends.
-#[cfg(unix)]
+/// Starts the program through umu-run in the sandbox, with its output in the
+/// game's umu log. Ok once umu-run has kept running for 3 seconds; an earlier
+/// exit is the launch failure, with the reason umu printed. `on_exit` (game
+/// installers wait for it) is called when a launch that got past them ends.
+#[cfg(target_os = "linux")]
 pub fn launch_executable_observed(
+    contained: &crate::contain::Contained,
     executable: &str,
     options: &LaunchOptions,
     on_exit: Option<OnExit>,
-) -> Result<u32, EarlyExit> {
+) -> Result<std::sync::Arc<hydra_sandbox::registry::Running>, EarlyExit> {
     if hydra_core::test_mode::block("game launch (umu)") {
         return Err(EarlyExit::failed("Big Picture test run: no launch".into()));
     }
     use std::collections::BTreeMap;
-    use std::process::Stdio;
     use std::time::Duration;
 
     let logs = logs_dir().ok_or_else(|| EarlyExit::failed("no user data folder".into()))?;
@@ -544,6 +524,11 @@ pub fn launch_executable_observed(
     }
     if options.use_mangohud {
         env.insert("MANGOHUD".into(), "1".into());
+    }
+    // umu's Steam Linux Runtime is a container of its own and does not start
+    // inside the sandbox, so Proton runs directly.
+    if contained.sandboxed() {
+        env.insert("UMU_NO_RUNTIME".into(), "1".into());
     }
     env.extend(resolved.env.clone());
     env.extend(options.extra_env.iter().cloned());
@@ -588,32 +573,34 @@ pub fn launch_executable_observed(
         .append(true)
         .open(&log)
         .map_err(|e| EarlyExit::failed(format!("umu log: {e}")))?;
-    let errors = output
-        .try_clone()
-        .map_err(|e| EarlyExit::failed(format!("umu log: {e}")))?;
-    let working_directory = Path::new(executable)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let mut command = hydra_core::process::command(&resolved.command);
-    crate::restore_startup_environment(&mut command);
-    command
-        .args(&resolved.args)
-        .envs(&env)
-        .current_dir(working_directory)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(output))
-        .stderr(Stdio::from(errors));
-    crate::detach(&mut command);
-    let mut child = command.spawn().map_err(|e| {
-        let message = format!("Failed to spawn umu-run ({}): {e}", resolved.command);
-        append(
-            &log,
-            &format!("[{}] {message}\n", hydra_core::library_actions::now_iso()),
-        );
-        EarlyExit::failed(message)
-    })?;
-    let pid = child.id();
+    let mut read_only = vec![umu];
+    read_only.extend(options.proton_path.clone());
+    let running = contained
+        .start(crate::contain::Run {
+            command: crate::args::LaunchCommand {
+                command: resolved.command.clone(),
+                args: resolved.args.clone(),
+                env,
+            },
+            working_dir: Path::new(executable)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+            prefix: options.wine_prefix.clone(),
+            read_only,
+            output: hydra_sandbox::launch::Output::File(output),
+        })
+        .map_err(|error| {
+            let message = error.to_string();
+            append(
+                &log,
+                &format!("[{}] {message}\n", hydra_core::library_actions::now_iso()),
+            );
+            EarlyExit {
+                refused: error.is_refusal(),
+                ..EarlyExit::failed(message)
+            }
+        })?;
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let setup = options
         .status_key
@@ -627,15 +614,11 @@ pub fn launch_executable_observed(
     };
 
     // An exit within the threshold is a failed launch.
-    let deadline = std::time::Instant::now() + Duration::from_millis(QUICK_EXIT_MS);
-    while std::time::Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            let (code, signal) = exit_parts(status);
+    if let Some(code) = running.wait_timeout(Duration::from_millis(QUICK_EXIT_MS)) {
+        {
             let monitor = monitor_from(&log, offset);
             let message = format!(
-                "umu-run exited early with code={} signal={}{}",
-                code.map_or("null".into(), |c| c.to_string()),
-                signal.as_deref().unwrap_or("null"),
+                "umu-run exited early with code={code}{}",
                 monitor
                     .failure_message()
                     .map(|m| format!(": {m}"))
@@ -647,31 +630,31 @@ pub fn launch_executable_observed(
             );
             finish_setup(setup);
             return Err(EarlyExit {
-                code,
+                code: Some(code),
+                refused: false,
                 failure_message: monitor.failure_message().map(str::to_string),
                 message,
             });
         }
-        std::thread::sleep(Duration::from_millis(50));
     }
 
     // Still running: watch for a late failure (setup that died after the
     // threshold) and reap the process when it ends.
     let log_for_exit = log.clone();
     let status_key = options.status_key.clone();
+    let observed = running.clone();
     std::thread::Builder::new()
         .name("umu-run".into())
         .spawn(move || {
-            let Ok(status) = child.wait() else { return };
+            let code = Some(observed.wait());
             finish_setup(setup);
-            let (code, signal) = exit_parts(status);
             let monitor = monitor_from(&log_for_exit, offset);
             let detected = status_key
                 .as_deref()
                 .is_some_and(crate::launcher_status::game_detected);
             match setup_failure_message(
                 code,
-                signal.as_deref(),
+                None,
                 monitor.failure_message(),
                 monitor.has_fatal_error(),
                 detected,
@@ -703,7 +686,7 @@ pub fn launch_executable_observed(
             }
         })
         .ok();
-    Ok(pid)
+    Ok(running)
 }
 
 // ---- Installed Proton versions --------------------------------------------
@@ -934,15 +917,14 @@ pub fn evaluate_prefix_preparation(
 /// GAMEID=umu-<id>, PROTONPATH), run from the home folder with its output
 /// in the game's umu log; `status_key`'s launcher window gets the setup
 /// progress. Ok once the prefix is a valid Wine prefix.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn prepare_prefix(
+    contained: &crate::contain::Contained,
     prefix: &Path,
     proton_path: Option<&Path>,
     game_id: Option<&str>,
     status_key: Option<&str>,
 ) -> Result<(), String> {
-    use std::process::Stdio;
-
     let logs = logs_dir().ok_or_else(|| "no user data folder".to_string())?;
     let log = log_path(&logs, game_id);
     let umu = binary();
@@ -951,15 +933,18 @@ pub fn prepare_prefix(
         Some(python) => (python, vec![umu_text, "createprefix".to_string()]),
         None => (umu_text, vec!["createprefix".to_string()]),
     };
-    let mut env: Vec<(String, String)> = vec![
+    let mut env = std::collections::BTreeMap::<String, String>::from([
         ("PROTON_LOG".into(), "1".into()),
         ("WINEPREFIX".into(), prefix.to_string_lossy().into()),
-    ];
+    ]);
     if let Some(id) = game_id {
-        env.push(("GAMEID".into(), format!("umu-{id}")));
+        env.insert("GAMEID".into(), format!("umu-{id}"));
     }
     if let Some(proton) = proton_path {
-        env.push(("PROTONPATH".into(), proton.to_string_lossy().into()));
+        env.insert("PROTONPATH".into(), proton.to_string_lossy().into());
+    }
+    if contained.sandboxed() {
+        env.insert("UMU_NO_RUNTIME".into(), "1".into());
     }
     let _ = std::fs::create_dir_all(&logs);
     if let Some(parent) = prefix.parent() {
@@ -984,38 +969,36 @@ pub fn prepare_prefix(
         .append(true)
         .open(&log)
         .map_err(|e| format!("umu log: {e}"))?;
-    let errors = output.try_clone().map_err(|e| format!("umu log: {e}"))?;
-    let mut child = hydra_core::process::command(&command)
-        .args(&args)
-        .envs(env)
-        .current_dir(crate::wine::home())
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(output))
-        .stderr(Stdio::from(errors))
-        .spawn()
-        .map_err(|e| {
-            log::error!(
-                "Failed to start umu-run prefix preparation: {e} (log {})",
-                log.display()
-            );
-            e.to_string()
+    let mut read_only = vec![umu];
+    read_only.extend(proton_path.map(Path::to_path_buf));
+    let mut contained = contained.clone();
+    contained.game_dir = prefix.to_path_buf();
+    let running = contained
+        .start(crate::contain::Run {
+            command: crate::args::LaunchCommand { command, args, env },
+            working_dir: prefix.to_path_buf(),
+            prefix: Some(prefix.to_path_buf()),
+            read_only,
+            output: hydra_sandbox::launch::Output::File(output),
+        })
+        .map_err(|error| {
+            log::error!("Failed to start umu-run prefix preparation: {error}");
+            error.to_string()
         })?;
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let setup =
         status_key.and_then(|key| watch_setup(log.clone(), offset, key.to_string(), stop.clone()));
-    let status = child.wait();
+    let code = Some(running.wait());
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(setup) = setup {
         let _ = setup.join();
     }
-    let status = status.map_err(|e| e.to_string())?;
-    let (code, signal) = exit_parts(status);
     let prefix_valid = crate::wine::validate_prefix(prefix);
-    match evaluate_prefix_preparation(code, signal.as_deref(), prefix_valid) {
+    match evaluate_prefix_preparation(code, None, prefix_valid) {
         Ok(accepted_non_zero) => {
             if accepted_non_zero {
                 log::warn!(
-                    "umu-run returned a non-zero exit after preparing a valid prefix (code {code:?}, signal {signal:?}, log {})",
+                    "umu-run returned a non-zero exit after preparing a valid prefix (code {code:?}, log {})",
                     log.display()
                 );
             }
@@ -1034,16 +1017,6 @@ pub fn prepare_prefix(
             Err(message)
         }
     }
-}
-
-#[cfg(not(unix))]
-pub fn prepare_prefix(
-    _prefix: &Path,
-    _proton_path: Option<&Path>,
-    _game_id: Option<&str>,
-    _status_key: Option<&str>,
-) -> Result<(), String> {
-    Err("umu-run runs on Linux only".into())
 }
 
 /// The repository root in debug builds (the sidecars' dev location);
