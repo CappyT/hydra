@@ -53,10 +53,26 @@ cargo build -p hydra-gpui             # target/debug/hydra
 `build-ffmpeg-linux.sh` builds FFmpeg 8.0.1 from its checksum-pinned source
 into an empty prefix of its own; running it again does nothing until the
 version or flags change. `libpipewire-0.3-dev` is for capturing Wayland
-windows (`hydra-capture`'s `pipewire` feature). The libtorrent bridge is
-prebuilt; `hydra-torrent`'s build script copies it next to the binary, so
-ship it in the same folder as `hydra`. In WSL, build in a WSL folder, not
+windows (`hydra-capture`'s `pipewire` feature). `hydra-torrent`'s build script copies
+the libtorrent bridge next to the binary, so ship it in the same folder as
+`hydra`. In WSL, build in a WSL folder, not
 under `/mnt/c`.
+
+### Build container
+
+`tools/dev/run.sh <command>` runs a command in a container with all of the
+packages above. Build the libtorrent bridge once in each checkout, then link:
+
+```sh
+tools/dev/run.sh tools/package/build-torrent-bridge.sh
+tools/dev/run.sh cargo build -p hydra-gpui
+```
+
+The script compiles the bridge at the vcpkg baseline that
+`crates/hydra-torrent/bridge/vcpkg.json` pins. It does nothing while its inputs
+are unchanged. The first build takes long. The compiled vcpkg packages stay in
+the podman volume `hydra5-native-cache`, so another checkout builds only the
+bridge itself. `cargo check` and clippy do not need the bridge.
 
 ### Sidecars
 
@@ -66,7 +82,8 @@ executable.
 | Sidecar | Where | How to get it |
 |---|---|---|
 | 7-Zip (`7z.exe`/`7z.dll`, `7zzs`, `7zz`) and umu-run | `binaries/` | committed. `7z.exe` and `7z.dll` are the official 7-Zip x64 build (26.06), unchanged, so they are files Windows already knows; a rebuilt or modified copy is new to Smart App Control and may be blocked. Replace them only with another official build |
-| The libtorrent bridge | `crates/hydra-torrent/bridge/prebuilt/` | committed; `bridge/prebuilt.ps1 update` rebuilds it (the "Torrent bridge prebuilts" workflow does on every platform) |
+| The libtorrent bridge (Linux) | `crates/hydra-torrent/bridge/build/x64-linux/` | `tools/package/build-torrent-bridge.sh`, see "Build container" below |
+| The libtorrent bridge (Windows) | `crates/hydra-torrent/bridge/prebuilt/` | committed by upstream |
 | Legendary (Epic) | `legendary/<win32\|linux>/x64/` | `python tools/package/prepare-legendary.py [--platform win32\|linux]` (downloads the pinned release, and on Linux its private Python and glibc, and checks their hashes; `package-windows.ps1` and `package-linux.sh` run it; the Linux bundle needs a Linux host for its symlinks), or point `HYDRA_LEGENDARY_DIR` at one |
 | The Epic prerequisite runner (Linux) | `binaries/epic-prerequisite-runner/x64/` | `tools/package/build-epic-prerequisite-runner.sh` (rustup's `x86_64-pc-windows-gnu` target and mingw) |
 
@@ -132,51 +149,32 @@ Optional environment:
 | `HYDRA_CLOUD_SAVE_MOCK=<state>` | Sample cloud save data, no network (see `src/cloud_save/ui.rs`). |
 | `HYDRA_DEV_*` | Screens and states opened for checks (each is read where it applies; search `crates/` for the name). |
 | `HYDRA_ANALYTICS_DEBUG=1` | Prints every analytics event instead of sending it, in any build. Nothing is stored. |
-| `HYDRA_UPDATE_RELEASES_FEED` | The release feed the updater reads (default: the API's `/neo/releases`); `off` turns it off. With `HYDRA_UPDATE_PUBLIC_KEY` and `HYDRA_UPDATE_INSTALL_DIR` (a fixture folder) it drives the whole update against a local feed. |
 
 ## Releasing
 
-The **Release** workflow (`.github/workflows/release.yml`, run by hand)
-ships the version in `VERSION`: bump it in
-a pull request first. It builds the shipping packages, uploads them to the
-builds bucket under `neo/releases/<version>/`, signs the manifest
-(`tools/release/manifest.py`) and creates the GitHub release `v<version>`
-with the manifest and a copy of the packages.
-Inputs: the channel (`stable`, or `beta` for a prerelease version, which
-only "Get updates early" receives), the rollout schedule (percentages, one
-step per interval; the default `100` ships to everyone at once), whether early access gets it at once, and an optional
-minimum version.
+A push to `release/<version>` runs `.github/workflows/release.yml`. The version
+must be the one in `VERSION`. The workflow compiles the libtorrent bridge,
+downloads the pinned binaries, builds the AppImage, signs `latest-linux.yml` and
+creates a draft marked as pre-release. The owner publishes the draft. The
+updater reads GitHub's latest full release, so it offers a version only after
+the pre-release mark is removed.
 
-**Code signing:** the Release workflow's `sign-windows` job code-signs the
-Windows zip, stable and beta, with the HYDRA SOFTWARE LTDA certificate
-(SSL.com eSigner). Smart App Control blocks unsigned programs and DLLs that
-Windows doesn't already know, so `tools/package/sign-windows.ps1` signs
-every one in the package except files signed by their maker (Microsoft,
-the Python Software Foundation) and the unchanged public files in
-`tools/package/public-binaries.json` (7-Zip, and Legendary's folder). Each
-signing counts against the plan (240 a year), so signed copies are kept in
-the builds bucket under `neo/signing-cache/`, named by the hash of the
-unsigned file: a file that didn't change since an earlier release reuses
-its copy, and most releases sign `Hydra Neo.exe` only. The job stops before
-signing more than 20 files. The eSigner secrets (`ES_*`) live in the
-`release` environment; without them the zip ships unsigned, with a
-warning. The environment takes runs from `main` only and asks for no
-approval. Per-commit packages stay unsigned.
+**Keys.** `tools/release/new-keys.sh <file>` makes an Ed25519 key pair.
 
-**AUR:** after a stable release, the Release workflow moves the AUR package
-`hydra-launcher-bin` to it (`.github/workflows/aur.yml`, from
-`packaging/aur/PKGBUILD`), in the `release` environment too. To retry, or
-to ship a PKGBUILD change for the same version, run **AUR package** by hand
-with the version: `pkgrel` goes up when only the PKGBUILD changed.
+1. Make a main and a spare pair. Keep the private spare key offline.
+2. Put the public keys in `.env` as `HYDRA_UPDATE_PUBLIC_KEY` and
+   `HYDRA_UPDATE_SPARE_PUBLIC_KEY`. A build without a key never updates.
+3. Create the GitHub environment `release`, limit it to the branches
+   `release/**`, and store the PEM text of the private main key in it as the
+   secret `HYDRA_UPDATE_PRIVATE_KEY`.
 
-**Release control** (`release-control.yml`) halts, resumes or reschedules
-a release's rollout, and pulls or unpulls a version, without a new build.
-The apps see a change within about five minutes.
+To replace the main key, put a new main public key in `.env`, keep the spare
+key there, and store the private spare key as the secret. Older launchers trust
+only the old pair, so sign with the spare key until none of them is in use. Then
+store the new main key as the secret and replace the spare pair.
 
 An install keeps its old files until the new build ran for a minute or quit
-cleanly; a build that fails to start three times is rolled back. Outcomes go
-to the API's `hydra_api.neo_update_outcomes` metric unless the user turned
-update reports off.
+cleanly; a build that fails to start three times is rolled back.
 
 ## Validating work
 
