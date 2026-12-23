@@ -1,0 +1,24 @@
+# Build environment of the fork: the packages of .github/actions/linux-deps on
+# the same base, so a local build and a CI build link the same libraries.
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git build-essential pkg-config clang libclang-dev \
+    cmake ninja-build nasm xz-utils patchelf libdav1d-dev zlib1g-dev \
+    libasound2-dev libfontconfig1-dev libfreetype-dev libzstd-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+    libwayland-dev libvulkan-dev libegl-dev \
+    libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libdbus-1-dev \
+    libssl-dev libpipewire-0.3-dev libudev-dev libva-dev libvdpau-dev \
+    python3 file lld \
+ && rm -rf /var/lib/apt/lists/*
+COPY tools/package/build-ffmpeg-linux.sh /tmp/build-ffmpeg-linux.sh
+RUN HYDRA_FFMPEG_PREFIX=/opt/hydra-ffmpeg bash /tmp/build-ffmpeg-linux.sh
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal \
+      --default-toolchain 1.100.1 -c clippy -c rustfmt \
+ && chmod -R a+rwX /opt/cargo /opt/rustup
+ENV HYDRA_FFMPEG_PREFIX=/opt/hydra-ffmpeg \
+    PKG_CONFIG_PATH=/opt/hydra-ffmpeg/lib/pkgconfig \
+    LD_LIBRARY_PATH=/opt/hydra-ffmpeg/lib
+WORKDIR /src
