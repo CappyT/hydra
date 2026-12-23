@@ -916,6 +916,10 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
             continue;
         }
         if kind.is_dir() {
+            // the copy must not go through a link that the port left
+            if target.is_symlink() {
+                fs::remove_file(&target)?;
+            }
             copy_dir(&entry.path(), &target)?;
         } else {
             // the old file goes first, so a link left there by an
@@ -1014,6 +1018,8 @@ fn extract_release(
             .ok_or_else(|| InstallError("no_executable".into()))?;
         fs::create_dir_all(install).map_err(|e| failed(e.to_string()))?;
         copy_dir(&root, install).map_err(|e| failed(e.to_string()))?;
+        // a link that was harmless in the staging folder can lead elsewhere here
+        hydra_sandbox::links::sanitize(install).map_err(|e| failed(e.to_string()))?;
         Ok(install.join(executable.strip_prefix(&root).unwrap_or(&executable)))
     })();
     let _ = fs::remove_dir_all(&staging);
@@ -3314,6 +3320,23 @@ mod planted {
             copy_rom(&port, dir.join(rom).to_str().unwrap(), &target, None).unwrap();
             assert_eq!(fs::read_to_string(&target).unwrap(), "rom");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The port left `d/e -> ..`, a link inside its folder. An update brings
+    /// `d/e/L`, a link inside the release: one level up it would leave the folder.
+    #[test]
+    fn an_update_does_not_go_through_a_planted_link() {
+        let Some(dir) = bench("update") else { return };
+        let (new, port) = (dir.join("new"), dir.join("games/port"));
+        for folder in [new.join("d/e"), new.join("autostart"), port.join("d")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        symlink("../../autostart", new.join("d/e/L")).unwrap();
+        symlink("..", port.join("d/e")).unwrap();
+        copy_dir(&new, &port).unwrap();
+        assert!(!port.join("d/e").is_symlink() && port.join("d/e/L").is_symlink());
+        assert!(!port.join("L").is_symlink(), "copied through the link");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

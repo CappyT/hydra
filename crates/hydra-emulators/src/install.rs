@@ -667,15 +667,22 @@ fn system_of(binary: &str) -> Option<&'static str> {
         .find(|s| known::known_binary(s).is_some_and(|b| b.binary == binary))
 }
 
-/// `<downloads>/<emulator display name>`.
+/// The folder with the emulators that Hydra installs. On Linux it is not the
+/// downloads folder, which a game or a torrent can write.
+pub(crate) fn emulators_directory(downloads: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = downloads;
+        Some(hydra_db::paths::native_user_data()?.join("emulators"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Some(downloads.to_path_buf())
+}
+
+/// `<emulators_directory>/<emulator display name>`.
 pub fn install_directory(downloads: &Path, binary: &str) -> Option<PathBuf> {
     let system = system_of(binary)?;
-    #[cfg(target_os = "linux")]
-    let downloads = {
-        let _ = downloads;
-        hydra_db::paths::native_user_data()?.join("emulators")
-    };
-    Some(downloads.join(known::known_binary(system)?.display_name))
+    Some(emulators_directory(downloads)?.join(known::known_binary(system)?.display_name))
 }
 
 /// Spawned detached (Hydra doesn't wait for it), else opened through the

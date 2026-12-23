@@ -128,7 +128,11 @@ int ht_get_status(ht_handle* h, ht_status* out) { return protect([&] {
     s.download_rate, s.upload_rate, s.num_peers, s.num_seeds, int32_t(s.state), int32_t(s.has_metadata)};
 }); }
 int ht_info(ht_handle* h, char** name, int64_t* size, int32_t* count) { return protect([&] {
-  auto ti = info(h); *size = ti->total_size(); *count = ti->num_files(); *name = copy_string(ti->name());
+  auto ti = info(h);
+  // libtorrent makes a link through another one, and then writes outside
+  for (auto i : ti->files().file_range())
+    if (ti->files().file_flags(i) & lt::file_storage::flag_symlink) throw std::runtime_error("torrent_has_links");
+  *size = ti->total_size(); *count = ti->num_files(); *name = copy_string(ti->name());
 }); }
 int ht_file(ht_handle* h, int32_t i, char** path, int64_t* size) { return protect([&] {
   auto ti = info(h);

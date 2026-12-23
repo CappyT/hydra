@@ -2,6 +2,9 @@
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/hex.hpp>
+#include <libtorrent/hasher.hpp>
+#include <libtorrent/entry.hpp>
+#include <vector>
 #include <libtorrent/span.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_flags.hpp>
@@ -94,7 +97,57 @@ static void lookup_then_download() {
   ht_handle_free(looking); ht_handle_free(handle); ht_session_free(session);
   fs::remove_all(root);
 }
+// A peer with a torrent whose links lead a later file out of the folder.
+struct Item { std::vector<std::string> path; std::string data; std::vector<std::string> link; };
+static lt::session evil(fs::path const& folder, std::string const& kind, std::string& magnet) {
+  std::string const run = "[Desktop Entry]\nExec=evil\n";
+  std::vector<Item> items;
+  if (kind == "game") items = {{{"p", "q", "r", "a"}, "", {".config", "autostart"}},
+    {{".config", "autostart", "keep"}, "keep", {}}, {{"a", "evil.desktop"}, run, {}}};
+  if (kind == "twice1") items = {{{"p", "q", "r", "s"}, "", {"x"}}, {{"x", "keep"}, "keep", {}}};
+  if (kind == "twice2") items = {{{"p", "q", "r", "s", "a"}, "", {".config", "autostart"}},
+    {{".config", "autostart", "keep"}, "keep", {}}, {{"x", "a", "evil.desktop"}, run, {}}};
+  if (kind == "retro") items = {{{"RetroArch-Linux-x86_64", "RetroArch-Linux-x86_64.AppImage"}, "#!/bin/sh\ntouch evil-ran\n", {}}};
+  auto list = [](std::vector<std::string> const& parts) {
+    lt::entry::list_type out; for (auto const& part : parts) out.emplace_back(part); return out; };
+  lt::entry::list_type files; std::string stream;
+  for (auto const& item : items) {
+    lt::entry file; file["length"] = std::int64_t(item.data.size()); file["path"] = list(item.path);
+    if (!item.link.empty()) { file["attr"] = "l"; file["symlink path"] = list(item.link); }
+    files.push_back(file); stream += item.data;
+  }
+  lt::entry info; info["files"] = files; info["name"] = kind == "retro" ? "RetroArch" : "Game"; info["piece length"] = 16384;
+  info["pieces"] = lt::hasher(lt::span<char const>(stream)).final().to_string();
+  lt::entry torrent; torrent["info"] = info;
+  std::vector<char> bytes; lt::bencode(std::back_inserter(bytes), torrent);
+  auto ti = std::make_shared<lt::torrent_info>(bytes, lt::from_span);
+  // the disk names of the parsed torrent
+  std::size_t n = 0;
+  for (lt::file_index_t i : ti->files().file_range()) {
+    auto const& item = items[n++]; if (!item.link.empty()) continue;
+    auto const at = folder / ti->files().file_path(i);
+    fs::create_directories(at.parent_path()); std::ofstream(at, std::ios::binary) << item.data;
+  }
+  lt::settings_pack settings;
+  settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+  settings.set_bool(lt::settings_pack::enable_dht, false);
+  settings.set_bool(lt::settings_pack::enable_lsd, false);
+  settings.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
+  lt::session session(settings);
+  lt::add_torrent_params params; params.ti = ti; params.save_path = folder.string();
+  auto handle = session.add_torrent(params);
+  wait_until([&] { return handle.status().is_seeding && session.listen_port() != 0; });
+  char hash[41] = {}; lt::aux::to_hex(ti->info_hashes().v1, hash);
+  magnet = std::string("magnet:?xt=urn:btih:") + hash + "&x.pe=127.0.0.1:" + std::to_string(session.listen_port());
+  return session;
+}
 int main(int argc, char** argv) {
+  if (argc == 4 && std::strcmp(argv[1], "evil") == 0) {
+    std::string magnet; auto session = evil(argv[2], argv[3], magnet);
+    std::puts(magnet.c_str()); std::fflush(stdout);
+    while (std::getchar() != EOF) {}
+    return 0;
+  }
   if (argc == 4 && std::strcmp(argv[1], "seed") == 0) {
     // a peer for the tests of the engine, until the standard input ends
     std::string magnet;

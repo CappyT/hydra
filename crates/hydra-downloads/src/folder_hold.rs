@@ -30,6 +30,11 @@ pub fn enter(base: &Path, name: &Path) -> Result<Hold, String> {
     };
     let top = base.join(first);
     let hold = reach(base, Path::new(first))?;
+    // The content comes from a server or a peer, so it is as little trusted as
+    // the folder of a game: no emulator starts from there.
+    let state = hydra_sandbox::grants::own_state().ok_or("The data folder is not known")?;
+    hydra_sandbox::grants::remember(&state, std::slice::from_ref(&top))
+        .map_err(|error| error.to_string())?;
     remove_part_links(base)?;
     match top.symlink_metadata() {
         Ok(found) if found.is_dir() => {

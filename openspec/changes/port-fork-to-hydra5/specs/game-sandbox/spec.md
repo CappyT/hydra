@@ -85,7 +85,7 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 - **THEN** the program never sees the folder of the user
 
 #### Scenario: Program beside other downloads
-- **WHEN** the executable is directly in a folder that holds the download or the folder of another game
+- **WHEN** the executable is directly in or above a folder that holds the download of another game, or a game that runs without the sandbox
 - **THEN** the start is refused with a message that asks for a folder of its own
 
 #### Scenario: Port in a folder that a game wrote
@@ -95,6 +95,18 @@ The launcher SHALL refuse a writable bind that, after symlink resolution, is the
 #### Scenario: Folder swapped while the launcher works
 - **WHEN** a running game exchanges a folder with a link while the launcher starts a download, an extraction or an install there
 - **THEN** the launcher refuses the work or works in the real folder of the game
+
+#### Scenario: Launcher of a game above its program
+- **WHEN** a launcher in the top folder and the program below it are two entries of the library, both with the sandbox
+- **THEN** both start
+
+#### Scenario: Emulator in a folder that a download wrote
+- **WHEN** a download or a game could write the file of an emulator
+- **THEN** the launcher does not start this emulator
+
+#### Scenario: Torrent with links
+- **WHEN** the metadata of a torrent has a symbolic link
+- **THEN** the download is refused before a file is written
 
 #### Scenario: Link left by a game that ended
 - **WHEN** a game replaced its prefix with a link to a folder of the user, and its installer, a prefix tool or another game starts with that path

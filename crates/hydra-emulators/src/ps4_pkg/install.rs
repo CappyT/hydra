@@ -410,6 +410,11 @@ fn install_update(
         .map(|d| d.as_millis())
         .unwrap_or_default();
     let backup = staging_beside(game_directory, &format!("hydra-update-backup-{stamp}"));
+    // new, so that no old file moves through a link that a game left
+    if let Err(error) = std::fs::create_dir(&backup) {
+        remove_all(&staging);
+        return Err(error.into());
+    }
     let mut moved = Moved::default();
     let result = (|| {
         run_workers(pkg_path, &staging, on_progress, cancel)?;
@@ -745,5 +750,53 @@ mod planted {
         );
         let profile = std::fs::read_to_string(user.join(".profile")).unwrap();
         assert_eq!(profile, "of the user", "the PKG wrote a file of the user");
+    }
+
+    /// The backup folder of an update has a name that a game can guess.
+    #[test]
+    fn a_planted_backup_folder_gets_no_file() {
+        let Some(state) = std::env::var_os("HYDRA_USER_DATA") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("hydra-planted-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (game, user, keys) = (dir.join("games/a"), dir.join("home"), dir.join("keys"));
+        let ps4 = game.join("CUSA00001");
+        for folder in [&ps4.join("sce_sys"), &user, &keys] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let key = serde_json::json!({ "modulus": "f".repeat(514), "privateExponent": "1" });
+        let both = serde_json::json!({ "pkgDerivedKey3": key, "fake": key });
+        std::fs::write(keys.join("ps4-pkg-keys.json"), both.to_string()).unwrap();
+        super::super::keys::configure(keys, None);
+        // the file name comes from the PKG, so it can be .bashrc too
+        std::fs::write(user.join("eboot.bin"), "of the user").unwrap();
+        std::fs::write(ps4.join("eboot.bin"), "code of the game").unwrap();
+        let mut pkg = synthetic_pkg(b"new");
+        let at = pkg.windows(3).position(|w| w == b"gd\0").unwrap();
+        pkg[at + 1] = b'p';
+        std::fs::write(game.join("update.pkg"), pkg).unwrap();
+        hydra_sandbox::grants::remember(state.as_ref(), std::slice::from_ref(&game)).unwrap();
+        let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+        let begin = now();
+        let planted = |ms| game.join(format!(".CUSA00001.hydra-update-backup-{ms}"));
+        for ms in begin..begin + 20_000 {
+            symlink(&user, planted(ms)).unwrap();
+        }
+        let result = install(InstallOptions {
+            pkg_path: &game.join("update.pkg"),
+            game_directory: Some(&ps4),
+            on_progress: &|_| {},
+            cancel: &Cancel::new(),
+            delete_pkg: false,
+        });
+        let text = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        // later than the last link the update goes on, into a new folder
+        assert!(result.is_err() || now() > begin + 20_000);
+        assert_eq!(text(user.join("eboot.bin")), "of the user");
+        if result.is_err() {
+            assert_eq!(text(ps4.join("eboot.bin")), "code of the game");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

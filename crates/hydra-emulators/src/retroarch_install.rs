@@ -205,7 +205,8 @@ pub fn swap_directory<T>(
     }
 }
 
-/// The archive from the buildbot, extracted next to `<downloads>/RetroArch`
+/// The archive from the buildbot, extracted next to `RetroArch` in the
+/// folder of the emulators
 /// and swapped in; the executable is saved as RetroArch's. Ok(the executable)
 /// or Err("option_not_installable", "executable_not_found" or
 /// "install_failed").
@@ -230,7 +231,8 @@ pub fn install(
         .unwrap_or("RetroArch.7z")
         .to_string();
     let archive = temp.join(file_name);
-    let extract_dir = downloads.join("RetroArch");
+    let folder = crate::install::emulators_directory(downloads).ok_or("install_failed")?;
+    let extract_dir = folder.join("RetroArch");
     let staging = PathBuf::from(format!("{}-staging", extract_dir.display()));
     let result = (|| -> Result<PathBuf, &'static str> {
         on_progress(InstallProgress {

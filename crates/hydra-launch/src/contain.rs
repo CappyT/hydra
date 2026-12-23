@@ -88,7 +88,7 @@ pub struct Contained {
     use_gamescope: Option<bool>,
     /// The folders of all games.
     library: Vec<PathBuf>,
-    /// The program is directly in a folder that holds other downloads.
+    /// [`hydra_core::game_folders::holds_other_downloads`]
     shared: bool,
 }
 
@@ -196,7 +196,7 @@ impl Contained {
         }
         if self.shared && self.sandboxed() {
             return Err(SandboxError::Refused(format!(
-                "{} holds other games or downloads, and a game gets its whole folder. \
+                "{} holds other downloads or a game without the sandbox, and a game gets its whole folder. \
                  Move this program to a folder of its own.",
                 self.game_dir.display()
             )));

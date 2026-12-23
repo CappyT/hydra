@@ -244,8 +244,8 @@ pub fn host_tool(tool: Tool) -> std::io::Result<Trusted> {
 
 /// An emulator, or a wrapper such as `gamemoderun` in front of it. Emulators are
 /// the exemption of the sandbox, because their origin is known: Hydra installed
-/// it, a system folder has it, or the user chose the file. A file in a game
-/// folder of the launcher is refused.
+/// it, a system folder has it, or the user chose the file. A file that a
+/// game or a download could write is refused.
 #[cfg(target_os = "linux")]
 pub fn emulator(program: impl AsRef<OsStr>) -> std::io::Result<Trusted> {
     let program = Path::new(program.as_ref());
@@ -275,6 +275,11 @@ pub fn emulator(program: impl AsRef<OsStr>) -> std::io::Result<Trusted> {
                 return refuse("an emulator cannot be in a folder of games or downloads");
             }
         }
+    }
+    // what a game or a download could write, in any folder that the user chose
+    let granted = hydra_sandbox::grants::granted()?;
+    if granted.iter().any(|folder| real.starts_with(folder)) {
+        return refuse("a game or a download can have changed this emulator");
     }
     Ok(Trusted::new(program.as_os_str()))
 }

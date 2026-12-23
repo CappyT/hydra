@@ -184,3 +184,84 @@ fn a_planted_part_file_gets_no_data() {
     peer.wait().unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// Runs one torrent of the peer to its end. Returns the error of the engine.
+fn run_torrent(engine: &Torrent, kind: &str, work: &Path, out: &Path) -> Option<String> {
+    let mut peer = Command::new(std::env::var_os("HYDRA_TORRENT_PEER").unwrap())
+        .args(["evil".as_ref(), work.as_os_str(), kind.as_ref()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut magnet = String::new();
+    let mut lines = std::io::BufReader::new(peer.stdout.take().unwrap());
+    lines.read_line(&mut magnet).unwrap();
+    let action = |name: &str| {
+        let params = json!({
+            "action": name, "game_id": kind, "url": magnet.trim(), "save_path": out,
+            "file_indices": Value::Null, "metadata_timeout_ms": 30_000, "trackers": null,
+        });
+        engine.request("action", params)
+    };
+    action("start").unwrap();
+    let mut last = Value::Null;
+    wait_until("the end of the torrent", || {
+        last = engine.request("status", Value::Null).unwrap();
+        last.get("error").is_some() || last["progress"] == 1.0
+    });
+    let _ = action("cancel");
+    drop(peer.stdin.take());
+    peer.wait().unwrap();
+    last["error"].as_str().map(str::to_string)
+}
+
+/// A link of the torrent, made through a link that stays in the folder, leads a
+/// later file outside. The first link is from a game, or from an older torrent.
+#[test]
+fn a_torrent_with_links_writes_nothing_outside() {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var_os("HYDRA_TORRENT_PEER").is_none() {
+        eprintln!("skipped: HYDRA_TORRENT_PEER is not set");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("hydra-links-live-{}", std::process::id()));
+    set_folder_guard(|base, name| Ok(Box::new(hydra_downloads::folder_hold::enter(base, name)?)));
+    let engine = Torrent::start(0).unwrap();
+    for kinds in [&["game"][..], &["twice1", "twice2"]] {
+        let home = root.join(kinds[0]);
+        let out = home.join("Games/dl");
+        std::fs::create_dir_all(out.join("Game")).unwrap();
+        std::fs::create_dir_all(home.join(".config/autostart")).unwrap();
+        if kinds[0] == "game" {
+            for name in ["p", "q", "r"] {
+                std::os::unix::fs::symlink(".", out.join("Game").join(name)).unwrap();
+            }
+        }
+        for kind in kinds {
+            let error = run_torrent(&engine, kind, &root.join("peer").join(kind), &out);
+            let refused = error
+                .as_deref()
+                .is_some_and(|error| error.contains("has links"));
+            assert!(refused, "{kind}: {error:?}");
+        }
+        let autostart = home.join(".config/autostart");
+        assert_eq!(std::fs::read_dir(autostart).unwrap().count(), 0);
+    }
+    // a torrent with the name of an emulator in the downloads folder
+    let out = root.join("dl");
+    let app = out.join("RetroArch/RetroArch-Linux-x86_64/RetroArch-Linux-x86_64.AppImage");
+    std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+    std::fs::write(&app, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(hydra_core::process::emulator(&app).is_ok());
+    let error = run_torrent(&engine, "retro", &root.join("peer/retro"), &out);
+    assert_eq!(error, None);
+    assert!(std::fs::read_to_string(&app).unwrap().contains("evil"));
+    let refused = hydra_core::process::emulator(&app).err().unwrap();
+    assert!(
+        refused.to_string().contains("changed this emulator"),
+        "{refused}"
+    );
+    engine.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+}

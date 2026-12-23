@@ -14,5 +14,6 @@ reqwest.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+hydra-core = { path = "../hydra-core" }
 hydra-downloads = { path = "../hydra-downloads" }
 hydra-sandbox = { path = "../hydra-sandbox" }
