@@ -435,7 +435,11 @@ pub fn restore(db: &Db, key: &str, artifact: &Artifact) -> Outcome<()> {
 }
 
 fn own_storage(db: &Db) -> Outcome<Box<dyn Storage>> {
-    Ok(storage(&preferences(db), &data_dir()?.join("Backups")))
+    storage_of(&preferences(db))
+}
+
+fn storage_of(preferences: &Value) -> Outcome<Box<dyn Storage>> {
+    Ok(storage(preferences, &data_dir()?.join("Backups")))
 }
 
 /// Newest first.
@@ -463,14 +467,34 @@ pub fn change(db: &Db, artifact: &Artifact, change: Change) -> Outcome<()> {
     done.map_err(|error| error.to_string())
 }
 
-/// Checks the storage of the settings and describes it.
-pub fn test_storage(db: &Db) -> Outcome<String> {
-    own_storage(db)?.test().map_err(|error| error.to_string())
+/// Checks the storage that `preferences` describe, also before they are stored.
+pub fn test_storage(preferences: &Map<String, Value>) -> Outcome<String> {
+    let storage = storage_of(&Value::Object(preferences.clone()))?;
+    storage.test().map_err(|error| error.to_string())
+}
+
+/// A restore writes into the save folder of a classic, so the home of the user
+/// and the folders above it are not save folders.
+fn holds_home(folder: &Path, home: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    real(home).starts_with(real(folder))
+}
+
+/// The id of this installation in its backups, empty when it is not known.
+pub fn this_device() -> String {
+    let id = data_dir().map(|folder| device_id(&folder));
+    id.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 /// The save folder that the user chose, instead of the known ones.
 pub fn set_save_folder(key: &str, folder: Option<&str>) -> Outcome<()> {
     let id = game_id(key).ok_or("Invalid game")?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let (Some(folder), Some(home)) = (folder, home)
+        && holds_home(Path::new(folder), &home)
+    {
+        return Err(tr("fork.save_folder_too_broad"));
+    }
     let config = data_dir()?.join("ludusavi");
     std::fs::create_dir_all(&config).map_err(|error| error.to_string())?;
     hydra_local_save::set_custom_path(&config.join("config.yaml"), &id.object_id, folder)
@@ -480,4 +504,20 @@ pub fn set_save_folder(key: &str, folder: Option<&str>) -> Outcome<()> {
 pub fn save_folder(key: &str) -> Option<String> {
     let config = data_dir().ok()?.join("ludusavi/config.yaml");
     custom_path(&config, &game_id(key)?.object_id).ok()?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_folder_never_holds_the_home() {
+        let home = Path::new("/home/user");
+        for folder in ["/", "/home", "/home/user", "/home/user/"] {
+            assert!(holds_home(Path::new(folder), home), "{folder}");
+        }
+        for folder in ["/home/user/saves", "/home/user2", "/mnt/saves"] {
+            assert!(!holds_home(Path::new(folder), home), "{folder}");
+        }
+    }
 }

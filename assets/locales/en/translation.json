@@ -4161,6 +4161,22 @@
     "electron_runs": "The Electron version of Hydra is running on the same profile. Close it first.",
     "import_question": "Hydra found the profile of the Electron version in {{folder}}.\n\nHydra 5 takes over its library, settings, Wine prefixes, saves and backups. This cannot be undone: do not use the Electron version after this step.\n\nIf you refuse, Hydra closes and changes nothing.",
     "import_yes": "Take over",
-    "import_no": "Close"
+    "import_no": "Close",
+    "path_refused": "This folder cannot be shared with the game",
+    "restore_backup": "Restore",
+    "restore_backup_title": "Restore this backup?",
+    "restore_backup_description": "The backup replaces the current saves of this game on this device.",
+    "restore_failed": "Restore failed",
+    "delete_backup_title": "Delete this backup?",
+    "delete_backup_description": "The backup is deleted from the backup storage. This cannot be undone.",
+    "change_failed": "The change failed",
+    "restoring_backup": "Restoring backup...",
+    "backups_unavailable": "The backups cannot be listed",
+    "keep_invalid": "Enter a whole number of 1 or more",
+    "save_folder": "Save folder",
+    "save_folder_description": "Choose the save folder when the backup does not find the saves of this game.",
+    "save_folder_automatic": "Automatic",
+    "save_folder_automatic_set": "The save folder is found automatically",
+    "save_folder_too_broad": "This folder holds your home folder. Choose the save folder of the game."
   }
 }
