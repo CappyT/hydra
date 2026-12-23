@@ -292,7 +292,11 @@ pub fn register_protocol() {
         if !installed {
             return;
         }
-        let current = hydra_core::process::command("xdg-settings")
+        let settings = || hydra_core::process::host_tool(hydra_core::process::Tool::XdgSettings);
+        let (Ok(mut query), Ok(mut change)) = (settings(), settings()) else {
+            return;
+        };
+        let current = query
             .args(["get", "default-url-scheme-handler", PROTOCOL])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -302,7 +306,7 @@ pub fn register_protocol() {
         if current == DESKTOP_FILE {
             return;
         }
-        let status = hydra_core::process::command("xdg-settings")
+        let status = change
             .args(["set", "default-url-scheme-handler", PROTOCOL, DESKTOP_FILE])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

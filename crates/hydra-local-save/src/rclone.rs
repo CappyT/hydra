@@ -92,6 +92,7 @@ impl Rclone {
 
     /// Runs one command with paths as its arguments. The program is a tool of
     /// the host with the configuration of the user, so it keeps the environment.
+    #[allow(clippy::disallowed_methods, reason = "rclone from a system folder, with a list of arguments")]
     fn run(&self, command: &str, paths: &[&OsStr], limit: Duration) -> Result<Vec<u8>> {
         let program = self.program.as_ref().ok_or_else(|| {
             Error::refused(

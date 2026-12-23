@@ -357,9 +357,12 @@ pub fn monospace() -> &'static str {
     } else {
         static FAMILY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         FAMILY.get_or_init(|| {
-            hydra_core::process::command("fc-match")
-                .args(["-f", "%{family[0]}", "monospace"])
-                .output()
+            #[cfg(target_os = "linux")]
+            let found = hydra_core::process::host_tool(hydra_core::process::Tool::FontMatch)
+                .and_then(|mut tool| tool.args(["-f", "%{family[0]}", "monospace"]).output());
+            #[cfg(not(target_os = "linux"))]
+            let found = hydra_core::process::command("fc-match").output();
+            found
                 .ok()
                 .filter(|out| out.status.success())
                 .and_then(|out| String::from_utf8(out.stdout).ok())

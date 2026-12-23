@@ -26,6 +26,9 @@ fn cached() -> Vec<String> {
     app::storage_get("features")
         .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
         .unwrap_or_default()
+        .into_iter()
+        .filter(|name| hydra_core::fork::feature_allowed(name))
+        .collect()
 }
 
 /// Whether a flag is on (the cached flags until the request returns).

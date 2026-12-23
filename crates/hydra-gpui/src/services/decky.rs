@@ -93,6 +93,10 @@ fn dry_run() -> bool {
 
 /// The privilege prompt on Linux: kdesudo when installed, else pkexec.
 #[cfg(target_os = "linux")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "turned off by fork::DECKY_PLUGIN"
+)]
 fn run_privileged(command: &str) -> Result<(), String> {
     use std::process::Command;
     let output = if Path::new("/usr/bin/kdesudo").exists() {

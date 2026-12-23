@@ -63,7 +63,8 @@ fn analytics_config_url() -> String {
 pub fn available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AVAILABLE.get_or_init(|| {
-        debug() || !posthog_token().is_empty() && !analytics_config_url().is_empty()
+        hydra_core::fork::TELEMETRY
+            && (debug() || !posthog_token().is_empty() && !analytics_config_url().is_empty())
     })
 }
 
@@ -73,6 +74,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Once the database is open. Nothing starts here: [`started`] does that, after
 /// the first frame.
 pub fn init(user_data: &Path, enabled: bool, language: &str) {
+    if !hydra_core::fork::TELEMETRY {
+        return;
+    }
     let debug = debug();
     let off = hydra_core::test_mode::account_writes_blocked()
         || cfg!(debug_assertions)

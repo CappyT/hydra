@@ -220,6 +220,10 @@ fn run_command(command: &PowerCommand) -> Result<(), String> {
         return Ok(());
     }
 
+    #[cfg(target_os = "linux")]
+    let mut process = crate::process::host_tool(crate::process::Tool::Systemctl)
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "linux"))]
     let mut process = crate::process::command(&command.file);
     process.args(&command.args);
     #[cfg(windows)]

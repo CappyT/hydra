@@ -8,6 +8,11 @@
 //! - [`images`]: decode images off the UI thread (files or URLs), downscale
 //!   to display size, blur, grayscale.
 
+/// FFmpeg and dav1d parse remote data in C. In the launcher process a defect of
+/// theirs runs code outside every sandbox, so on Linux they get only the sounds
+/// that ship with the app. Video, clips, storyboards and AVIF are off.
+pub const NATIVE_DECODERS: bool = !cfg!(target_os = "linux");
+
 // AVIF stills (libavif's libyuv conversion)
 pub mod avif;
 // looping muted clips (a description's <video autoplay muted loop>)

@@ -13,6 +13,7 @@ hydra-db = { path = "../hydra-db" }
 hydra-safe-storage = { path = "../hydra-safe-storage" }
 hydra-launch = { path = "../hydra-launch" }
 hydra-sandbox = { path = "../hydra-sandbox" }
+libc = "0.2"
 # 7-Zip for core and recompilation archives
 hydra-archive = { path = "../hydra-archive" }
 # the automatic cloud save after an emulator session

@@ -381,6 +381,9 @@ pub fn session(cx: &App) -> Entity<Session> {
 /// The cached `userDetails` (localStorage), as [`patch_user_details`] keeps
 /// it.
 pub fn user_details() -> Option<Value> {
+    if hydra_core::fork::ACCOUNTLESS {
+        return None;
+    }
     storage_get("userDetails").and_then(|v| serde_json::from_str::<Value>(&v).ok())
 }
 

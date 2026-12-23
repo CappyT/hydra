@@ -13,8 +13,7 @@ publish = false
 gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 gpui_elements = { package = "gpui_ce_elements", version = "0.3.0" }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "avif-native", "ico", "bmp"] }
-# avif-native: Steam serves description images as AVIF; decoded with system dav1d (an FFmpeg dependency already).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "ico", "bmp"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "http2", "charset", "system-proxy", "rustls-no-provider", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1", features = ["derive"] }

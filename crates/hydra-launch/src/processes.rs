@@ -177,6 +177,7 @@ pub fn linux_processes(processes: &[ProcessInfo]) -> Vec<LinuxProcess> {
 /// that fails (a game running elevated, or as another user) it asks to
 /// close it elevated: `taskkill /PID` behind a UAC prompt, or `kill -9`
 /// through pkexec.
+#[allow(clippy::disallowed_methods, reason = "turned off by fork::ELEVATION")]
 pub fn kill(pid: u32) {
     if hydra_core::test_mode::block("process kill") {
         return;

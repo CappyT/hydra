@@ -182,7 +182,7 @@ fn confirm() {
 fn send_reports(enabled: bool) {
     let dir = updater_dir();
     let reports = hydra_update::health::take_reports(&dir);
-    if reports.is_empty() || !enabled {
+    if reports.is_empty() || !enabled || !hydra_core::fork::TELEMETRY {
         return;
     }
     let api = hydra_core::config::api_url();

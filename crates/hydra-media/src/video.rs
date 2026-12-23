@@ -1128,6 +1128,9 @@ fn demux_loop(
     quality: u32,
     auto_height: u32,
 ) -> Result<(), String> {
+    if !crate::NATIVE_DECODERS {
+        return Err("off: no isolated decoder".into());
+    }
     ff::init().map_err(|e| e.to_string())?;
     ff::log::set_level(ff::log::Level::Error);
 
@@ -1947,6 +1950,9 @@ fn storyboard_loop(
     requested: &AtomicI64,
     ready: &Mutex<Vec<(usize, image::RgbaImage)>>,
 ) -> Result<(), String> {
+    if !crate::NATIVE_DECODERS {
+        return Err("off: no isolated decoder".into());
+    }
     ff::init().map_err(|e| e.to_string())?;
     // the smallest rendition that still fills a 400px wide frame
     let master = fetch_playlist(url).and_then(|text| parse_master(url, &text));

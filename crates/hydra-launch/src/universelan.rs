@@ -890,6 +890,7 @@ pub fn deployed_server(executable: &Path) -> Option<PathBuf> {
         .map(|galaxy| galaxy.server())
 }
 
+#[allow(clippy::disallowed_methods, reason = "turned off by fork::UNIVERSELAN")]
 pub fn start_server(key: &str, executable: &Path) {
     if !cfg!(windows) {
         return;

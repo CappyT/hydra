@@ -919,6 +919,9 @@ pub struct User {
 }
 
 pub fn cached_user(db: &Db) -> Option<User> {
+    if hydra_core::fork::ACCOUNTLESS {
+        return None;
+    }
     let user: Value = serde_json::from_str(&local_storage(db, "userDetails")?).ok()?;
     let name = user.get("displayName")?.as_str()?.to_string();
     if name.is_empty() {

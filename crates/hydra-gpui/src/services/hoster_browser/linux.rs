@@ -167,6 +167,10 @@ struct Helper {
 }
 
 impl Helper {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "temporary, until hydra-webview: the command cannot start on Linux"
+    )]
     fn start(profile: &Path) -> io::Result<Self> {
         let mut child = Command::from(hydra_core::process::command(std::env::current_exe()?))
             .arg(ARG)

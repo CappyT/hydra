@@ -46,7 +46,7 @@ const BUILT_ERROR_CODES: &[&str] = &[
 #[allow(dead_code)]
 mod constants;
 
-#[allow(dead_code, unused_imports, clippy::all)]
+#[allow(dead_code, unused_imports)]
 pub mod cloud_save;
 
 pub mod actions;

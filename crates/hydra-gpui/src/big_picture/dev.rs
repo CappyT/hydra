@@ -970,10 +970,16 @@ fn shot(window: AnyWindowHandle, path: &str, cx: &mut gpui::AsyncApp) {
         eprintln!("bp script: shot {path}: not an X11 window");
         return;
     };
-    let status = std::process::Command::new("import")
-        .args(["-window", &format!("0x{xid:x}"), path])
-        .stdin(std::process::Stdio::null())
-        .status();
+    #[cfg(target_os = "linux")]
+    let status =
+        hydra_core::process::host_tool(hydra_core::process::Tool::Import).and_then(|mut tool| {
+            tool.args(["-window", &format!("0x{xid:x}"), path])
+                .stdin(std::process::Stdio::null())
+                .status()
+        });
+    #[cfg(not(target_os = "linux"))]
+    let status: std::io::Result<std::process::ExitStatus> =
+        Err(std::io::ErrorKind::Unsupported.into());
     match status {
         Ok(status) if status.success() => match image::image_dimensions(path) {
             Ok((w, h)) => eprintln!("bp script: wrote {path} ({w}x{h})"),

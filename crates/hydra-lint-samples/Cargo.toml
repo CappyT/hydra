@@ -1,0 +1,11 @@
+[package]
+name = "hydra-lint-samples"
+description = "One sample of each start that clippy.toml refuses. The build fails when the lint misses one."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+tokio = { workspace = true, features = ["process"] }

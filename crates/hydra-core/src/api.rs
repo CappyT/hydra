@@ -253,7 +253,11 @@ impl HydraApi {
     }
 
     /// Reads the stored `auth` session again (after sign-in wrote it).
+    /// Never in the fork: an imported profile can hold a session.
     pub fn reload_auth(&self) {
+        if crate::fork::ACCOUNTLESS {
+            return;
+        }
         let stored: Option<Value> = self.db.get(keys::AUTH);
         let field = |name: &str| stored.as_ref().and_then(|a| a.get(name)).cloned();
         let auth = UserAuth {
@@ -297,6 +301,9 @@ impl HydraApi {
 
     /// The auth window's redirect signed in: store the session.
     pub fn sign_in(&self, access_token: &str, refresh_token: &str, expires_in_seconds: f64) {
+        if crate::fork::ACCOUNTLESS {
+            return;
+        }
         let expiration = now_ms() + (expires_in_seconds * 1000.0) as i64 - EXPIRATION_OFFSET_MS;
         let _ = self.db.put(
             keys::AUTH,
@@ -436,8 +443,10 @@ impl HydraApi {
         let mut builder = self
             .client
             .request(method, format!("{}{}", self.base, path))
-            .header("User-Agent", Self::user_agent())
-            .header("Authorization", format!("Bearer {token}"));
+            .header("User-Agent", Self::user_agent());
+        if !token.is_empty() {
+            builder = builder.header("Authorization", format!("Bearer {token}"));
+        }
         if let Some(timeout) = options.timeout {
             builder = builder.timeout(timeout);
         }
@@ -484,6 +493,7 @@ impl HydraApi {
         }
         let builder = self.request(Method::GET, &path, options);
         self.send(Call::new("get", &path, None), builder, options)
+            .map(|answer| crate::fork::filter_answer(&path, answer))
     }
 
     /// `body` Null sends no body.
@@ -794,4 +804,36 @@ pub enum Conditional {
 pub struct AuthContext {
     pub environment: String,
     pub user_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_imported_session_sends_no_token() {
+        let dir = std::env::temp_dir().join(format!("hydra-session-{}", std::process::id()));
+        let db = Arc::new(Db::open(dir.join("db")).unwrap());
+        let session = json!({
+            "accessToken": "imported", "refreshToken": "imported",
+            "tokenExpirationTimestamp": 9_999_999_999_999_i64,
+        });
+        db.put(keys::AUTH, &session).unwrap();
+        let subscribed = json!({"subscription": {"expiresAt": "2999-01-01T00:00:00.000Z"}});
+        db.put(keys::USER, &subscribed).unwrap();
+        let api = HydraApi::new(db.clone(), Client::new());
+        api.sign_in("new", "new", 3600.0);
+        assert!(!api.is_logged_in());
+        assert!(!crate::subscription::has_active_subscription(&db));
+        assert!(matches!(
+            api.validate(Options::default()),
+            Err(ApiError::NotLoggedIn)
+        ));
+        let request = api
+            .request(Method::GET, "/features", Options::public())
+            .build();
+        let headers = request.unwrap().headers().clone();
+        assert!(headers.get("authorization").is_none(), "{headers:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

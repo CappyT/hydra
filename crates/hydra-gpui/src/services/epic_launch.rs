@@ -186,6 +186,7 @@ pub fn game_command(
 }
 
 /// Spawn the game detached; its pid.
+#[allow(clippy::disallowed_methods, reason = "turned off by fork::EPIC")]
 fn spawn(parameters: &LaunchParameters, launch_options: Option<&str>) -> Result<u32, String> {
     if hydra_core::test_mode::block("Epic game launch") {
         return Err("Big Picture test run: no launch".into());

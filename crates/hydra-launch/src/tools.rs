@@ -3,51 +3,47 @@
 
 use std::process::Stdio;
 
-fn succeeds(program: &str, args: &[&str]) -> bool {
-    hydra_core::process::command(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+use hydra_core::process::{Tool, host_tool};
+
+fn succeeds(tool: Tool, args: &[&str]) -> bool {
+    let run = |mut tool: hydra_core::process::Trusted| {
+        tool.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    };
+    host_tool(tool)
+        .and_then(run)
+        .is_ok_and(|status| status.success())
 }
 
-/// Whether GameMode works: gamemoderun on PATH, both libgamemode libraries in
-/// the linker cache, and a trial run that succeeds.
+/// Whether GameMode works: gamemoderun is installed, both libgamemode libraries
+/// are in the linker cache, and a trial run succeeds.
 pub fn gamemode_available() -> bool {
-    if !cfg!(target_os = "linux") {
-        return false;
-    }
-    if !succeeds("/bin/sh", &["-c", "command -v gamemoderun"]) {
-        return false;
-    }
-    let has_libraries = ["/usr/sbin/ldconfig", "/sbin/ldconfig", "ldconfig"]
-        .iter()
-        .any(|ldconfig| {
-            hydra_core::process::command(ldconfig)
-                .arg("-p")
+    let cache = host_tool(Tool::Ldconfig)
+        .and_then(|mut tool| {
+            tool.arg("-p")
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .output()
-                .is_ok_and(|o| {
-                    let text = String::from_utf8_lossy(&o.stdout);
-                    o.status.success()
-                        && text.contains("libgamemode.so")
-                        && text.contains("libgamemodeauto.so")
-                })
-        });
-    has_libraries && succeeds("gamemoderun", &["/bin/sh", "-c", "exit 0"])
+        })
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    ["libgamemode.so", "libgamemodeauto.so"]
+        .iter()
+        .all(|library| cache.contains(library))
+        && succeeds(Tool::GameMode, &["/bin/sh", "-c", "exit 0"])
 }
 
-/// Whether `mangohud --version` runs (Linux).
+/// Whether `mangohud --version` runs.
 pub fn mangohud_available() -> bool {
-    cfg!(target_os = "linux") && succeeds("mangohud", &["--version"])
+    succeeds(Tool::MangoHud, &["--version"])
 }
 
-/// Whether `winetricks --version` runs (Linux).
+/// Whether winetricks is installed. It runs only in the sandbox.
 pub fn winetricks_available() -> bool {
-    cfg!(target_os = "linux") && succeeds("winetricks", &["--version"])
+    hydra_sandbox::trusted_bin::resolve("winetricks").is_some()
 }
 
 /// Winetricks' own window on the game's prefix, in the sandbox of the game: the

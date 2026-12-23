@@ -416,6 +416,7 @@ mod tree {
     }
 
     /// `detached: true`: a new process group holds the bootloader and Python.
+    #[allow(clippy::disallowed_methods, reason = "turned off by fork::EPIC")]
     pub fn spawn(command: &mut Command) -> std::io::Result<Tree> {
         command.process_group(0);
         Ok(Tree {

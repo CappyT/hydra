@@ -57,6 +57,10 @@ impl Session {
         }
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "account window: the command cannot start on Linux"
+    )]
     fn open_attempt(
         url: &str,
         profile: Option<PathBuf>,
@@ -202,6 +206,10 @@ fn configure(command: &mut Command, fallback: bool) -> &mut Command {
     command
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "account window: the command cannot start on Linux"
+)]
 fn read_attempt(
     url: &str,
     script: &str,

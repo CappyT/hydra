@@ -37,11 +37,12 @@ pub fn fatal(message: &str) {
             );
         }
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
-        let tries: [(&str, Vec<String>); 3] = [
+        use hydra_core::process::Tool;
+        let tries: [(Tool, Vec<String>); 3] = [
             (
-                "zenity",
+                Tool::Zenity,
                 vec![
                     "--error".into(),
                     format!("--title={title}"),
@@ -49,7 +50,7 @@ pub fn fatal(message: &str) {
                 ],
             ),
             (
-                "kdialog",
+                Tool::Kdialog,
                 vec![
                     "--title".into(),
                     title.into(),
@@ -57,13 +58,11 @@ pub fn fatal(message: &str) {
                     text.clone(),
                 ],
             ),
-            ("xmessage", vec!["-center".into(), text.clone()]),
+            (Tool::Xmessage, vec!["-center".into(), text.clone()]),
         ];
         for (program, args) in tries {
-            let shown = hydra_core::process::command(program)
-                .args(&args)
-                .env_remove("LD_LIBRARY_PATH")
-                .status()
+            let shown = hydra_core::process::host_tool(program)
+                .and_then(|mut tool| tool.args(&args).env_remove("LD_LIBRARY_PATH").status())
                 .is_ok_and(|s| s.success() || s.code() == Some(1));
             if shown {
                 break;
@@ -105,7 +104,7 @@ pub fn install_panic_hook() {
                 && let Ok(exe) = std::env::current_exe()
             {
                 eprintln!("wayland: {message}; trying X11 (XWayland) instead");
-                let mut retry = hydra_core::process::command(exe);
+                let mut retry = hydra_core::process::relaunch_self(&exe);
                 retry
                     .args(std::env::args_os().skip(1))
                     .env_remove("WAYLAND_DISPLAY")

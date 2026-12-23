@@ -23,6 +23,9 @@ pub fn is_active(user: &Value) -> bool {
 /// The stored user's subscription is active (`expiresAt` in the future): the
 /// cached `userDetails` in localStorage, else the `user` LevelDB key.
 pub fn has_active_subscription(db: &Db) -> bool {
+    if crate::fork::ACCOUNTLESS {
+        return false;
+    }
     db.get_in::<String>(keys::LOCAL_STORAGE, "userDetails")
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .or_else(|| db.get::<Value>(keys::USER))

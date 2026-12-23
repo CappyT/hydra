@@ -307,6 +307,9 @@ pub struct Decoded {
 /// An AVIF still (major brand `avif`), decoded as Chromium decodes it;
 /// None for anything this path doesn't cover.
 pub fn decode(bytes: &[u8]) -> Option<Decoded> {
+    if !crate::NATIVE_DECODERS {
+        return None;
+    }
     use dav1d::{PixelLayout, PlanarImageComponent as C};
     let ctx =
         mp4parse::read_avif(&mut Cursor::new(bytes), mp4parse::ParseStrictness::Normal).ok()?;

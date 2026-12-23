@@ -164,6 +164,10 @@ pub fn download_at_startup() {
 
 /// Run install.bat hidden and follow its log until "Installation complete"
 /// (true) or the 5 minute timeout.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Windows only: the command cannot start on Linux"
+)]
 fn install(dir: &Path) -> bool {
     if hydra_core::test_mode::block("common redistributables install") {
         let _ = dir;

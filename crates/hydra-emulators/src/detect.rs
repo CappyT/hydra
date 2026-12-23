@@ -65,6 +65,7 @@ fn can_execute(path: &Path) -> bool {
     path.is_file()
 }
 
+#[allow(clippy::disallowed_methods, reason = "macOS code: the command cannot start on Linux")]
 pub fn resolve_mac_app_bundle_executable(target: &str) -> Option<String> {
     let root = find_mac_app_bundle_root(target)?;
     let macos = Path::new(&root).join("Contents").join("MacOS");
@@ -276,13 +277,7 @@ fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<S
     if !stand_in && hydra_core::test_mode::block("emulator version probe") {
         return None;
     }
-    // (hydra_core::process::command refuses every process in a test run,
-    // as spawn_detached's stand-in path also goes around it)
-    let mut command = if stand_in {
-        std::process::Command::new(program)
-    } else {
-        hydra_core::process::command(program)
-    };
+    let mut command = hydra_core::process::emulator(program).ok()?;
     command
         .args(args)
         .stdin(Stdio::null())
@@ -348,6 +343,10 @@ pub fn emulator_version(executable_path: &str, binary: &KnownBinary) -> Option<S
 fn lookup_on_path(name: &str) -> Option<String> {
     if paths::test_home().is_some() {
         return None;
+    }
+    if cfg!(target_os = "linux") {
+        return hydra_sandbox::trusted_bin::resolve(name)
+            .map(|path| path.to_string_lossy().into_owned());
     }
     let out = run_with_timeout(
         if cfg!(windows) { "where" } else { "which" },
@@ -549,11 +548,13 @@ fn try_flatpak(ids: &[&str]) -> Option<String> {
         return None;
     }
     for id in ids {
-        let ok = hydra_core::process::command("flatpak")
-            .args(["info", id])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+        let ok = hydra_core::process::host_tool(hydra_core::process::Tool::Flatpak)
+            .and_then(|mut tool| {
+                tool.args(["info", id])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+            })
             .is_ok_and(|s| s.success());
         if !ok {
             continue;

@@ -3845,6 +3845,7 @@ dependencies = [
  "hydra-launch",
  "hydra-safe-storage",
  "hydra-sandbox",
+ "libc",
  "log",
  "md-5",
  "num-bigint",

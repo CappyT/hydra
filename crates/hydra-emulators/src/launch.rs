@@ -466,13 +466,8 @@ pub fn spawn_detached(command: &LaunchCommand, cwd: &Path) -> std::io::Result<Ch
     if !stand_in && hydra_core::test_mode::block("emulator launch") {
         return Err(std::io::Error::other("Big Picture test run").into());
     }
-    let mut cmd = if stand_in {
-        std::process::Command::new(&command.command)
-    } else {
-        hydra_core::process::command(&command.command)
-    };
+    let mut cmd = hydra_core::process::emulator(&command.command)?;
     cmd.args(&command.args)
-        .envs(&command.env)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -484,12 +479,10 @@ pub fn spawn_detached(command: &LaunchCommand, cwd: &Path) -> std::io::Result<Ch
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+    for (name, value) in &command.env {
+        cmd.env(name, value);
     }
-    cmd.spawn()
+    cmd.own_group().spawn()
 }
 
 fn parent_dir(path: &str) -> PathBuf {
@@ -521,9 +514,8 @@ fn signal_pid(pid: u32, force: bool) {
     }
     #[cfg(unix)]
     {
-        let _ = hydra_core::process::command("kill")
-            .args([if force { "-KILL" } else { "-TERM" }, &pid.to_string()])
-            .status();
+        let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+        hydra_core::process::signal(pid, false, signal);
     }
 }
 

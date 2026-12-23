@@ -573,11 +573,7 @@ pub fn close(key: &str) -> bool {
     {
         // detached: the emulator leads its own process group
         let pid = child.id();
-        let killed = hydra_core::process::command("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .status()
-            .is_ok_and(|s| s.success());
-        if killed {
+        if hydra_core::process::signal(pid, true, libc::SIGKILL) {
             return true;
         }
     }

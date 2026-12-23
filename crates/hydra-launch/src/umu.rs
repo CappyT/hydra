@@ -276,45 +276,18 @@ pub fn binary() -> PathBuf {
     crate::umu_updater::managed_binary().unwrap_or_else(bundled_binary)
 }
 
-/// A Python for umu-run, a zipapp that needs 3.10+.
+/// The Python of the system for umu-run, a zipapp that needs 3.10+.
 pub fn compatible_python() -> Option<String> {
-    let mut candidates: Vec<String> = Vec::new();
-    for candidate in [
-        std::env::var("HYDRA_UMU_PYTHON").ok(),
-        Some("/usr/bin/python3".into()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !candidate.is_empty() && !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    candidates.into_iter().find(|candidate| {
-        let Ok(output) = hydra_core::process::command(candidate)
-            .args([
-                "-c",
-                "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
-            ])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-        else {
-            return false;
-        };
-        if !output.status.success() {
-            return false;
-        }
-        let text = String::from_utf8_lossy(&output.stdout);
-        let mut parts = text.trim().split('.');
-        let (Some(major), Some(minor), None) = (parts.next(), parts.next(), parts.next()) else {
-            return false;
-        };
-        match (major.parse::<u32>(), minor.parse::<u32>()) {
-            (Ok(major), Ok(minor)) => major > 3 || (major == 3 && minor >= 10),
-            _ => false,
-        }
-    })
+    use hydra_core::process::{Tool, host_tool};
+    let output = host_tool(Tool::Python)
+        .ok()?
+        .args(["-c", "import sys; print(int(sys.version_info >= (3, 10)))"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    (output.status.success() && output.stdout.starts_with(b"1"))
+        .then(|| crate::contain::program("python3"))
 }
 
 /// Makes umu-run 0755 when no execute bit is set.

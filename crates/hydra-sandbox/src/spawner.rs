@@ -57,6 +57,7 @@ fn above_targets(fd: OwnedFd) -> io::Result<OwnedFd> {
 
 /// Starts `command` on the spawner thread. The child gets its three standard
 /// streams and `fds` at the given numbers, and no other descriptor.
+#[allow(clippy::disallowed_methods, reason = "the spawner of the sandbox")]
 pub fn spawn(mut command: Command, fds: Vec<(RawFd, OwnedFd)>) -> io::Result<Child> {
     let fds = fds
         .into_iter()

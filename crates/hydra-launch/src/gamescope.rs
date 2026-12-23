@@ -67,7 +67,8 @@ fn parse_xrandr(output: &str) -> Option<Display> {
 }
 
 fn xrandr() -> Option<Display> {
-    let output = hydra_core::process::command(trusted_bin::resolve("xrandr")?)
+    let output = hydra_core::process::host_tool(hydra_core::process::Tool::Xrandr)
+        .ok()?
         .arg("--current")
         .stdin(Stdio::null())
         .stderr(Stdio::null())

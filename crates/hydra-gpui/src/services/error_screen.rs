@@ -284,7 +284,7 @@ fn relaunch(report: &Path) -> std::io::Result<()> {
     }
     let program = current_program().ok_or_else(|| std::io::Error::other("no program path"))?;
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut command = hydra_core::process::command(&program);
+    let mut command = hydra_core::process::relaunch_self(&program);
     command.args(forwarded_args(&args)).arg(ARG).arg(report);
     if let Some(dir) = program.parent() {
         command.current_dir(dir);
@@ -293,7 +293,13 @@ fn relaunch(report: &Path) -> std::io::Result<()> {
     for var in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", DEV_PANIC] {
         command.env_remove(var);
     }
-    hydra_update::apply::spawn_detached(&mut command)
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .own_session()
+        .spawn()
+        .map(drop)
 }
 
 /// The path from `src/` on, else the file name.

@@ -71,6 +71,9 @@ pub fn first_frame(bytes: &[u8]) -> Option<image::RgbaImage> {
 
 /// The first frame of a video file on disk (RGBA): a picked video's poster.
 pub fn first_frame_of_file(path: &std::path::Path) -> Option<image::RgbaImage> {
+    if !crate::NATIVE_DECODERS {
+        return None;
+    }
     ff::init().ok()?;
     let mut input = ff::format::input(path).ok()?;
     let stream = input.streams().best(ff::media::Type::Video)?;
@@ -165,6 +168,9 @@ impl Clip {
 
 /// Decodes and shows the clip, from the start again at the end, until it stops.
 fn run(path: &PathBuf, max_width: u32, shared: &Shared, wake: &dyn Fn()) -> Result<(), String> {
+    if !crate::NATIVE_DECODERS {
+        return Err("off: no isolated decoder".into());
+    }
     ff::init().map_err(|e| e.to_string())?;
     // where the current pass started (pts 0), moved on by pauses and loops
     let mut origin: Option<Instant> = None;

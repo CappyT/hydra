@@ -473,6 +473,7 @@ fn collect(
 /// Start the tool detached (its own session) with the invocation marker; a
 /// watcher thread notes its exit, and cancelling or the timeout terminates
 /// the whole tree.
+#[allow(clippy::disallowed_methods, reason = "turned off by fork::EPIC")]
 pub fn spawn(options: Options) -> Result<Handle> {
     if hydra_core::test_mode::block("Epic game launch (supervised)") {
         return err("operation-cancelled");

@@ -1,0 +1,12 @@
+# An untrusted program starts through hydra_sandbox::launch. A trusted one starts
+# through hydra_core::process. Every exception is in tools/lint/starts.txt.
+disallowed-methods = [
+  { path = "std::process::Command::spawn", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "std::process::Command::output", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "std::process::Command::status", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "std::os::unix::process::CommandExt::exec", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "tokio::process::Command::spawn", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "tokio::process::Command::output", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "tokio::process::Command::status", reason = "use hydra_sandbox::launch or hydra_core::process" },
+  { path = "gpui::App::open_url", reason = "use hydra_core::process::open_web_link" },
+]

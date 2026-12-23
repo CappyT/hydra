@@ -109,6 +109,9 @@ pub fn decode_each(
     specs_for: impl Fn(u32, u32) -> Vec<StripSpec>,
     mut on_frame: impl FnMut(f64, Vec<Vec<u8>>) -> bool,
 ) -> Result<usize, String> {
+    if !crate::NATIVE_DECODERS {
+        return Err("off: no isolated decoder".into());
+    }
     ff::init().map_err(|e| e.to_string())?;
     let mut input = ff::format::input(path).map_err(|e| e.to_string())?;
     let stream = input

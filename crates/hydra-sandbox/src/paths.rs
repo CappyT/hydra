@@ -19,7 +19,7 @@ pub struct HostDirs {
 const RUN_MEDIA: &str = "/run/media";
 
 /// The folders inside the launcher state that hold game data.
-const LAUNCHER_GAME_DIRS: [&str; 4] =
+pub const LAUNCHER_GAME_DIRS: [&str; 4] =
     ["sandbox-homes", "wine-prefixes", "wine-prefix", "Downloads"];
 
 /// The only hidden home folders that a game may get: where the stores keep

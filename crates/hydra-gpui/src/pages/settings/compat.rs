@@ -187,6 +187,10 @@ impl SettingsPage {
 /// install.bat hidden and follow its log until "Installation complete" (or
 /// 5 minutes), then `on_done(complete)` on the UI thread. False when it
 /// can't start (test mode refuses it, the files are missing).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Windows only: the command cannot start on Linux"
+)]
 pub fn run_common_redist_install(on_done: impl FnOnce(bool, &mut App) + Send + 'static) -> bool {
     {
         if hydra_core::test_mode::block("common redistributables install") {

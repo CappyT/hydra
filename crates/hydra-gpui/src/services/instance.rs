@@ -96,11 +96,11 @@ mod linux {
     use std::os::fd::{AsRawFd, FromRawFd, RawFd};
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::os::unix::process::CommandExt;
     use std::path::PathBuf;
-    use std::process::Command;
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
+
+    use hydra_core::process::Trusted;
 
     use super::*;
 
@@ -111,24 +111,13 @@ mod linux {
 
     static LOCK: OnceLock<File> = OnceLock::new();
 
-    fn set_inherited(fd: RawFd, inherited: bool) -> io::Result<()> {
-        let flags = if inherited { 0 } else { libc::FD_CLOEXEC };
-        // SAFETY: changes one flag of a descriptor.
-        match unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } {
-            -1 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        }
-    }
-
     /// The X11 retry runs while the failed process waits for it: the child gets
     /// the open lock of its parent.
-    pub fn pass_to(command: &mut Command) {
-        let Some(lock) = LOCK.get() else { return };
-        let fd = lock.as_raw_fd();
-        command.env(LOCK_FD, fd.to_string());
-        // SAFETY: fcntl is async-signal-safe, and the lock lives as long as the
-        // process.
-        unsafe { command.pre_exec(move || set_inherited(fd, true)) };
+    pub fn pass_to(command: &mut Trusted) {
+        if let Some(lock) = LOCK.get() {
+            let fd = lock.as_raw_fd();
+            command.env(LOCK_FD, fd.to_string()).pass_fd(fd);
+        }
     }
 
     /// The lock of the parent, when the descriptor is open on this lock file.
@@ -139,7 +128,10 @@ mod linux {
         if fd < 3 || (open.dev(), open.ino()) != (expected.dev(), expected.ino()) {
             return None;
         }
-        set_inherited(fd, false).ok()?;
+        // SAFETY: changes one flag of an open descriptor.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return None;
+        }
         // SAFETY: the parent opened this descriptor for this process.
         Some(unsafe { File::from_raw_fd(fd) })
     }
