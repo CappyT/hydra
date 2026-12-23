@@ -38,9 +38,11 @@ mod gradients;
 mod hydra_cloud;
 #[cfg(windows)]
 mod hydra_cloud_page;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "webview", target_os = "linux"))]
 #[path = "hydra_cloud_page_linux.rs"]
 mod hydra_cloud_page;
+#[cfg(all(not(feature = "webview"), target_os = "linux"))]
+use services::hydra_cloud_page;
 mod images;
 mod library;
 mod library_modals;

@@ -89,6 +89,9 @@ tokio.workspace = true
 [features]
 # A console-subsystem exe (stderr visible), for measuring and debugging.
 console = []
+# The windows that show a web page (WebKitGTK). Off: the launcher does not link
+# it, and services/no_webview.rs answers for them.
+webview = ["dep:wry", "dep:gtk"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -96,7 +99,7 @@ libc = "0.2"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 # The auth window: the auth site in an OS webview (WebView2 / WKWebView).
 # Linux uses WebKitGTK in its own GTK window (below).
-wry = "0.57"
+wry = { version = "0.57", optional = true }
 raw-window-handle = "0.6"
 
 [target.'cfg(not(windows))'.dependencies]
@@ -124,8 +127,8 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 # the tray icon's color: changes of the Plasma style
 inotify = { version = "0.11", default-features = false }
 # The auth window on Linux: WebKitGTK in its own GTK window (the gtk wry uses)
-wry = "0.57"
-gtk = "0.18"
+wry = { version = "0.57", optional = true }
+gtk = { version = "0.18", optional = true }
 # the Hydra Cloud page as a child of the main X window (an Xlib handle for wry)
 raw-window-handle = "0.6"
 # analytics' screen size on X11: the monitor under the window (gpui's display

@@ -74,6 +74,25 @@ are unchanged. The first build takes long. The compiled vcpkg packages stay in
 the podman volume `hydra5-native-cache`, so another checkout builds only the
 bridge itself. `cargo check` and clippy do not need the bridge.
 
+### Screenshots
+
+`tools/dev/screens.sh` starts the debug launcher in a container with a virtual X
+server and a Vulkan driver in software, so it needs no display. The data folder
+is new for each run and holds the records of `tools/dev/sample-profile.json`.
+
+```sh
+tools/dev/screens.sh --locale it / /library '/game/steam/220?title=Half-Life+2'
+tools/dev/screens.sh --big-picture /settings
+```
+
+The images are in `.cache/screens`. The head of the script lists the options.
+
+### Web view
+
+The feature `webview` of `hydra-gpui` compiles the windows that show a web page
+and links WebKitGTK. It is off by default. Without it `services/no_webview.rs`
+answers that no web view is available.
+
 ### Sidecars
 
 Debug builds find these in the repository; packages carry them beside the

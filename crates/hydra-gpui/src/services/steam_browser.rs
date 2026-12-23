@@ -451,7 +451,7 @@ fn close(id: u64, cx: &mut App) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "webview", target_os = "linux"))]
 pub fn persist_session_cookies(webview: &wry::WebView) {
     use wry::cookie::time::{Duration, OffsetDateTime};
     const SESSION_COOKIE_LIFETIME: Duration = Duration::days(30);

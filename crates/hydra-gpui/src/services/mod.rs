@@ -7,8 +7,9 @@ pub mod achievements;
 pub mod analytics;
 pub mod app_update;
 pub mod auth;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "webview", target_os = "linux"))]
 pub mod auth_gtk;
+#[cfg(feature = "webview")]
 pub mod auth_window;
 pub mod autolaunch;
 pub mod backup_controls;
@@ -29,6 +30,7 @@ pub mod downloads;
 pub mod electron_cleanup;
 pub mod epic;
 pub mod epic_artwork_queue;
+#[cfg(feature = "webview")]
 pub mod epic_auth_window;
 pub mod epic_launch;
 pub mod epic_linux;
@@ -46,6 +48,7 @@ pub mod game_transfer;
 pub mod games;
 pub mod gamification;
 pub mod help;
+#[cfg(feature = "webview")]
 #[cfg_attr(target_os = "linux", path = "hoster_browser/linux.rs")]
 pub mod hoster_browser;
 pub mod installer;
@@ -58,6 +61,8 @@ pub mod local_saves;
 pub mod main_window;
 pub mod mem_stats;
 pub mod network_watch;
+#[cfg(not(feature = "webview"))]
+mod no_webview;
 pub mod notifications;
 pub mod notify;
 pub mod package_probe;
@@ -71,8 +76,9 @@ pub mod social;
 pub mod steam_browser;
 pub mod steam_executable_check;
 pub mod steam_install_watch;
+#[cfg(feature = "webview")]
 pub mod steam_openid;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "webview", target_os = "linux"))]
 pub mod steam_page_helper;
 pub mod steam_sessions;
 pub mod steam_shortcuts;
@@ -84,6 +90,13 @@ pub mod torrent;
 pub mod tray;
 #[cfg(windows)]
 pub mod tray_menu;
+#[cfg(feature = "webview")]
 pub mod webview_host;
 #[cfg(windows)]
 pub mod webview_runtime;
+
+#[cfg(not(feature = "webview"))]
+pub use no_webview::{
+    auth_window, epic_auth_window, hoster_browser, hydra_cloud_page, steam_openid,
+    steam_page_helper,
+};
