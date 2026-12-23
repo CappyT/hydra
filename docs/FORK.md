@@ -1,0 +1,107 @@
+# Fork guide
+
+How this fork contains untrusted programs and how to work on it. The rules are in [AGENTS.md](../AGENTS.md). Build, release and layout are in [development.md](development.md). The decisions and their reasons are in `openspec/changes/port-fork-to-hydra5/design.md`.
+
+## Sandbox
+
+`crates/hydra-sandbox` builds every sandbox. One function starts an untrusted program: `launch::spawn` for a program with a display, `launch::spawn_closed` for one that only works on files.
+
+| Profile | Used by | Writable | Network | Session |
+| --- | --- | --- | --- | --- |
+| game | games, installers, Wine, winetricks, prefix creation, recompiled ports and their tools | own home, game folder, prefix, added paths | private, Internet only | display, GPU, controllers, playback audio |
+| closed | 7-Zip, ludusavi, `hydra-helper` | the folder of the job, or nothing | none | none |
+| web view | `hydra-webview` | own home | private, Internet only | display |
+
+Each profile has no capabilities, private pid, IPC and mount namespaces, an environment allowlist and a seccomp filter. The game profile uses level medium, the closed one level high.
+
+How a start works:
+
+1. `hydra_launch::contain::Contained` reads the settings of the game (`hydra_sandbox::settings`) and its folders.
+2. `paths::check` refuses a folder that would expose the home, secrets, runtime sockets or launcher state, also through a link.
+3. `network::plan` reads the addresses and routes of the host and builds the egress policy.
+4. A permanent thread starts bwrap. bwrap ends with the thread that started it, and launch threads are short.
+5. Inside, `net_wrapper.sh` opens the network namespace, starts pasta and asks the launcher for the nft policy. `egress_loader` loads it from outside.
+6. The last script writes `ready` on the status channel and becomes the program. Without `ready` the launch returns an error with the reason, and nothing else is tried.
+
+`registry` holds what runs. The watcher asks it for playtime and close events. A process in another pid namespace is never evidence, because a hostile game chooses its own name.
+
+Hosts without nft, or with util-linux before 2.40, use `ip rule` in place of nft. That does not stop a socket that is bound to an interface.
+
+### Settings
+
+Everything is on by default. A value of the game wins over the global one.
+
+| Key | Where | Meaning |
+| --- | --- | --- |
+| `disableSandbox`, `sandboxDisabled` | global, game | off switch |
+| `disableSeccomp`, `seccompLevel`, `seccompAudit` | global, both, game | filter off, level, log only |
+| `disableNetworkIsolation`, `networkIsolationDisabled` | global, game | share the network of the host |
+| `allowLocalNetwork`, `allowMicrophone`, `allowCamera` | both | permissions |
+| `sandboxExtraPaths`, `sandboxShareIpc`, `useGamescope` | game | added folders, shared IPC, gamescope |
+
+To find the call that a filter blocks, turn on the audit mode of the game and read `journalctl -k --grep=SECCOMP`.
+
+## Isolated parsers
+
+`hydra-helper` holds FFmpeg, dav1d, hatchzip with UnRAR, and QuickJS. It gets data on its standard input and answers on its output. The launcher downloads, parses playlists and compares every record with limits that it chose before (`hydra_media::isolated`). In-place extraction gets the folder of the download, and only when the download has a folder of its own.
+
+`hydra-webview` holds WebKitGTK for the page of one download host.
+
+FFmpeg is built with the formats of trailers, clips and sounds only (`tools/package/build-ffmpeg-linux.sh`). A new format there is a new parser for hostile data.
+
+## Files that a sandboxed program can write
+
+The launcher reads and writes them through `hydra_sandbox::hostile_fs`: `Root` for files below a folder, `open_path` and `read_path` for data that is only parsed, `remove_inside` for a removal. `links::remove_escaping` runs before and after each extraction step. `links::sanitize` runs before the launcher writes in the folder of a recompiled port, and `registry::quiet` keeps the port from starting meanwhile.
+
+## Without an account
+
+- `HydraApi` never loads a session and sends no `Authorization` header.
+- `crates/hydra-core/src/local_account.rs` answers the requests for collections, pins and hidden games from the database.
+- Unlocked achievements are in the database key `gameAchievements`. Definitions come from the API without an account.
+- SteamGridDB and RetroAchievements use the user's own keys.
+- `fork::feature_allowed` filters the remote flags. A new flag is off until it is in the list.
+
+## Save backups
+
+`crates/hydra-local-save` has the format of the Electron fork, so both lines read each other's backups. Before a start with automatic backups the launcher looks for a newer backup. After the end of the game it makes one.
+
+- A first restore happens only when a finished scan found no save.
+- With unsynced play here and a newer backup elsewhere, the local saves go into a protected backup first. When that fails, nothing is restored.
+- A classic has no known save folder. The user chooses it.
+
+## Takeover of an Electron profile
+
+The first start asks before it writes anything. The import copies the database, the device id and the ludusavi configuration. Games, prefixes, sandbox homes and backups stay in the folder of the Electron profile and are used there. `electron-import.done` names that folder. The launcher does not start while the Electron app runs on it. `--accept-electron-import` answers the question on a system without a dialog tool.
+
+## Tests
+
+| Command | What it proves |
+| --- | --- |
+| `tools/dev/run.sh cargo test --workspace` | logic, and byte parity of the sandbox with the Electron fork |
+| `node crates/hydra-sandbox/tests/golden/generate.mjs` | writes the parity fixtures from commit `bbf5bba42` |
+| `tools/dev/matrix.sh` | each route starts a canary, which must be inside the sandbox |
+| `hydra-sandbox-selftest` | the protections against [hydra-sandbox-probe](https://github.com/CappyT/hydra-sandbox-probe), and that each broken protection is noticed |
+| `tools/lint/starts.sh` and clippy | no program starts outside the reviewed places |
+
+Prepare the VM once with `tools/dev/vm.sh prepare <Fedora cloud image>`. The selftest needs the probe at `95fa581` or later:
+
+```bash
+tools/dev/run.sh cargo build -p hydra-sandbox --features selftest
+tools/dev/vm.sh run 'HYDRA_SELFTEST_LAN=10.0.2.3:53 ./hydra-sandbox-selftest ./sandbox-probe' \
+  target/debug/hydra-sandbox-selftest target/debug/hydra-sandbox-canary <sandbox-probe>
+```
+
+On real hardware set `HYDRA_SELFTEST_ON_HOST=1`. Do not do this on a host with two interfaces on one network.
+
+## Attack surface
+
+What this line has and the Electron fork at 4.4.4 does not. Each entry needs a reason.
+
+| Addition | Reason |
+| --- | --- |
+| `hydra-helper`, `hydra-webview` | the parsers and the browser engine were in Electron's own processes, without this sandbox |
+| QuickJS for GoFile | the host needs its script to run; it runs in `hydra-helper` without network and files |
+| In-place extraction | saves disk space on the Steam Deck; the extractor is contained |
+| Update signature keys | the Electron line trusted the GitHub account alone |
+
+Turned off, and in the code only for later merges: in-game overlay, achievement hook, Wine helper, UniverseLAN, Uplay and EA emulator setup, Epic, `steam://` starts, the Decky plugin, runtime umu updates, elevation with pkexec, analytics, update health reports, Recap.

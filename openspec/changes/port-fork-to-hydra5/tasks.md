@@ -11,7 +11,7 @@ Do each group after the groups before it. Until group 4 is done, a build of this
 - [ ] 1.3 Set the public endpoints of the reference in `.env`. Verify that a debug build opens Home on the host with `HYDRA_USER_DATA` and `HYDRA_ELECTRON_USER_DATA` set to empty folders
 - [x] 1.4 Port the pinned downloads of the reference `scripts/postinstall.cjs` to `tools/fetch-binaries.sh` for umu, 7-Zip and ludusavi. Verify that a wrong hash fails and that development builds use these files
 - [x] 1.5 Replace `.github/workflows` with one job for format, lint and tests on `hydra5` and pull requests. Verify with `actionlint`, a green run, and a red run with a broken test
-- [ ] 1.6 Write `AGENTS.md` and `docs/FORK.md` for this line: policies, build, checks, merge review. Verify that every path they name exists
+- [x] 1.6 Write `AGENTS.md` and `docs/FORK.md` for this line: policies, build, checks, merge review. Verify that every path they name exists
 
 ## 2. Sandbox crate
 
