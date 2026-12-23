@@ -116,6 +116,14 @@ fn updater_dir() -> PathBuf {
         .unwrap_or_else(|| app::core().native_dir.join("updater"))
 }
 
+/// The build's feed and keys. A broken key means no key: no update.
+fn config() -> Config {
+    Config::built().unwrap_or_else(|e| {
+        log::error!("Auto-update: {e}");
+        Config::default()
+    })
+}
+
 /// How long a new build runs before it counts as healthy.
 const CONFIRM_AFTER: Duration = Duration::from_secs(60);
 
@@ -141,7 +149,7 @@ pub fn install_on_start(args: &[String]) -> bool {
     }
     let current = hydra_core::config::app_version();
     // a failure is logged and recorded: init() shows it, the next quit retries
-    let Some(Ok(applied)) = hydra_update::apply::install_on_start(dir, current) else {
+    let Some(Ok(applied)) = hydra_update::apply::install_on_start(dir, current, &config()) else {
         return false;
     };
     // an installer starts the app itself once it's done
@@ -182,7 +190,7 @@ fn confirm() {
 fn send_reports(enabled: bool) {
     let dir = updater_dir();
     let reports = hydra_update::health::take_reports(&dir);
-    if reports.is_empty() || !enabled || !hydra_core::fork::TELEMETRY {
+    if !API_FEED || reports.is_empty() || !enabled {
         return;
     }
     let api = hydra_core::config::api_url();
@@ -325,9 +333,7 @@ fn recheck_pending() {
     else {
         return;
     };
-    let Ok(config) = Config::from_env() else {
-        return;
-    };
+    let config = config();
     let Some(url) = config.releases_feed.clone() else {
         return;
     };
@@ -375,15 +381,9 @@ fn recheck_pending() {
 /// The check for updates: the feed, then (when this copy can
 /// install itself) the download and staging.
 pub fn check(_cx: &mut App) {
-    let config = match Config::from_env() {
-        Ok(config) => config,
-        Err(e) => {
-            log::error!("Auto-update: {e}");
-            return;
-        }
-    };
-    if config.feed_url.is_none() && config.releases_feed.is_none() {
-        log::info!("Auto-update: no release feed configured");
+    let config = config();
+    if config.public_keys.is_empty() {
+        log::info!("Auto-update: this build has no update key");
         return;
     }
     if BUSY.swap(true, Ordering::SeqCst) {
@@ -407,8 +407,12 @@ pub const EARLY_ACCESS_PREF: &str = "updateEarlyAccess";
 /// "Send anonymous update reports" off.
 pub const REPORTS_OFF_PREF: &str = "disableUpdateReports";
 
+/// Hydra API's release feed and its health reports. Off in the fork: updates
+/// come from the fork's own releases only.
+pub const API_FEED: bool = false;
+
 fn reports_enabled() -> bool {
-    !app::preference(REPORTS_OFF_PREF)
+    API_FEED && !app::preference(REPORTS_OFF_PREF)
 }
 
 /// The release this install should take, with the page a manual install
@@ -616,7 +620,8 @@ pub fn try_again(cx: &mut App) {
 fn has_update() -> bool {
     PENDING.lock().map(|p| p.is_some()).unwrap_or(false)
         || UPDATER_DIR.get().is_some_and(|dir| {
-            hydra_update::apply::waiting(dir, hydra_core::config::app_version()).is_some()
+            hydra_update::apply::waiting(dir, hydra_core::config::app_version(), &config())
+                .is_some()
         })
 }
 
@@ -750,7 +755,7 @@ pub fn on_exit() {
     // failed, or never got that far)
     let pending = PENDING.lock().ok().and_then(|mut p| p.take()).or_else(|| {
         let dir = UPDATER_DIR.get()?.clone();
-        hydra_update::apply::waiting(&dir, current).map(|(staged, target)| Pending {
+        hydra_update::apply::waiting(&dir, current, &config()).map(|(staged, target)| Pending {
             updater_dir: dir,
             staged,
             target,
@@ -771,6 +776,7 @@ pub fn on_exit() {
         &pending.target,
         restart,
         current,
+        &config(),
     ) {
         Ok(applied) => applied.relaunch,
         // the old build comes back and shows the failure
@@ -799,7 +805,7 @@ fn dev_state(state: &str, cx: &mut App) {
     let phase = match state {
         "manual" => Phase::Manual {
             version,
-            page: Some("https://github.com/hydralauncher/hydra/releases/latest".into()),
+            page: config().releases_page(),
         },
         "downloading" => Phase::Downloading {
             version,

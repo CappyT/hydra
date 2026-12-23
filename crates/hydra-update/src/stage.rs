@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Release, Target};
+use crate::manifest::{self, UpdateInfo};
+use crate::releases::Signed;
+use crate::{Release, Target, verify};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +29,38 @@ pub struct Staged {
     pub kind: Kind,
     /// The unpacked folder, the AppImage or the installer.
     pub path: PathBuf,
+    /// The signed update info file it came from.
+    #[serde(default)]
+    pub signed: Option<Signed>,
+}
+
+impl Staged {
+    /// Whether a key of this build signed the update info for this version.
+    /// `staged.json` can come from another build in the same data folder.
+    pub fn check_signature(&self, keys: &[Vec<u8>]) -> Result<UpdateInfo, String> {
+        let signed = self
+            .signed
+            .as_ref()
+            .ok_or_else(|| "the staged update has no signature".to_string())?;
+        verify::check_signature(signed.manifest.as_bytes(), &signed.signature, keys)?;
+        let info = manifest::parse(&signed.manifest)?;
+        if info.version != self.version {
+            return Err("the staged update is not the signed version".to_string());
+        }
+        Ok(info)
+    }
+
+    /// [`Self::check_signature`], and the file is one that the info names.
+    pub fn check_file(&self, keys: &[Vec<u8>]) -> Result<(), String> {
+        let info = self.check_signature(keys)?;
+        let actual =
+            verify::sha512_file(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        info.file_list()
+            .iter()
+            .any(|file| verify::same_sha512(&actual, &file.sha512))
+            .then_some(())
+            .ok_or_else(|| "the staged update is not the signed file".to_string())
+    }
 }
 
 fn record(updater_dir: &Path) -> PathBuf {
@@ -118,6 +152,7 @@ pub fn stage(
     target: &Target,
 ) -> Result<Staged, String> {
     let version = release.version().to_string();
+    let signed = release.signed.clone();
     let staged = match target {
         Target::Folder { exe_name, .. } if is_zip(downloaded) => {
             let root = updater_dir.join("staged");
@@ -139,12 +174,14 @@ pub fn stage(
                 version,
                 kind: Kind::Folder,
                 path: app,
+                signed,
             }
         }
         Target::Folder { .. } => Staged {
             version,
             kind: Kind::Installer,
             path: downloaded.to_path_buf(),
+            signed,
         },
         Target::AppImage { .. } => {
             make_executable(downloaded)?;
@@ -152,6 +189,7 @@ pub fn stage(
                 version,
                 kind: Kind::AppImage,
                 path: downloaded.to_path_buf(),
+                signed,
             }
         }
         Target::Manual { reason } => return Err(format!("can't install here: {reason}")),

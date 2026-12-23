@@ -1,6 +1,6 @@
 //! What is checked before anything is installed: the downloaded file's
 //! sha512 (base64, as electron-builder writes it) and an Ed25519 signature
-//! over the update info file when the build carries a public key (an
+//! over the update info file by one of the build's public keys (an
 //! Authenticode check would need a signing certificate Hydra doesn't have).
 
 use std::io::Read;
@@ -71,12 +71,25 @@ pub fn public_key(base64: &str) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(key))
 }
 
-/// `<file>.sig`: the base64 Ed25519 signature of the file's exact bytes.
-pub fn check_signature(bytes: &[u8], signature_base64: &str, key: &[u8]) -> Result<(), String> {
+/// `<file>.sig`: the base64 Ed25519 signature of the file's exact bytes, by
+/// any of `keys`. Without a key nothing passes.
+pub fn check_signature(
+    bytes: &[u8],
+    signature_base64: &str,
+    keys: &[Vec<u8>],
+) -> Result<(), String> {
+    if keys.is_empty() {
+        return Err("this build has no update key".to_string());
+    }
     let signature = STANDARD
         .decode(signature_base64.trim())
         .map_err(|_| "update signature is not base64".to_string())?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(bytes, &signature)
-        .map_err(|_| "update signature does not match".to_string())
+    keys.iter()
+        .any(|key| {
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+                .verify(bytes, &signature)
+                .is_ok()
+        })
+        .then_some(())
+        .ok_or_else(|| "update signature does not match".to_string())
 }

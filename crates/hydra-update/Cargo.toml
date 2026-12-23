@@ -25,6 +25,9 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 # the Windows release is the app folder in a zip (hatchzip-core's zip)
 zip = "9"
 
+[dev-dependencies]
+rustls.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

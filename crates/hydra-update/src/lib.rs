@@ -1,23 +1,18 @@
 //! Hydra's auto-updater.
 //!
-//! - **Release feed** (first choice): hydra-api's `GET /neo/releases`, the
-//!   signed manifests of the newest stable release and prerelease, with the
-//!   rollout decided here ([`releases`]). `HYDRA_UPDATE_RELEASES_FEED`
-//!   overrides its URL; `off` turns it off.
+//! - **Release feed**: hydra-api's `GET /neo/releases` ([`releases`]) is off
+//!   in the fork.
 //! - **Rollback** ([`health`]): the old files stay until the new build ran a
 //!   minute or quit cleanly; one that keeps dying is undone.
-//! - **Feed** (fallback, when the release feed fails): a folder (any static
-//!   HTTP host, or a GitHub release through
-//!   `https://github.com/<owner>/<repo>/releases/latest/download`) holding
-//!   electron-builder's update info files: `latest.yml` (Windows),
-//!   `latest-linux.yml` / `latest-linux-arm64.yml`, `latest-mac.yml`, next to
-//!   the release files they name. `HYDRA_UPDATE_FEED_URL` at build time (or
-//!   in `.env`), overridden at run time by the same variable; empty = off.
+//! - **Feed**: [`FEED_URL`], the newest full release of the fork on GitHub,
+//!   with electron-builder's update info file `latest-linux.yml`, next to the
+//!   release files it names. Nothing at run time changes it.
 //! - **Check**: the platform's file, its version against ours (semver, no
-//!   downgrades), the release file for this platform.
-//! - **Verify**: the download's sha512 against the info file, plus, when the
-//!   build has `HYDRA_UPDATE_PUBLIC_KEY`, the info file's Ed25519 signature
-//!   (`<file>.sig`).
+//!   downgrades, no prereleases), the release file for this platform.
+//! - **Verify**: the info file's Ed25519 signature (`<file>.sig`) by the main
+//!   or the spare key of the build, and the download's sha512 against the info
+//!   file. A build without a key never updates. The signed info file stays with
+//!   the staged update and is verified again before the install.
 //! - **Download** into `updater/pending` in Hydra's data folder
 //!   (`update-info.json`: a finished download is reused), then **stage**:
 //!   the Windows zip is unpacked into `updater/staged/<version>`; a Linux
@@ -38,59 +33,41 @@ pub mod verify;
 
 use std::path::{Path, PathBuf};
 
-/// The feed and its key: the build's values, each overridable at run time.
+/// The folder with the update info file and the release files. GitHub's
+/// `latest` leaves out drafts and prereleases.
+pub const FEED_URL: &str = "https://github.com/CappyT/hydra/releases/latest/download";
+
+/// The feed and the keys it is trusted by.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     pub feed_url: Option<String>,
-    pub public_key: Option<Vec<u8>>,
-    pub releases_url: Option<String>,
+    /// The main and the spare key; empty: no update.
+    pub public_keys: Vec<Vec<u8>>,
     /// hydra-api's `/neo/releases`.
     pub releases_feed: Option<String>,
 }
 
-fn configured(name: &str, built: &str) -> Option<String> {
-    let value = std::env::var(name).unwrap_or_else(|_| built.to_string());
-    let value = value.trim().to_string();
-    (!value.is_empty()).then_some(value)
-}
-
 impl Config {
-    pub fn from_env() -> Result<Config, String> {
-        let feed_url = configured(
-            "HYDRA_UPDATE_FEED_URL",
-            env!("HYDRA_BUILD_HYDRA_UPDATE_FEED_URL"),
-        );
-        let key = configured(
-            "HYDRA_UPDATE_PUBLIC_KEY",
+    /// The build's values. The environment is not read: a program that changes
+    /// it must not choose what gets installed.
+    pub fn built() -> Result<Config, String> {
+        let mut public_keys = Vec::new();
+        for key in [
             env!("HYDRA_BUILD_HYDRA_UPDATE_PUBLIC_KEY"),
-        );
-        let releases_url = configured(
-            "HYDRA_UPDATE_RELEASES_URL",
-            env!("HYDRA_BUILD_HYDRA_UPDATE_RELEASES_URL"),
-        );
-        let releases_feed = match std::env::var("HYDRA_UPDATE_RELEASES_FEED") {
-            Ok(url) if url.trim() == "off" => None,
-            Ok(url) if !url.trim().is_empty() => Some(url.trim().to_string()),
-            _ => {
-                let api = hydra_core::config::api_url();
-                let api = api.trim().trim_end_matches('/');
-                (!api.is_empty()).then(|| format!("{api}/neo/releases"))
-            }
-        };
+            env!("HYDRA_BUILD_HYDRA_UPDATE_SPARE_PUBLIC_KEY"),
+        ] {
+            public_keys.extend(verify::public_key(key)?);
+        }
         Ok(Config {
-            releases_feed,
-            feed_url,
-            public_key: verify::public_key(key.as_deref().unwrap_or_default())?,
-            releases_url,
+            feed_url: Some(FEED_URL.to_string()),
+            public_keys,
+            releases_feed: None,
         })
     }
 
-    /// The page the manual-only card opens: the configured one, else the
-    /// GitHub release page behind a `releases/latest/download` feed.
+    /// The page the manual-only card opens: the GitHub release page behind a
+    /// `releases/latest/download` feed.
     pub fn releases_page(&self) -> Option<String> {
-        if let Some(url) = &self.releases_url {
-            return Some(url.clone());
-        }
         let feed = self.feed_url.as_deref()?.trim_end_matches('/');
         feed.strip_suffix("/download")
             .filter(|page| page.contains("github.com/") && page.ends_with("/releases/latest"))
@@ -209,6 +186,8 @@ pub struct Release {
     /// The file's resolved URL.
     pub url: String,
     pub file_name: String,
+    /// The update info file as the feed signed it.
+    pub signed: Option<releases::Signed>,
 }
 
 impl Release {
@@ -239,12 +218,14 @@ pub fn check(
         .feed_url
         .as_deref()
         .ok_or_else(|| "no update feed configured".to_string())?;
+    if config.public_keys.is_empty() {
+        return Err("this build has no update key".to_string());
+    }
     let info_url = manifest::resolve(feed, channel_file());
     let bytes = download::fetch(client, &info_url)?;
-    if let Some(key) = &config.public_key {
-        let signature = download::fetch(client, &format!("{info_url}.sig"))?;
-        verify::check_signature(&bytes, &String::from_utf8_lossy(&signature), key)?;
-    }
+    let signature = download::fetch(client, &format!("{info_url}.sig"))?;
+    let signature = String::from_utf8_lossy(&signature).into_owned();
+    verify::check_signature(&bytes, &signature, &config.public_keys)?;
     let text = String::from_utf8(bytes).map_err(|_| "update info is not UTF-8".to_string())?;
     let info = manifest::parse(&text)?;
     if !manifest::is_newer(&info.version, current_version) {
@@ -252,6 +233,10 @@ pub fn check(
             "Update for version {current_version} is not available (latest version: {})",
             info.version
         );
+        return Ok(None);
+    }
+    if manifest::version(&info.version).is_some_and(|v| !v.pre.is_empty()) {
+        log::info!("Version {} is a prerelease, not offered", info.version);
         return Ok(None);
     }
     let files = info.file_list();
@@ -270,5 +255,9 @@ pub fn check(
         file,
         file_name,
         info,
+        signed: Some(releases::Signed {
+            manifest: text,
+            signature,
+        }),
     }))
 }

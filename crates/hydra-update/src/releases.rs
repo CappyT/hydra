@@ -1,3 +1,5 @@
+//! Off in the fork (`Config::releases_feed` is never set).
+//!
 //! Hydra's release feed: hydra-api's `GET /neo/releases`, which relays the
 //! manifest the release workflow signed for the newest stable release and the
 //! newest prerelease (`tools/release/manifest.py` writes them).
@@ -18,13 +20,13 @@
 //! - the release file: platform, architecture and the kind this copy
 //!   installs (`zip` folder, `appimage`), else the manual link.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::manifest::{self, FileInfo, UpdateInfo};
 use crate::{Config, Release, Target, download, verify};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Signed {
     pub manifest: String,
     pub signature: String,
@@ -106,13 +108,9 @@ pub struct Manifest {
 
 pub const SCHEMA: u32 = 1;
 
-/// The manifest inside `signed`, once its signature checks out. Without a
-/// public key in the build (development), an unsigned manifest is read.
-pub fn open(signed: &Signed, key: Option<&[u8]>) -> Result<Manifest, String> {
-    match key {
-        Some(key) => verify::check_signature(signed.manifest.as_bytes(), &signed.signature, key)?,
-        None => log::warn!("Auto-update: no public key in this build, the manifest isn't verified"),
-    }
+/// The manifest inside `signed`, once its signature checks out.
+pub fn open(signed: &Signed, keys: &[Vec<u8>]) -> Result<Manifest, String> {
+    verify::check_signature(signed.manifest.as_bytes(), &signed.signature, keys)?;
     let manifest: Manifest = serde_json::from_str(&signed.manifest)
         .map_err(|e| format!("invalid release manifest: {e}"))?;
     if manifest.schema != SCHEMA {
@@ -333,6 +331,7 @@ pub fn release(manifest: &Manifest, target: &Target) -> Result<Release, String> 
             release_name: None,
         },
         file,
+        signed: None,
     })
 }
 
@@ -356,7 +355,7 @@ pub fn fetch(
         serde_json::from_slice(&bytes).map_err(|e| format!("invalid release feed: {e}"))?;
     let mut manifests = Vec::new();
     for signed in [envelope.stable, envelope.beta].into_iter().flatten() {
-        manifests.push(open(&signed, config.public_key.as_deref())?);
+        manifests.push(open(&signed, &config.public_keys)?);
     }
     Ok(manifests)
 }

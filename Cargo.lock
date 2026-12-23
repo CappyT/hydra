@@ -4166,6 +4166,7 @@ dependencies = [
  "log",
  "reqwest",
  "ring",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

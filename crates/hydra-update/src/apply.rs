@@ -21,7 +21,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::stage::{self, Kind, Staged};
-use crate::{Target, health};
+use crate::{Config, Target, health};
 
 const OLD_SUFFIX: &str = ".hydra-old";
 
@@ -273,14 +273,21 @@ pub fn leave_for_next_start(updater_dir: &Path, paths: Vec<PathBuf>) {
 
 /// Installs `staged` into `target` (the running build is `from`), then
 /// records the result and arms the rollback ([`crate::health`]). `restart`
-/// only changes how an installer is run.
+/// only changes how an installer is run. An unpacked Windows folder has no
+/// signed hash, so it is refused.
 pub fn apply(
     updater_dir: &Path,
     staged: &Staged,
     target: &Target,
     restart: bool,
     from: &str,
+    config: &Config,
 ) -> Result<Applied, String> {
+    if let Err(e) = staged.check_file(&config.public_keys) {
+        log::error!("Update {} refused: {e}", staged.version);
+        stage::clear(updater_dir);
+        return Err(e);
+    }
     let result = match (staged.kind, target) {
         (Kind::Folder, Target::Folder { dir, exe_name }) => swap_folder(&staged.path, dir)
             .and_then(|swapped| {
@@ -386,10 +393,16 @@ pub fn finish_previous(updater_dir: &Path, current_version: &str) -> Option<Last
 
 /// A staged update still to install: newer than `current`, not a version
 /// this install rolled back from, and installable where this copy runs. A
-/// refused one is dropped.
-pub fn waiting(updater_dir: &Path, current: &str) -> Option<(Staged, Target)> {
+/// refused one is dropped, and so is one without a signature of this build's
+/// keys.
+pub fn waiting(updater_dir: &Path, current: &str, config: &Config) -> Option<(Staged, Target)> {
     let staged = stage::read(updater_dir)?;
     if !crate::manifest::is_newer(&staged.version, current) {
+        return None;
+    }
+    if let Err(e) = staged.check_signature(&config.public_keys) {
+        log::error!("Update {} refused: {e}", staged.version);
+        stage::clear(updater_dir);
         return None;
     }
     let version = crate::manifest::version(&staged.version);
@@ -418,8 +431,12 @@ fn start_attempt_path(updater_dir: &Path) -> PathBuf {
 /// system shut down, or it was killed). Tried once per version, so an
 /// install that fails here can't fail on every start; the next quit tries
 /// again. None when nothing waits.
-pub fn install_on_start(updater_dir: &Path, current: &str) -> Option<Result<Applied, String>> {
-    let (staged, target) = waiting(updater_dir, current)?;
+pub fn install_on_start(
+    updater_dir: &Path,
+    current: &str,
+    config: &Config,
+) -> Option<Result<Applied, String>> {
+    let (staged, target) = waiting(updater_dir, current, config)?;
     let attempt = start_attempt_path(updater_dir);
     if std::fs::read_to_string(&attempt).is_ok_and(|v| v.trim() == staged.version) {
         return None;
@@ -429,7 +446,7 @@ pub fn install_on_start(updater_dir: &Path, current: &str) -> Option<Result<Appl
         "Update {} is waiting, installing it on start",
         staged.version
     );
-    Some(apply(updater_dir, &staged, &target, true, current))
+    Some(apply(updater_dir, &staged, &target, true, current, config))
 }
 
 /// Starts `command` on its own, outliving this process.
