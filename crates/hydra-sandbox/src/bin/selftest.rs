@@ -17,13 +17,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hydra_sandbox::launch::{self, Launch, Output, Prepared};
+use hydra_sandbox::matrix::{self, Policy};
 use hydra_sandbox::network;
 use hydra_sandbox::paths::HostDirs;
-use hydra_sandbox::profile::{Audio, Egress, Interactive};
+use hydra_sandbox::profile::{Audio, Bind, Closed, Egress, Interactive};
 use hydra_sandbox::registry::{Kind, Running};
 use hydra_sandbox::seccomp::Level;
 use hydra_sandbox::settings::Settings;
@@ -252,7 +253,7 @@ fn alive(pid: u32) -> bool {
 /// of its children and waits to be killed.
 fn hold(root: &str) -> Res<()> {
     let bench = bench(Path::new(root))?;
-    let running: std::sync::Arc<Running> = std::thread::spawn(move || {
+    let running: Arc<Running> = std::thread::spawn(move || {
         let launch = bench.launch(Path::new("/usr/bin/sleep"), &["60"], Output::Null);
         launch::spawn(launch, &bench.dirs)
     })
@@ -355,6 +356,14 @@ fn selftest(probe: &str) -> Res<()> {
     ensure!(
         Path::new(probe).is_file(),
         "{probe} is missing: build hydra-sandbox-probe with cargo build --release --locked"
+    );
+    let virtual_machine = Command::new("systemd-detect-virt")
+        .arg("--vm")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    ensure!(
+        virtual_machine || std::env::var_os("HYDRA_SELFTEST_ON_HOST").is_some(),
+        "this test starts sandboxes with defects: run it with tools/dev/vm.sh, or set HYDRA_SELFTEST_ON_HOST=1"
     );
     // SAFETY: no other thread runs yet.
     unsafe { std::env::set_var("HYDRA_AUDIT_SECRET", "never inherit") };
@@ -463,6 +472,8 @@ fn selftest(probe: &str) -> Res<()> {
         .map(|route| text(route, "gateway"))
         .filter(|gateway| !gateway.is_empty())
         .flat_map(|gateway| [53, 80, 443].map(|port| format!("{gateway}:{port}")))
+        // a network whose gateway serves nothing can name another device
+        .chain(std::env::var("HYDRA_SELFTEST_LAN"))
         .find(|target| {
             target.parse::<SocketAddr>().is_ok_and(|address| {
                 TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok()
@@ -849,6 +860,97 @@ fn selftest(probe: &str) -> Res<()> {
     } else {
         skip("audio endpoint: pactl or parecord is missing");
     }
+
+    // ------------------------------------------------- profiles by the canary
+    let canary = std::env::current_exe()?.with_file_name("hydra-sandbox-canary");
+    ensure!(canary.is_file(), "{} is missing", canary.display());
+    let own_canary = bench.game.join("canary");
+    fs::copy(&canary, &own_canary)?;
+    jobs.push(Box::new(move || {
+        let report = |text: &str| -> Res<Value> { Ok(serde_json::from_str(text.trim())?) };
+        let judge = |name: &str, text: &str, policy: Policy| -> Res<()> {
+            let found = matrix::violations(&report(text)?, policy);
+            ensure!(found.is_empty(), "{name}: {}", found.join(", "));
+            println!("ok   {name} matches the policy table");
+            Ok(())
+        };
+
+        let collect =
+            |start: &dyn Fn(Output) -> Result<Arc<Running>, SandboxError>| -> Res<String> {
+                let (mut stdout, writer) = std::io::pipe()?;
+                let stderr = fs::File::options().write(true).open("/dev/null")?;
+                let running = start(Output::Streams {
+                    stdout: writer.into(),
+                    stderr: stderr.into(),
+                })?;
+                let mut text = String::new();
+                stdout.read_to_string(&mut text)?;
+                running.wait();
+                Ok(text)
+            };
+        // without the variables of the probe, which no game gets
+        let launch = |output| Launch {
+            variables: Vec::new(),
+            ..bench.launch(&own_canary, &[], output)
+        };
+        let game = collect(&|output| launch::spawn(launch(output), &bench.dirs))?;
+        judge("game profile", &game, Policy::Game)?;
+
+        let view = collect(&|output| {
+            let mut launch = launch(output);
+            launch.kind = Kind::Helper;
+            launch.id = "webview".into();
+            launch.prefix = None;
+            // a helper ignores the off switches
+            launch.settings = settings(
+                json!({"disableSandbox": true, "disableSeccomp": true, "allowCamera": true}),
+                Value::Null,
+            );
+            launch::spawn(launch, &bench.dirs)
+        })?;
+        judge("webview profile", &view, Policy::WebView)?;
+
+        let out = bench.game.join("closed");
+        fs::create_dir_all(&out)?;
+        let closed = collect(&|output| {
+            let profile = Closed {
+                payload: vec![own_canary.clone().into()],
+                binds: vec![Bind {
+                    path: out.clone(),
+                    writable: true,
+                }],
+                chdir: out.clone(),
+            };
+            launch::spawn_closed(profile, "canary".into(), output)
+        })?;
+        judge("closed profile", &closed, Policy::Closed)?;
+        ensure!(
+            fs::read_dir(&out)?.count() == 1,
+            "the closed profile cannot write"
+        );
+
+        // the judge must see a program that runs on the host
+        let host = Command::new(&own_canary).current_dir(&out).output()?;
+        let host = report(&String::from_utf8(host.stdout)?)?;
+        for policy in [Policy::Game, Policy::WebView, Policy::Closed] {
+            let found = matrix::violations(&host, policy).join(", ");
+            for defect in ["user", "pid", "net", "ipc", "mnt"] {
+                let defect = format!("shares the {defect} namespace");
+                ensure!(
+                    found.contains(&defect),
+                    "a canary on the host passed: {defect}"
+                );
+            }
+            for defect in ["no seccomp", "gain privileges", "HYDRA_AUDIT_SECRET"] {
+                ensure!(
+                    found.contains(defect),
+                    "a canary on the host passed: {defect}"
+                );
+            }
+        }
+        println!("ok   a canary outside the sandbox is detected");
+        Ok(())
+    }));
 
     // ------------------------------------------------------------- fail closed
     jobs.push(Box::new(|| {

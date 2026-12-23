@@ -163,10 +163,14 @@ fn spawn_with(
     alter_profile: impl FnOnce(&mut Interactive),
     alter_start: impl FnOnce(&mut Prepared),
 ) -> Result<Arc<Running>> {
-    if !launch.settings.sandbox {
+    // A helper is a part of the launcher: the switches of a game do not apply,
+    // and it needs neither sound nor devices.
+    let helper = launch.kind == Kind::Helper;
+    if !helper && !launch.settings.sandbox {
         return spawn_on_host(launch);
     }
-    let settings = &launch.settings;
+    let defaults = Settings::default();
+    let settings = if helper { &defaults } else { &launch.settings };
     let own = dirs
         .user_data
         .first()
@@ -207,7 +211,10 @@ fn spawn_with(
     } else {
         (None, None)
     };
-    let audio = choose_audio(settings, &state, dirs.runtime.as_deref())?;
+    let audio = match helper {
+        true => None,
+        false => Some(choose_audio(settings, &state, dirs.runtime.as_deref())?),
+    };
 
     let payload = env::into_payload(&launch.variables, launch.command.as_os_str(), &launch.args)?;
     // the /home tmpfs hides a gamescope of ~/.local/bin (SteamOS)
@@ -242,12 +249,12 @@ fn spawn_with(
         hide_x11: launch.hide_x11,
         seccomp: settings.seccomp.is_some(),
         network,
-        audio: Some(audio),
+        audio,
         cameras: match settings.permissions.camera {
             true => input::cameras(),
             false => Vec::new(),
         },
-        devices: true,
+        devices: !helper,
     };
     alter_profile(&mut profile);
     read_write.push(home);

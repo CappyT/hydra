@@ -18,6 +18,11 @@ sha2 = "0.10"
 selftest = []
 
 [[bin]]
+name = "hydra-sandbox-canary"
+path = "src/bin/canary.rs"
+required-features = ["selftest"]
+
+[[bin]]
 name = "hydra-sandbox-selftest"
 path = "src/bin/selftest.rs"
 required-features = ["selftest"]
